@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="?attr/selectableItemBackground"
+    android:gravity="center_vertical"
+    android:minHeight="64dp"
+    android:orientation="horizontal"
+    android:paddingHorizontal="8dp"
+    android:paddingVertical="10dp">
+
+    <View
+        android:id="@+id/activeIndicatorBar"
+        android:layout_width="3dp"
+        android:layout_height="32dp"
+        android:layout_marginEnd="12dp"
+        android:background="@color/veyra_accent_signal_red"
+        android:visibility="invisible"
+        tools:visibility="visible" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/tvItemTitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:fontFamily="@font/space_grotesk"
+            android:maxLines="1"
+            android:textColor="@color/vixy_text_primary"
+            android:textSize="15sp"
+            android:textStyle="bold"
+            tools:text="Nocturne Telemetry I" />
+
+        <TextView
+            android:id="@+id/tvItemSubtitle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/vixy_text_secondary"
+            android:textSize="12sp"
+            tools:text="SoundHelix Collective · Open Synthesis" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/tvItemSourceBadge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:background="@drawable/bg_hairline_pill"
+        android:fontFamily="@font/jetbrains_mono"
+        android:paddingHorizontal="8dp"
+        android:paddingVertical="3dp"
+        android:textColor="@color/vixy_text_secondary"
+        android:textSize="9sp"
+        tools:text="STREAM" />
+
+    <TextView
+        android:id="@+id/tvItemDuration"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="10dp"
+        android:fontFamily="@font/jetbrains_mono"
+        android:fontFeatureSettings="tnum"
+        android:textColor="@color/vixy_text_secondary"
+        android:textSize="11sp"
+        tools:text="06:12" />
+
+</LinearLayout>

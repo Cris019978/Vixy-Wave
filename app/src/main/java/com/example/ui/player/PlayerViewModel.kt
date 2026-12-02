@@ -1,0 +1,450 @@
+package com.example.ui.player
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.VixyApp
+import com.example.data.model.AudioSourceType
+import com.example.data.model.RemoteLoadState
+import com.example.data.model.SearchResultPage
+import com.example.data.model.Track
+import com.example.data.repository.RecommendationTopic
+import com.example.playback.CacheManager
+import com.example.playback.PlaybackController
+import com.example.playback.PlaybackStateSnapshot
+import com.example.theme.ProgressVisualStyle
+import com.example.theme.VeyraAccent
+import com.example.theme.VeyraSurfaceMode
+import com.example.theme.VeyraThemeState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+enum class QueueFilter {
+    ALL,
+    LOCAL,
+    REMOTE_FREE
+}
+
+data class PlayerUiState(
+    val allTracks: List<Track> = emptyList(),
+    val filteredTracks: List<Track> = emptyList(),
+    val mostPlayedTracks: List<Track> = emptyList(),
+    val currentTrack: Track? = null,
+    val playback: PlaybackStateSnapshot = PlaybackStateSnapshot(),
+    val theme: VeyraThemeState = VeyraThemeState(),
+    val queueFilter: QueueFilter = QueueFilter.ALL,
+    val isScanningLibrary: Boolean = false,
+    val isResolvingStream: Boolean = false,
+    val hasAudioPermission: Boolean = false,
+    val isPlayerExpanded: Boolean = false,
+    val selectedTopic: RecommendationTopic = RecommendationTopic.FOR_YOU
+) {
+    val showMorphingLoader: Boolean
+        get() = isScanningLibrary || isResolvingStream || playback.isBuffering
+}
+
+class PlayerViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val app = application as VixyApp
+    private val trackRepository = app.trackRepository
+    private val themePrefs = app.themePreferencesRepository
+    private val playbackController = PlaybackController(application, viewModelScope)
+
+    private val queueFilter = MutableStateFlow(QueueFilter.ALL)
+    private val isScanning = MutableStateFlow(false)
+    private val isResolvingStream = MutableStateFlow(false)
+    private val hasPermission = MutableStateFlow(trackRepository.hasLocalAudioPermission())
+    private val isPlayerExpanded = MutableStateFlow(false)
+    private val selectedTopic = MutableStateFlow(RecommendationTopic.FOR_YOU)
+
+    private val _searchState = MutableStateFlow<RemoteLoadState<SearchResultPage>>(RemoteLoadState.Idle)
+    val searchState: StateFlow<RemoteLoadState<SearchResultPage>> = _searchState.asStateFlow()
+
+    private val _recommendationsState =
+        MutableStateFlow<RemoteLoadState<List<Track>>>(RemoteLoadState.Loading())
+    val recommendationsState: StateFlow<RemoteLoadState<List<Track>>> =
+        _recommendationsState.asStateFlow()
+
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val events: SharedFlow<String> = _events.asSharedFlow()
+
+    private var initialQueueSeeded = false
+    private var searchJob: Job? = null
+    private var resolveJob: Job? = null
+    private var recommendationJob: Job? = null
+    private var lastSearchQuery: String = ""
+    private var lastRecordedPlayTrackId: String? = null
+
+    val uiState: StateFlow<PlayerUiState> = combine(
+        trackRepository.observeAllTracks(),
+        trackRepository.observeMostPlayed(),
+        playbackController.state,
+        themePrefs.themeState,
+        queueFilter,
+        isScanning,
+        isResolvingStream,
+        hasPermission,
+        isPlayerExpanded,
+        selectedTopic
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val tracks = values[0] as List<Track>
+        @Suppress("UNCHECKED_CAST")
+        val mostPlayed = values[1] as List<Track>
+        val playback = values[2] as PlaybackStateSnapshot
+        val theme = values[3] as VeyraThemeState
+        val filter = values[4] as QueueFilter
+        val scanning = values[5] as Boolean
+        val resolving = values[6] as Boolean
+        val permission = values[7] as Boolean
+        val expanded = values[8] as Boolean
+        val topic = values[9] as RecommendationTopic
+
+        val filtered = when (filter) {
+            QueueFilter.ALL -> tracks
+            QueueFilter.LOCAL -> tracks.filter { it.sourceType == AudioSourceType.LOCAL }
+            QueueFilter.REMOTE_FREE -> tracks.filter { it.sourceType == AudioSourceType.REMOTE_FREE }
+        }
+
+        val currentTrack = tracks.firstOrNull { it.id == playback.currentMediaId }
+            ?: filtered.firstOrNull()
+            ?: tracks.firstOrNull()
+
+        if (!initialQueueSeeded && playback.isConnected && tracks.isNotEmpty() &&
+            playbackController.currentQueueCount() == 0
+        ) {
+            initialQueueSeeded = true
+            seedInitialQueue(tracks)
+        }
+
+        PlayerUiState(
+            allTracks = tracks,
+            filteredTracks = filtered,
+            mostPlayedTracks = mostPlayed,
+            currentTrack = currentTrack,
+            playback = playback,
+            theme = theme,
+            queueFilter = filter,
+            isScanningLibrary = scanning,
+            isResolvingStream = resolving,
+            hasAudioPermission = permission,
+            isPlayerExpanded = expanded,
+            selectedTopic = topic
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = PlayerUiState(hasAudioPermission = trackRepository.hasLocalAudioPermission())
+    )
+
+    init {
+        refreshCatalogs()
+        loadRecommendations(RecommendationTopic.FOR_YOU)
+        observeActivePlaybackForPlayCounts()
+    }
+
+    private fun observeActivePlaybackForPlayCounts() {
+        viewModelScope.launch {
+            playbackController.state
+                .map { snapshot -> snapshot.isPlaying to snapshot.currentMediaId }
+                .distinctUntilChanged()
+                .collect { (playing, mediaId) ->
+                    if (playing && !mediaId.isNullOrBlank() && mediaId != lastRecordedPlayTrackId) {
+                        lastRecordedPlayTrackId = mediaId
+                        trackRepository.recordTrackPlay(mediaId)
+                    } else if (!playing && mediaId == null) {
+                        lastRecordedPlayTrackId = null
+                    }
+                }
+        }
+    }
+
+    fun expandPlayer() {
+        isPlayerExpanded.value = true
+    }
+
+    fun collapsePlayer() {
+        isPlayerExpanded.value = false
+    }
+
+    fun selectRecommendationTopic(topic: RecommendationTopic) {
+        if (selectedTopic.value == topic && _recommendationsState.value is RemoteLoadState.Success) {
+            return
+        }
+        selectedTopic.value = topic
+        loadRecommendations(topic)
+    }
+
+    fun refreshRecommendations() {
+        loadRecommendations(selectedTopic.value)
+    }
+
+    private fun loadRecommendations(topic: RecommendationTopic) {
+        recommendationJob?.cancel()
+        recommendationJob = viewModelScope.launch {
+            _recommendationsState.value = RemoteLoadState.Loading()
+            _recommendationsState.value = trackRepository.fetchRecommendations(topic)
+        }
+    }
+
+    fun connectPlaybackService() {
+        playbackController.connect()
+    }
+
+    fun disconnectPlaybackService() {
+        persistCurrentAnchor()
+        playbackController.disconnect()
+    }
+
+    fun onAudioPermissionResult(granted: Boolean) {
+        hasPermission.value = granted
+        if (granted) {
+            refreshLocalLibrary()
+        }
+    }
+
+    fun refreshCatalogs() {
+        viewModelScope.launch {
+            isScanning.value = true
+            trackRepository.refreshRemoteProviders()
+            if (trackRepository.hasLocalAudioPermission()) {
+                hasPermission.value = true
+                trackRepository.refreshLocalLibrary()
+            }
+            isScanning.value = false
+        }
+    }
+
+    fun refreshLocalLibrary() {
+        viewModelScope.launch {
+            hasPermission.value = trackRepository.hasLocalAudioPermission()
+            if (!hasPermission.value) return@launch
+            isScanning.value = true
+            trackRepository.refreshLocalLibrary()
+            isScanning.value = false
+            if (selectedTopic.value == RecommendationTopic.LOCAL_MIX ||
+                selectedTopic.value == RecommendationTopic.FOR_YOU
+            ) {
+                loadRecommendations(selectedTopic.value)
+            }
+        }
+    }
+
+    // --- Online Search (Paginated & Cancellable) ---
+
+    fun onSearchQueryChanged(rawQuery: String) {
+        val trimmed = rawQuery.trim()
+        if (trimmed == lastSearchQuery && _searchState.value is RemoteLoadState.Success) {
+            return
+        }
+        lastSearchQuery = trimmed
+        searchJob?.cancel()
+
+        if (trimmed.isEmpty()) {
+            _searchState.value = RemoteLoadState.Idle
+            return
+        }
+
+        searchJob = viewModelScope.launch {
+            delay(350L)
+            _searchState.value = RemoteLoadState.Loading(isPagination = false)
+            _searchState.value = trackRepository.searchOnline(trimmed, pageToken = null)
+        }
+    }
+
+    fun submitSearchImmediate(rawQuery: String) {
+        val trimmed = rawQuery.trim()
+        lastSearchQuery = trimmed
+        searchJob?.cancel()
+
+        if (trimmed.isEmpty()) {
+            _searchState.value = RemoteLoadState.Idle
+            return
+        }
+
+        searchJob = viewModelScope.launch {
+            _searchState.value = RemoteLoadState.Loading(isPagination = false)
+            _searchState.value = trackRepository.searchOnline(trimmed, pageToken = null)
+        }
+    }
+
+    fun loadNextSearchPage() {
+        val current = _searchState.value as? RemoteLoadState.Success ?: return
+        val nextToken = current.data.nextPageToken ?: return
+
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            val result = trackRepository.searchOnline(current.data.query, pageToken = nextToken)
+            _searchState.value = when (result) {
+                is RemoteLoadState.Success -> {
+                    val merged = (current.data.items + result.data.items).distinctBy { it.id }
+                    RemoteLoadState.Success(
+                        current.data.copy(
+                            items = merged,
+                            nextPageToken = result.data.nextPageToken
+                        )
+                    )
+                }
+                is RemoteLoadState.Empty -> current.copy(
+                    data = current.data.copy(nextPageToken = null)
+                )
+                is RemoteLoadState.Error -> {
+                    _events.tryEmit(result.error.userMessage)
+                    current
+                }
+                else -> current
+            }
+        }
+    }
+
+    fun retrySearch() {
+        if (lastSearchQuery.isNotBlank()) {
+            submitSearchImmediate(lastSearchQuery)
+        }
+    }
+
+    fun cancelActiveSearch() {
+        searchJob?.cancel()
+        searchJob = null
+    }
+
+    fun playRemoteOrRecommendedTrack(track: Track, expandPlayerAfter: Boolean = false) {
+        resolveJob?.cancel()
+        resolveJob = viewModelScope.launch {
+            isResolvingStream.value = true
+            try {
+                val prepared = trackRepository.prepareTrackForPlayback(track)
+                prepared.onSuccess { readyTrack ->
+                    lastRecordedPlayTrackId = readyTrack.id
+                    trackRepository.recordTrackPlay(readyTrack.id)
+                    playbackController.playImmediateTrack(readyTrack)
+                    if (expandPlayerAfter) {
+                        isPlayerExpanded.value = true
+                    }
+                }.onFailure { err ->
+                    _events.tryEmit(err.localizedMessage ?: "No se pudo resolver el stream.")
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } finally {
+                isResolvingStream.value = false
+            }
+        }
+    }
+
+    fun addSearchTrackToQueue(track: Track) {
+        viewModelScope.launch {
+            trackRepository.saveRemoteTrackToLibrary(track)
+            playbackController.enqueueTrack(track)
+            _events.tryEmit("En cola: ${track.title}")
+        }
+    }
+
+    // --- Playback Controls ---
+
+    fun playTrack(track: Track) {
+        val queue = uiState.value.filteredTracks.ifEmpty { uiState.value.allTracks }
+        val index = queue.indexOfFirst { it.id == track.id }.takeIf { it >= 0 } ?: 0
+        lastRecordedPlayTrackId = track.id
+        viewModelScope.launch { trackRepository.recordTrackPlay(track.id) }
+        playbackController.setQueueAndPlay(queue, index, startPositionMs = 0L, autoPlay = true)
+    }
+
+    fun togglePlayPause() {
+        val state = uiState.value
+        if (playbackController.currentQueueCount() == 0 && state.allTracks.isNotEmpty()) {
+            val first = state.allTracks.first()
+            lastRecordedPlayTrackId = first.id
+            viewModelScope.launch { trackRepository.recordTrackPlay(first.id) }
+            playbackController.setQueueAndPlay(state.allTracks, 0, autoPlay = true)
+        } else {
+            playbackController.togglePlayPause()
+        }
+    }
+
+    fun seekTo(positionMs: Long) {
+        playbackController.seekTo(positionMs)
+    }
+
+    fun skipNext() {
+        playbackController.skipNext()
+    }
+
+    fun skipPrevious() {
+        playbackController.skipPrevious()
+    }
+
+    fun toggleShuffle() {
+        playbackController.toggleShuffle()
+    }
+
+    fun cycleRepeatMode() {
+        playbackController.cycleRepeatMode()
+    }
+
+    fun setQueueFilter(filter: QueueFilter) {
+        queueFilter.value = filter
+    }
+
+    fun setAccent(accent: VeyraAccent) {
+        viewModelScope.launch { themePrefs.setAccent(accent) }
+    }
+
+    fun setSurfaceMode(mode: VeyraSurfaceMode) {
+        viewModelScope.launch { themePrefs.setSurfaceMode(mode) }
+    }
+
+    fun setProgressStyle(style: ProgressVisualStyle) {
+        viewModelScope.launch { themePrefs.setProgressStyle(style) }
+    }
+
+    fun clearAudioCache() {
+        viewModelScope.launch {
+            CacheManager.clearCache(getApplication())
+            trackRepository.clearRemoteCacheFlags()
+        }
+    }
+
+    private fun seedInitialQueue(tracks: List<Track>) {
+        viewModelScope.launch {
+            val (lastTrackId, lastPosMs) = themePrefs.lastPlaybackAnchor.first()
+            val idx = tracks.indexOfFirst { it.id == lastTrackId }.takeIf { it >= 0 } ?: 0
+            playbackController.setQueueAndPlay(
+                tracks = tracks,
+                startIndex = idx,
+                startPositionMs = if (idx >= 0) lastPosMs else 0L,
+                autoPlay = false
+            )
+        }
+    }
+
+    private fun persistCurrentAnchor() {
+        val snap = uiState.value.playback
+        val trackId = snap.currentMediaId ?: return
+        viewModelScope.launch {
+            themePrefs.saveLastPlaybackAnchor(trackId, snap.positionMs)
+        }
+    }
+
+    override fun onCleared() {
+        searchJob?.cancel()
+        resolveJob?.cancel()
+        recommendationJob?.cancel()
+        playbackController.disconnect()
+        super.onCleared()
+    }
+}

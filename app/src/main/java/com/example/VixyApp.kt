@@ -1,0 +1,55 @@
+package com.example
+
+import android.app.Application
+import androidx.core.net.toUri
+import com.example.data.local.VixyDatabase
+import com.example.data.preferences.ThemePreferencesRepository
+import com.example.data.repository.TrackRepository
+import com.example.data.source.FreeArchiveAudioProvider
+import com.example.data.source.LocalMediaStoreProvider
+import com.example.data.source.YoutubeOpenSourceProvider
+import com.example.playback.CacheManager
+
+/**
+ * Lightweight Application container for Vixy (Veyra Team).
+ * Wires decoupled AudioSourceProviders and injects the lazy stream URI resolver
+ * into Media3's CacheManager without coupling playback/ to any specific remote source.
+ */
+class VixyApp : Application() {
+
+    lateinit var trackRepository: TrackRepository
+        private set
+
+    lateinit var themePreferencesRepository: ThemePreferencesRepository
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        val database = VixyDatabase.getInstance(this)
+        val localProvider = LocalMediaStoreProvider(this)
+        val youtubeProvider = YoutubeOpenSourceProvider()
+        val freeArchiveProvider = FreeArchiveAudioProvider()
+
+        // Prefer YouTube open-source search first, then curated offline-ready free archive
+        val remoteProviders = listOf(youtubeProvider, freeArchiveProvider)
+
+        // Bridge lazy vixy-yt:// URIs into Media3 ResolvingDataSource
+        CacheManager.registerUriResolver { uri ->
+            val raw = uri.toString()
+            if (YoutubeOpenSourceProvider.isVixyYoutubeUri(raw)) {
+                youtubeProvider.resolveUriBlocking(raw).toUri()
+            } else {
+                uri
+            }
+        }
+
+        trackRepository = TrackRepository(
+            trackDao = database.trackDao(),
+            localProvider = localProvider,
+            remoteProviders = remoteProviders,
+            isTrackCached = { cacheKey, uri -> CacheManager.isTrackCached(this, cacheKey, uri) }
+        )
+
+        themePreferencesRepository = ThemePreferencesRepository(this)
+    }
+}

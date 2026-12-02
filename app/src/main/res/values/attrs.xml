@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <declare-styleable name="MorphingLoaderView">
+        <attr name="vixyAccentColor" format="color" />
+        <attr name="vixyTrackColor" format="color" />
+        <attr name="vixyLobeCount" format="integer" />
+        <attr name="vixyStrokeWidth" format="dimension" />
+    </declare-styleable>
+
+    <declare-styleable name="RemainingTimeProgressView">
+        <attr name="vixyProgressAccentColor" format="color" />
+        <attr name="vixyProgressTrackColor" format="color" />
+        <attr name="vixyProgressBufferColor" format="color" />
+        <attr name="vixyProgressStyle" format="enum">
+            <enum name="minimal_line" value="0" />
+            <enum name="dot_matrix" value="1" />
+            <enum name="organic_wave" value="2" />
+        </attr>
+    </declare-styleable>
+
+    <declare-styleable name="UiversePlayPauseButton">
+        <attr name="uiverseIconColor" format="color" />
+        <attr name="uiverseIconSize" format="dimension" />
+    </declare-styleable>
+</resources>

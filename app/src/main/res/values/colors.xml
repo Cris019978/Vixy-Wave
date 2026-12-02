@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Veyra Team Industrial High-Contrast Dark Palette -->
+    <color name="vixy_pure_black">#000000</color>
+    <color name="vixy_carbon_surface">#0B0B0E</color>
+    <color name="vixy_elevated_surface">#141419</color>
+    <color name="vixy_hairline_border">#24242C</color>
+
+    <color name="vixy_text_primary">#F5F5F7</color>
+    <color name="vixy_text_secondary">#9898A2</color>
+    <color name="vixy_text_muted">#5C5C66</color>
+
+    <!-- Configurable Veyra Accents -->
+    <color name="veyra_accent_signal_red">#FF2D20</color>
+    <color name="veyra_accent_amber_pulse">#FFB000</color>
+    <color name="veyra_accent_acid_lime">#C6FF00</color>
+    <color name="veyra_accent_ice_cyan">#00E5FF</color>
+    <color name="veyra_accent_mono_white">#F5F5F7</color>
+
+    <color name="vixy_track_inactive">#2A2A34</color>
+    <color name="vixy_track_buffer">#4D4D5C</color>
+</resources>

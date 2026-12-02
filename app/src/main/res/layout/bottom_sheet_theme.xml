@@ -1,0 +1,173 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/vixy_carbon_surface"
+    android:orientation="vertical"
+    android:paddingHorizontal="20dp"
+    android:paddingTop="14dp"
+    android:paddingBottom="28dp">
+
+    <View
+        android:layout_width="36dp"
+        android:layout_height="4dp"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginBottom="16dp"
+        android:background="@drawable/bg_hairline_pill"
+        android:backgroundTint="@color/vixy_hairline_border" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:fontFamily="@font/jetbrains_mono"
+        android:letterSpacing="0.14"
+        android:text="@string/theme_sheet_title"
+        android:textColor="@color/vixy_text_primary"
+        android:textSize="13sp"
+        android:textStyle="bold" />
+
+    <!-- ACCENT SIGNAL -->
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="18dp"
+        android:fontFamily="@font/jetbrains_mono"
+        android:letterSpacing="0.10"
+        android:text="@string/theme_accent_label"
+        android:textColor="@color/vixy_text_secondary"
+        android:textSize="10sp" />
+
+    <com.google.android.material.chip.ChipGroup
+        android:id="@+id/chipGroupAccent"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        app:selectionRequired="true"
+        app:singleSelection="true">
+
+        <com.google.android.material.chip.Chip
+            android:id="@+id/chipAccentRed"
+            style="@style/Widget.Material3.Chip.Filter"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Signal Red" />
+
+        <com.google.android.material.chip.Chip
+            android:id="@+id/chipAccentAmber"
+            style="@style/Widget.Material3.Chip.Filter"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Amber Pulse" />
+
+        <com.google.android.material.chip.Chip
+            android:id="@+id/chipAccentLime"
+            style="@style/Widget.Material3.Chip.Filter"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Acid Lime" />
+
+        <com.google.android.material.chip.Chip
+            android:id="@+id/chipAccentCyan"
+            style="@style/Widget.Material3.Chip.Filter"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Ice Cyan" />
+
+        <com.google.android.material.chip.Chip
+            android:id="@+id/chipAccentMono"
+            style="@style/Widget.Material3.Chip.Filter"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Mono White" />
+    </com.google.android.material.chip.ChipGroup>
+
+    <!-- BASE SURFACE -->
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:fontFamily="@font/jetbrains_mono"
+        android:letterSpacing="0.10"
+        android:text="@string/theme_surface_label"
+        android:textColor="@color/vixy_text_secondary"
+        android:textSize="10sp" />
+
+    <com.google.android.material.chip.ChipGroup
+        android:id="@+id/chipGroupSurface"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        app:selectionRequired="true"
+        app:singleSelection="true">
+
+        <com.google.android.material.chip.Chip
+            android:id="@+id/chipSurfaceOled"
+            style="@style/Widget.Material3.Chip.Filter"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/surface_oled_black" />
+
+        <com.google.android.material.chip.Chip
+            android:id="@+id/chipSurfaceCarbon"
+            style="@style/Widget.Material3.Chip.Filter"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/surface_carbon_graphite" />
+    </com.google.android.material.chip.ChipGroup>
+
+    <!-- PROGRESS STYLE -->
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="16dp"
+        android:fontFamily="@font/jetbrains_mono"
+        android:letterSpacing="0.10"
+        android:text="@string/theme_progress_label"
+        android:textColor="@color/vixy_text_secondary"
+        android:textSize="10sp" />
+
+    <com.google.android.material.chip.ChipGroup
+        android:id="@+id/chipGroupProgressStyle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        app:selectionRequired="true"
+        app:singleSelection="true">
+
+        <com.google.android.material.chip.Chip
+            android:id="@+id/chipStyleLine"
+            style="@style/Widget.Material3.Chip.Filter"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/style_minimal_line" />
+
+        <com.google.android.material.chip.Chip
+            android:id="@+id/chipStyleDots"
+            style="@style/Widget.Material3.Chip.Filter"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/style_segmented_dots" />
+
+        <com.google.android.material.chip.Chip
+            android:id="@+id/chipStyleWave"
+            style="@style/Widget.Material3.Chip.Filter"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/style_organic_wave" />
+    </com.google.android.material.chip.ChipGroup>
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btnClearCache"
+        style="@style/Widget.Material3.Button.OutlinedButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="20dp"
+        android:fontFamily="@font/jetbrains_mono"
+        android:minHeight="48dp"
+        android:text="@string/cache_clear"
+        android:textColor="@color/vixy_text_secondary"
+        android:textSize="11sp"
+        app:strokeColor="@color/vixy_hairline_border" />
+
+</LinearLayout>

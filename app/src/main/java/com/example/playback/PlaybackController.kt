@@ -1,0 +1,247 @@
+package com.example.playback
+
+import android.content.ComponentName
+import android.content.Context
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.example.data.model.Track
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.guava.await
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+data class PlaybackStateSnapshot(
+    val isConnected: Boolean = false,
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val currentMediaId: String? = null,
+    val currentIndex: Int = -1,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val bufferedPositionMs: Long = 0L,
+    val shuffleEnabled: Boolean = false,
+    val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val errorMessage: String? = null
+)
+
+/**
+ * UI-lifecycle-aware bridge between ViewModel/Activity and VixyPlaybackService.
+ * Uses Media3 MediaController so background audio continues uninterrupted when
+ * the UI is minimized or screen turns off.
+ */
+class PlaybackController(
+    private val context: Context,
+    private val scope: CoroutineScope
+) {
+    private val _state = MutableStateFlow(PlaybackStateSnapshot())
+    val state: StateFlow<PlaybackStateSnapshot> = _state.asStateFlow()
+
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var controller: MediaController? = null
+    private var tickerJob: Job? = null
+
+    private val playerListener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) {
+            syncFromPlayer(player)
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            _state.update {
+                it.copy(
+                    isBuffering = false,
+                    isPlaying = false,
+                    errorMessage = error.localizedMessage ?: "Audio playback error"
+                )
+            }
+        }
+    }
+
+    fun connect() {
+        if (controllerFuture != null) return
+        val token = SessionToken(
+            context,
+            ComponentName(context, VixyPlaybackService::class.java)
+        )
+        val future = MediaController.Builder(context, token).buildAsync()
+        controllerFuture = future
+
+        scope.launch(Dispatchers.Main.immediate) {
+            runCatching { future.await() }
+                .onSuccess { mediaController ->
+                    controller = mediaController
+                    mediaController.addListener(playerListener)
+                    syncFromPlayer(mediaController)
+                }
+                .onFailure { throwable ->
+                    _state.update {
+                        it.copy(
+                            isConnected = false,
+                            errorMessage = throwable.localizedMessage
+                        )
+                    }
+                }
+        }
+    }
+
+    fun disconnect() {
+        stopTicker()
+        controller?.removeListener(playerListener)
+        controller = null
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
+    }
+
+    fun setQueueAndPlay(tracks: List<Track>, startIndex: Int, startPositionMs: Long = 0L, autoPlay: Boolean = true) {
+        val mediaController = controller ?: return
+        if (tracks.isEmpty()) return
+        val safeIndex = startIndex.coerceIn(0, tracks.lastIndex)
+        val items = PlaybackQueueManager.toMediaItems(tracks)
+        mediaController.setMediaItems(items, safeIndex, startPositionMs.coerceAtLeast(0L))
+        mediaController.prepare()
+        mediaController.playWhenReady = autoPlay
+        syncFromPlayer(mediaController)
+    }
+
+    fun playImmediateTrack(track: Track) {
+        val mediaController = controller ?: return
+        val item = PlaybackQueueManager.toMediaItem(track)
+        val insertIndex = (mediaController.currentMediaItemIndex + 1)
+            .coerceIn(0, mediaController.mediaItemCount)
+        mediaController.addMediaItem(insertIndex, item)
+        mediaController.seekTo(insertIndex, 0L)
+        mediaController.prepare()
+        mediaController.play()
+        syncFromPlayer(mediaController)
+    }
+
+    fun enqueueTrack(track: Track) {
+        val mediaController = controller ?: return
+        val alreadyQueued = (0 until mediaController.mediaItemCount).any { idx ->
+            mediaController.getMediaItemAt(idx).mediaId == track.id
+        }
+        if (!alreadyQueued) {
+            mediaController.addMediaItem(PlaybackQueueManager.toMediaItem(track))
+            if (mediaController.playbackState == Player.STATE_IDLE) {
+                mediaController.prepare()
+            }
+        }
+    }
+
+    fun togglePlayPause() {
+        val mediaController = controller ?: return
+        if (mediaController.isPlaying) {
+            mediaController.pause()
+        } else {
+            if (mediaController.playbackState == Player.STATE_IDLE && mediaController.mediaItemCount > 0) {
+                mediaController.prepare()
+            }
+            mediaController.play()
+        }
+    }
+
+    fun seekTo(positionMs: Long) {
+        val mediaController = controller ?: return
+        val duration = mediaController.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+        val clamped = positionMs.coerceIn(0L, duration)
+        mediaController.seekTo(clamped)
+        _state.update { it.copy(positionMs = clamped) }
+    }
+
+    fun skipNext() {
+        val mediaController = controller ?: return
+        if (mediaController.hasNextMediaItem()) {
+            mediaController.seekToNextMediaItem()
+        }
+    }
+
+    fun skipPrevious() {
+        val mediaController = controller ?: return
+        if (mediaController.currentPosition > 3_500L || !mediaController.hasPreviousMediaItem()) {
+            mediaController.seekTo(0L)
+        } else {
+            mediaController.seekToPreviousMediaItem()
+        }
+    }
+
+    fun toggleShuffle() {
+        val mediaController = controller ?: return
+        mediaController.shuffleModeEnabled = !mediaController.shuffleModeEnabled
+    }
+
+    fun cycleRepeatMode() {
+        val mediaController = controller ?: return
+        val nextMode = when (mediaController.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+        mediaController.repeatMode = nextMode
+    }
+
+    fun currentQueueCount(): Int = controller?.mediaItemCount ?: 0
+
+    private fun syncFromPlayer(player: Player) {
+        val playing = player.isPlaying
+        val buffering = player.playbackState == Player.STATE_BUFFERING
+        val duration = player.duration.takeIf { it > 0L } ?: 0L
+        val position = player.currentPosition.coerceAtLeast(0L)
+        val buffered = player.bufferedPosition.coerceAtLeast(0L)
+
+        _state.update {
+            it.copy(
+                isConnected = true,
+                isPlaying = playing,
+                isBuffering = buffering,
+                currentMediaId = player.currentMediaItem?.mediaId,
+                currentIndex = player.currentMediaItemIndex,
+                positionMs = position,
+                durationMs = duration,
+                bufferedPositionMs = buffered,
+                shuffleEnabled = player.shuffleModeEnabled,
+                repeatMode = player.repeatMode,
+                errorMessage = null
+            )
+        }
+
+        if (playing) {
+            startTicker()
+        } else {
+            stopTicker()
+        }
+    }
+
+    private fun startTicker() {
+        if (tickerJob?.isActive == true) return
+        tickerJob = scope.launch(Dispatchers.Main.immediate) {
+            while (isActive) {
+                val player = controller
+                if (player != null && player.isPlaying) {
+                    _state.update {
+                        it.copy(
+                            positionMs = player.currentPosition.coerceAtLeast(0L),
+                            durationMs = player.duration.takeIf { d -> d > 0L } ?: it.durationMs,
+                            bufferedPositionMs = player.bufferedPosition.coerceAtLeast(0L)
+                        )
+                    }
+                }
+                delay(200L)
+            }
+        }
+    }
+
+    private fun stopTicker() {
+        tickerJob?.cancel()
+        tickerJob = null
+    }
+}

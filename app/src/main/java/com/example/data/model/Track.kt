@@ -1,0 +1,127 @@
+package com.example.data.model
+
+import android.net.Uri
+import androidx.core.net.toUri
+
+enum class AudioSourceType {
+    LOCAL,
+    REMOTE_FREE
+}
+
+/**
+ * Unified track domain model representing both device-local MediaStore files
+ * and decoupled free online audio streams cached via Media3 SimpleCache.
+ */
+data class Track(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val durationMs: Long,
+    val uri: String,
+    val artworkUri: String? = null,
+    val sourceType: AudioSourceType,
+    val codec: String = "AUDIO",
+    val bitrateKbps: Int? = null,
+    val sampleRateHz: Int? = null,
+    val providerId: String = "local_mediastore",
+    val isCachedOffline: Boolean = false,
+    val playCount: Int = 0,
+    val lastPlayedAtMs: Long = 0L
+) {
+    fun parsedUri(): Uri = uri.toUri()
+
+    fun parsedArtworkUri(): Uri? = artworkUri?.toUri()
+
+    fun isLazyResolvable(): Boolean = uri.startsWith("vixy-yt://")
+
+    fun technicalSummary(): String {
+        val origin = when {
+            sourceType == AudioSourceType.LOCAL -> "LOCAL"
+            isCachedOffline -> "CACHED OFFLINE"
+            providerId == "youtube_opensource" -> "YT OPEN"
+            else -> "STREAM"
+        }
+        val parts = buildList {
+            add(origin)
+            add(codec.uppercase())
+            bitrateKbps?.takeIf { it > 0 }?.let { add("${it} kbps") }
+            sampleRateHz?.takeIf { it > 0 }?.let {
+                val khz = it / 1000.0
+                val formatted = if (khz % 1.0 == 0.0) {
+                    "${khz.toInt()} kHz"
+                } else {
+                    String.format(java.util.Locale.US, "%.1f kHz", khz)
+                }
+                add(formatted)
+            }
+        }
+        return parts.joinToString(" · ")
+    }
+}
+
+typealias TrackItem = Track
+
+/**
+ * Paginated search response returned by any [com.example.data.source.AudioSourceProvider].
+ */
+data class SearchResultPage(
+    val query: String,
+    val items: List<Track>,
+    val nextPageToken: String? = null,
+    val providerId: String
+) {
+    val hasMore: Boolean get() = !nextPageToken.isNullOrBlank()
+}
+
+/**
+ * Resolved playable audio endpoint returned right before Media3 playback or caching.
+ */
+data class ResolvedAudioStream(
+    val trackId: String,
+    val streamUrl: String,
+    val codec: String,
+    val bitrateKbps: Int,
+    val sampleRateHz: Int? = 44100,
+    val expiresAtMs: Long = System.currentTimeMillis() + DEFAULT_STREAM_TTL_MS
+) {
+    fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean = nowMs >= expiresAtMs
+
+    companion object {
+        const val DEFAULT_STREAM_TTL_MS = 90L * 60L * 1000L
+    }
+}
+
+/**
+ * Typed remote extraction/network failures translated into clean user-facing messages.
+ */
+sealed class RemoteSourceError(val userMessage: String, cause: Throwable? = null) :
+    Exception(userMessage, cause) {
+
+    class NetworkUnavailable(cause: Throwable? = null) :
+        RemoteSourceError("Sin conexión o tiempo de espera agotado. Reintenta.", cause)
+
+    class RateLimited(cause: Throwable? = null) :
+        RemoteSourceError("Fuente saturada temporalmente (HTTP 429). Espera unos segundos.", cause)
+
+    class ExtractionChanged(cause: Throwable? = null) :
+        RemoteSourceError("La fuente cambió sus parámetros de extracción.", cause)
+
+    class NoPlayableStream(cause: Throwable? = null) :
+        RemoteSourceError("No se encontró un stream de audio compatible para esta pista.", cause)
+
+    class RestrictedContent(cause: Throwable? = null) :
+        RemoteSourceError("Contenido restringido o no disponible en tu región.", cause)
+}
+
+/**
+ * Reactive UI state driving search results and MorphingLoaderView visibility.
+ */
+sealed interface RemoteLoadState<out T> {
+    data object Idle : RemoteLoadState<Nothing>
+    data class Loading(val isPagination: Boolean = false) : RemoteLoadState<Nothing>
+    data class Success<T>(val data: T) : RemoteLoadState<T>
+    data class Empty(val query: String) : RemoteLoadState<Nothing>
+    data class Error(val error: RemoteSourceError, val canRetry: Boolean = true) :
+        RemoteLoadState<Nothing>
+}

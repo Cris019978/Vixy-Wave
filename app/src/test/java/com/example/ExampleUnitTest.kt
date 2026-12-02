@@ -1,0 +1,113 @@
+package com.example
+
+import com.example.data.model.AudioSourceType
+import com.example.data.model.ResolvedAudioStream
+import com.example.data.model.Track
+import com.example.data.source.YoutubeOpenSourceProvider
+import com.example.theme.VeyraTimeFormatter
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.schabi.newpipe.extractor.MediaFormat
+import org.schabi.newpipe.extractor.stream.AudioStream
+import org.schabi.newpipe.extractor.stream.DeliveryMethod
+
+class ExampleUnitTest {
+
+    @Test
+    fun `time formatter computes elapsed and remaining times accurately`() {
+        assertEquals("01:25", VeyraTimeFormatter.formatElapsed(85_000L))
+        assertEquals("1:01:05", VeyraTimeFormatter.formatElapsed(3_665_000L))
+        assertEquals("-02:00", VeyraTimeFormatter.formatRemaining(60_000L, 180_000L))
+        assertEquals("-00:00", VeyraTimeFormatter.formatRemaining(200_000L, 180_000L))
+    }
+
+    @Test
+    fun `track technical summary formats local and cached remote sources`() {
+        val localTrack = Track(
+            id = "l1",
+            title = "Test",
+            artist = "Artist",
+            album = "Album",
+            durationMs = 120_000L,
+            uri = "content://media/external/audio/media/1",
+            sourceType = AudioSourceType.LOCAL,
+            codec = "flac",
+            bitrateKbps = 960,
+            sampleRateHz = 44100
+        )
+        assertEquals("LOCAL · FLAC · 960 kbps · 44.1 kHz", localTrack.technicalSummary())
+        assertFalse(localTrack.isLazyResolvable())
+
+        val ytTrack = localTrack.copy(
+            id = "yt_dQw4w9WgXcQ",
+            uri = "vixy-yt://dQw4w9WgXcQ",
+            sourceType = AudioSourceType.REMOTE_FREE,
+            codec = "m4a",
+            bitrateKbps = 128,
+            providerId = YoutubeOpenSourceProvider.PROVIDER_ID,
+            isCachedOffline = false
+        )
+        assertTrue(ytTrack.isLazyResolvable())
+        assertEquals("YT OPEN · M4A · 128 kbps · 44.1 kHz", ytTrack.technicalSummary())
+    }
+
+    @Test
+    fun `youtube provider parses video ids and selects optimal progressive audio stream`() {
+        assertEquals(
+            "abc123XYZ",
+            YoutubeOpenSourceProvider.extractVideoId("vixy-yt://abc123XYZ")
+        )
+        assertEquals(
+            "https://www.youtube.com/watch?v=abc123XYZ",
+            YoutubeOpenSourceProvider.toWatchUrl("vixy-yt://abc123XYZ")
+        )
+
+        val provider = YoutubeOpenSourceProvider()
+        val torrentStream = AudioStream.Builder()
+            .setId("tor")
+            .setContent("magnet:?xt=urn:btih:123", false)
+            .setMediaFormat(MediaFormat.M4A)
+            .setAverageBitrate(320)
+            .setDeliveryMethod(DeliveryMethod.TORRENT)
+            .build()
+
+        assertNull(provider.selectOptimalAudioStream(listOf(torrentStream)))
+
+        val lowOpus = AudioStream.Builder()
+            .setId("249")
+            .setContent("https://example.com/249.webm", true)
+            .setMediaFormat(MediaFormat.WEBMA_OPUS)
+            .setAverageBitrate(50)
+            .setDeliveryMethod(DeliveryMethod.PROGRESSIVE_HTTP)
+            .build()
+
+        val crispM4a = AudioStream.Builder()
+            .setId("140")
+            .setContent("https://example.com/140.m4a", true)
+            .setMediaFormat(MediaFormat.M4A)
+            .setAverageBitrate(128)
+            .setDeliveryMethod(DeliveryMethod.PROGRESSIVE_HTTP)
+            .build()
+
+        val selected = provider.selectOptimalAudioStream(listOf(torrentStream, lowOpus, crispM4a))
+        assertNotNull(selected)
+        assertEquals("140", selected?.id)
+    }
+
+    @Test
+    fun `resolved stream expiration check respects ttl`() {
+        val fresh = ResolvedAudioStream(
+            trackId = "yt_1",
+            streamUrl = "https://example.com/audio.m4a",
+            codec = "M4A",
+            bitrateKbps = 128,
+            expiresAtMs = 2_000L
+        )
+        assertFalse(fresh.isExpired(1_500L))
+        assertTrue(fresh.isExpired(2_000L))
+    }
+}
