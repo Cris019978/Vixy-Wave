@@ -19,4 +19,15 @@
 
     <color name="vixy_track_inactive">#2A2A34</color>
     <color name="vixy_track_buffer">#4D4D5C</color>
+
+    <!-- Soft Home Surface & Square Card Tokens -->
+    <color name="vixy_soft_card_surface">#13131A</color>
+    <color name="vixy_soft_card_elevated">#1A1A23</color>
+    <color name="vixy_soft_pill_fill">#20202B</color>
+    <color name="vixy_soft_border">#18FFFFFF</color>
+    <color name="vixy_soft_chip_unchecked">#14141C</color>
+    <color name="vixy_soft_chip_checked">#262635</color>
+    <color name="vixy_soft_glow_top">#241C1E2B</color>
+    <color name="vixy_scrim_mid">#5209090D</color>
+    <color name="vixy_scrim_bottom">#EB08080C</color>
 </resources>

@@ -36,4 +36,27 @@
         <item name="cornerFamily">rounded</item>
         <item name="cornerSize">20dp</item>
     </style>
+
+    <style name="ShapeAppearance.Vixy.SoftSquare" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">22dp</item>
+    </style>
+
+    <style name="ShapeAppearance.Vixy.SoftThumb" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">16dp</item>
+    </style>
+
+    <style name="Widget.Vixy.SoftFilterChip" parent="Widget.Material3.Chip.Filter">
+        <item name="chipCornerRadius">100dp</item>
+        <item name="chipStrokeWidth">0dp</item>
+        <item name="chipBackgroundColor">@color/vixy_soft_chip_bg</item>
+        <item name="android:textColor">@color/vixy_soft_chip_text</item>
+        <item name="checkedIconVisible">false</item>
+        <item name="chipStartPadding">14dp</item>
+        <item name="chipEndPadding">14dp</item>
+        <item name="android:fontFamily">@font/space_grotesk</item>
+        <item name="android:textSize">13sp</item>
+        <item name="ensureMinTouchTargetSize">true</item>
+    </style>
 </resources>

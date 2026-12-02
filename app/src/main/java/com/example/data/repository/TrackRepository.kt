@@ -3,6 +3,7 @@ package com.example.data.repository
 import com.example.data.local.TrackDao
 import com.example.data.local.TrackEntity
 import com.example.data.model.AudioSourceType
+import com.example.data.model.RecommendedPlaylist
 import com.example.data.model.RemoteLoadState
 import com.example.data.model.RemoteSourceError
 import com.example.data.model.SearchResultPage
@@ -11,6 +12,9 @@ import com.example.data.source.AudioSourceProvider
 import com.example.data.source.LocalMediaStoreProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -180,6 +184,228 @@ class TrackRepository(
         } catch (t: Throwable) {
             RemoteLoadState.Error(RemoteSourceError.ExtractionChanged(t))
         }
+    }
+
+    private data class PlaylistSeed(
+        val id: String,
+        val title: String,
+        val subtitle: String,
+        val query: String
+    )
+
+    /**
+     * Builds an ordered list of system-recommended playlists powered by [AudioSourceProvider.search]
+     * (SearchExtractor) and the user's listening history / local MediaStore library.
+     */
+    suspend fun fetchRecommendedPlaylists(
+        topic: RecommendationTopic = RecommendationTopic.FOR_YOU
+    ): RemoteLoadState<List<RecommendedPlaylist>> = withContext(Dispatchers.IO) {
+        val localTracks = trackDao.getTracksBySourceSnapshot(AudioSourceType.LOCAL.name)
+            .map(::hydrateCacheFlag)
+            .sortedWith(compareByDescending<Track> { it.playCount }.thenBy { it.title })
+
+        if (topic == RecommendationTopic.LOCAL_MIX) {
+            if (localTracks.isEmpty()) {
+                return@withContext RemoteLoadState.Empty("local")
+            }
+            val playlists = buildLocalPlaylists(localTracks)
+            return@withContext RemoteLoadState.Success(playlists)
+        }
+
+        val searchProvider = remoteProviders.firstOrNull { it.supportsRemoteSearch }
+            ?: return@withContext RemoteLoadState.Empty(topic.label)
+
+        val topPlayed = trackDao.getMostPlayedSnapshot(limit = 4)
+        val localSamples = trackDao.getLocalSampleSnapshot(limit = 4)
+        val seedArtists = (topPlayed + localSamples)
+            .map { it.artist.trim() }
+            .filter {
+                it.isNotBlank() &&
+                    !it.equals("Unknown Artist", ignoreCase = true) &&
+                    !it.equals("YouTube Creator", ignoreCase = true)
+            }
+            .distinct()
+
+        val seeds = buildSeedsForTopic(topic, seedArtists)
+        val playedIds = topPlayed.map { it.id }.toSet()
+
+        var firstError: RemoteSourceError? = null
+        val generated = coroutineScope {
+            seeds.map { seed ->
+                async {
+                    try {
+                        val page = searchProvider.search(seed.query, pageToken = null)
+                        val hydrated = page.items.map { track ->
+                            track.copy(isCachedOffline = isTrackCached(track.id, track.uri))
+                        }
+                        val orderedTracks = hydrated
+                            .distinctBy { it.id }
+                            .sortedBy { it.id in playedIds }
+                            .take(10)
+                        if (orderedTracks.isNotEmpty()) {
+                            RecommendedPlaylist(
+                                id = seed.id,
+                                title = seed.title,
+                                subtitle = seed.subtitle,
+                                badge = "${orderedTracks.size} PISTAS",
+                                artworkUri = orderedTracks.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri,
+                                tracks = orderedTracks,
+                                isLocal = false
+                            )
+                        } else {
+                            null
+                        }
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (remoteError: RemoteSourceError) {
+                        if (firstError == null) firstError = remoteError
+                        null
+                    } catch (t: Throwable) {
+                        if (firstError == null) firstError = RemoteSourceError.ExtractionChanged(t)
+                        null
+                    }
+                }
+            }.awaitAll().filterNotNull().toMutableList()
+        }
+
+        if (topic == RecommendationTopic.FOR_YOU && localTracks.isNotEmpty()) {
+            generated += RecommendedPlaylist(
+                id = "pl_local_mix",
+                title = "Mix Local",
+                subtitle = "Tu biblioteca offline",
+                badge = "LOCAL · ${localTracks.size}",
+                artworkUri = localTracks.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri,
+                tracks = localTracks.take(12),
+                isLocal = true
+            )
+        }
+
+        if (generated.isNotEmpty()) {
+            val balanced = if (generated.size >= 4 && generated.size % 2 == 1) {
+                generated.dropLast(1)
+            } else {
+                generated
+            }
+            return@withContext RemoteLoadState.Success(balanced)
+        }
+
+        // Offline fallback using previously cached/saved remote tracks in Room
+        val cachedRemote = trackDao.getTracksBySourceSnapshot(AudioSourceType.REMOTE_FREE.name)
+            .map(::hydrateCacheFlag)
+        if (cachedRemote.isNotEmpty()) {
+            val fallbackPlaylists = cachedRemote.chunked(6).mapIndexed { index, chunk ->
+                RecommendedPlaylist(
+                    id = "pl_offline_$index",
+                    title = if (index == 0) "Sesión Offline" else "Archivo Mix ${index + 1}",
+                    subtitle = "Guardado en Vixy",
+                    badge = "OFFLINE · ${chunk.size}",
+                    artworkUri = chunk.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri,
+                    tracks = chunk,
+                    isLocal = false
+                )
+            }
+            return@withContext RemoteLoadState.Success(fallbackPlaylists)
+        }
+
+        if (firstError != null) {
+            RemoteLoadState.Error(firstError!!)
+        } else {
+            RemoteLoadState.Empty(topic.label)
+        }
+    }
+
+    private fun buildSeedsForTopic(
+        topic: RecommendationTopic,
+        seedArtists: List<String>
+    ): List<PlaylistSeed> {
+        return when (topic) {
+            RecommendationTopic.FOR_YOU -> {
+                val personal = seedArtists.take(2).mapIndexed { index, artist ->
+                    PlaylistSeed(
+                        id = "pl_for_you_artist_$index",
+                        title = "Mix · $artist",
+                        subtitle = "Según tu historial",
+                        query = "$artist official audio"
+                    )
+                }
+                val curated = listOf(
+                    PlaylistSeed(
+                        id = "pl_for_you_lofi",
+                        title = "Lo-Fi Nocturno",
+                        subtitle = "Beats para fluir",
+                        query = "lofi chill beats instrumental study"
+                    ),
+                    PlaylistSeed(
+                        id = "pl_for_you_synth",
+                        title = "Synth Suave",
+                        subtitle = "Atmósfera electrónica",
+                        query = "synthwave chill ambient electronic"
+                    ),
+                    PlaylistSeed(
+                        id = "pl_for_you_acoustic",
+                        title = "Sesión Acústica",
+                        subtitle = "Indie & estudio",
+                        query = "acoustic indie live session audio"
+                    ),
+                    PlaylistSeed(
+                        id = "pl_for_you_focus",
+                        title = "Focus Profundo",
+                        subtitle = "Instrumental continuo",
+                        query = "deep focus ambient instrumental music"
+                    )
+                )
+                (personal + curated).take(4)
+            }
+            RecommendationTopic.LOFI_FOCUS -> listOf(
+                PlaylistSeed("pl_lofi_study", "Lo-Fi Study Tape", "Concentración suave", "lofi hip hop study beats"),
+                PlaylistSeed("pl_lofi_jazz", "Jazzhop Suave", "Acordes cálidos", "chill jazzhop instrumental beats"),
+                PlaylistSeed("pl_lofi_rain", "Lluvia & Vinilo", "Texturas lo-fi", "rainy lofi chill beats"),
+                PlaylistSeed("pl_lofi_night", "Late Night Beats", "Sesión nocturna", "late night lofi chillhop mix")
+            )
+            RecommendationTopic.SYNTH_ELECTRO -> listOf(
+                PlaylistSeed("pl_synth_chill", "Synthwave Chill", "Retrowave melódico", "chill synthwave retrowave instrumental"),
+                PlaylistSeed("pl_synth_modular", "Ambient Modular", "Capas analógicas", "ambient modular synth electronic"),
+                PlaylistSeed("pl_synth_down", "Downtempo Pulse", "Electrónica calma", "downtempo electronic chill music"),
+                PlaylistSeed("pl_synth_garage", "Future Garage", "Groove atmosférico", "chill future garage electronic")
+            )
+            RecommendationTopic.ACOUSTIC_SESSION -> listOf(
+                PlaylistSeed("pl_ac_intimate", "Acústico Íntimo", "Voces y guitarra", "acoustic indie live session"),
+                PlaylistSeed("pl_ac_piano", "Piano & Cuerdas", "Neoclásico suave", "modern classical piano ambient"),
+                PlaylistSeed("pl_ac_folk", "Folk Nocturno", "Calma orgánica", "indie folk acoustic chill"),
+                PlaylistSeed("pl_ac_unplugged", "Unplugged Studio", "Sesiones en vivo", "unplugged studio acoustic audio")
+            )
+            RecommendationTopic.LOCAL_MIX -> emptyList()
+        }
+    }
+
+    private fun buildLocalPlaylists(localTracks: List<Track>): List<RecommendedPlaylist> {
+        val playlists = mutableListOf<RecommendedPlaylist>()
+        playlists += RecommendedPlaylist(
+            id = "pl_local_top",
+            title = "Favoritas Locales",
+            subtitle = "Tus pistas más oídas",
+            badge = "${localTracks.size} PISTAS",
+            artworkUri = localTracks.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri,
+            tracks = localTracks.take(16),
+            isLocal = true
+        )
+        localTracks
+            .groupBy { it.album.ifBlank { it.artist }.ifBlank { "Biblioteca Local" } }
+            .entries
+            .filter { it.value.isNotEmpty() }
+            .take(5)
+            .forEachIndexed { idx, (collectionName, items) ->
+                playlists += RecommendedPlaylist(
+                    id = "pl_local_group_$idx",
+                    title = collectionName,
+                    subtitle = items.firstOrNull()?.artist ?: "Archivo local",
+                    badge = "LOCAL · ${items.size}",
+                    artworkUri = items.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri,
+                    tracks = items,
+                    isLocal = true
+                )
+            }
+        return playlists
     }
 
     /**

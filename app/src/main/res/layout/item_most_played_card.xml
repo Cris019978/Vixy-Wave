@@ -2,19 +2,19 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
-    android:layout_width="148dp"
+    android:layout_width="154dp"
     android:layout_height="wrap_content"
     android:layout_marginEnd="12dp"
-    android:background="@drawable/bg_artwork_frame"
+    android:background="@drawable/bg_soft_card"
     android:clickable="true"
     android:focusable="true"
     android:foreground="?attr/selectableItemBackground"
     android:orientation="vertical"
-    android:padding="10dp">
+    android:padding="11dp">
 
     <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="128dp">
+        android:layout_height="132dp">
 
         <com.google.android.material.imageview.ShapeableImageView
             android:id="@+id/ivMostPlayedArt"
@@ -23,16 +23,15 @@
             android:contentDescription="@string/cd_album_art"
             android:scaleType="centerCrop"
             android:src="@drawable/artwork_vixy_placeholder_1796229770135"
-            app:shapeAppearanceOverlay="@style/ShapeAppearance.Vixy.Artwork" />
+            app:shapeAppearanceOverlay="@style/ShapeAppearance.Vixy.SoftThumb" />
 
         <TextView
             android:id="@+id/tvPlayCountBadge"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="top|end"
-            android:layout_margin="6dp"
-            android:background="@drawable/bg_hairline_pill"
-            android:backgroundTint="#D90B0B0E"
+            android:layout_margin="7dp"
+            android:background="@drawable/bg_soft_pill_badge"
             android:fontFamily="@font/jetbrains_mono"
             android:fontFeatureSettings="tnum"
             android:paddingHorizontal="8dp"

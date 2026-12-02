@@ -94,7 +94,6 @@ class YoutubeOpenSourceProvider(
                     val extractor = youtube.getSearchExtractor(trimmed)
 
                     val infoItemsPage = if (pageToken == null) {
-                        pageRegistry.clear()
                         extractor.fetchPage()
                         extractor.initialPage
                     } else {

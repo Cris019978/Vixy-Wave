@@ -21,11 +21,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.Player
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import coil.load
 import com.example.R
+import com.example.data.model.RecommendedPlaylist
 import com.example.data.model.RemoteLoadState
-import com.example.data.model.Track
 import com.example.data.repository.RecommendationTopic
 import com.example.databinding.ActivityPlayerBinding
 import com.example.databinding.BottomSheetQueueBinding
@@ -52,7 +53,7 @@ class PlayerActivity : AppCompatActivity() {
     private val viewModel: PlayerViewModel by viewModels()
 
     private lateinit var mostPlayedAdapter: MostPlayedAdapter
-    private lateinit var recommendationsAdapter: SearchResultsAdapter
+    private lateinit var recommendationsAdapter: RecommendedPlaylistsAdapter
 
     private var queueAdapter: QueueAdapter? = null
     private var isScrubbingLocally = false
@@ -122,15 +123,22 @@ class PlayerActivity : AppCompatActivity() {
             LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         binding.rvMostPlayed.adapter = mostPlayedAdapter
 
-        recommendationsAdapter = SearchResultsAdapter(
-            onPlayClicked = { track ->
-                viewModel.playRemoteOrRecommendedTrack(track, expandPlayerAfter = false)
+        recommendationsAdapter = RecommendedPlaylistsAdapter(
+            onPlayPlaylist = { playlist ->
+                viewModel.playRecommendedPlaylist(playlist)
             },
-            onAddToQueueClicked = { track ->
-                viewModel.addSearchTrackToQueue(track)
+            onEnqueuePlaylist = { playlist ->
+                viewModel.enqueueRecommendedPlaylist(playlist)
             }
         )
-        binding.rvRecommendations.layoutManager = LinearLayoutManager(this)
+        val spanCount = if (resources.configuration.screenWidthDp >= 600) 3 else 2
+        val spacingPx = (14 * resources.displayMetrics.density).toInt()
+        binding.rvRecommendations.layoutManager = GridLayoutManager(this, spanCount)
+        if (binding.rvRecommendations.itemDecorationCount == 0) {
+            binding.rvRecommendations.addItemDecoration(
+                GridSpacingItemDecoration(spanCount = spanCount, spacingPx = spacingPx)
+            )
+        }
         binding.rvRecommendations.adapter = recommendationsAdapter
     }
 
@@ -234,6 +242,7 @@ class PlayerActivity : AppCompatActivity() {
             bufferTrack = palette.trackBuffer
         )
         mostPlayedAdapter.setAccentColor(palette.accent)
+        recommendationsAdapter.setAccentColor(palette.accent)
 
         // Sync expand / shrink player transition
         applyPlayerExpansionState(state.isPlayerExpanded)
@@ -407,7 +416,7 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun renderRecommendations(recState: RemoteLoadState<List<Track>>) {
+    private fun renderRecommendations(recState: RemoteLoadState<List<RecommendedPlaylist>>) {
         when (recState) {
             RemoteLoadState.Idle -> {
                 binding.recLoadingContainer.visibility = View.GONE

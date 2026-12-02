@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.VixyApp
 import com.example.data.model.AudioSourceType
+import com.example.data.model.RecommendedPlaylist
 import com.example.data.model.RemoteLoadState
 import com.example.data.model.SearchResultPage
 import com.example.data.model.Track
@@ -75,8 +76,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val searchState: StateFlow<RemoteLoadState<SearchResultPage>> = _searchState.asStateFlow()
 
     private val _recommendationsState =
-        MutableStateFlow<RemoteLoadState<List<Track>>>(RemoteLoadState.Loading())
-    val recommendationsState: StateFlow<RemoteLoadState<List<Track>>> =
+        MutableStateFlow<RemoteLoadState<List<RecommendedPlaylist>>>(RemoteLoadState.Loading())
+    val recommendationsState: StateFlow<RemoteLoadState<List<RecommendedPlaylist>>> =
         _recommendationsState.asStateFlow()
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -197,7 +198,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         recommendationJob?.cancel()
         recommendationJob = viewModelScope.launch {
             _recommendationsState.value = RemoteLoadState.Loading()
-            _recommendationsState.value = trackRepository.fetchRecommendations(topic)
+            _recommendationsState.value = trackRepository.fetchRecommendedPlaylists(topic)
         }
     }
 
@@ -351,6 +352,57 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             trackRepository.saveRemoteTrackToLibrary(track)
             playbackController.enqueueTrack(track)
             _events.tryEmit("En cola: ${track.title}")
+        }
+    }
+
+    fun playRecommendedPlaylist(playlist: RecommendedPlaylist) {
+        if (playlist.tracks.isEmpty()) {
+            _events.tryEmit("Esta playlist no tiene pistas disponibles.")
+            return
+        }
+        resolveJob?.cancel()
+        resolveJob = viewModelScope.launch {
+            isResolvingStream.value = true
+            try {
+                val firstTrack = playlist.tracks.first()
+                val preparedFirst = trackRepository.prepareTrackForPlayback(firstTrack)
+                preparedFirst.onSuccess { readyFirst ->
+                    val rest = playlist.tracks.drop(1)
+                    rest.forEach { track ->
+                        if (track.sourceType == AudioSourceType.REMOTE_FREE) {
+                            trackRepository.saveRemoteTrackToLibrary(track)
+                        }
+                    }
+                    val fullQueue = listOf(readyFirst) + rest
+                    lastRecordedPlayTrackId = readyFirst.id
+                    trackRepository.recordTrackPlay(readyFirst.id)
+                    playbackController.setQueueAndPlay(
+                        tracks = fullQueue,
+                        startIndex = 0,
+                        startPositionMs = 0L,
+                        autoPlay = true
+                    )
+                }.onFailure { err ->
+                    _events.tryEmit(err.localizedMessage ?: "No se pudo iniciar la playlist.")
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } finally {
+                isResolvingStream.value = false
+            }
+        }
+    }
+
+    fun enqueueRecommendedPlaylist(playlist: RecommendedPlaylist) {
+        if (playlist.tracks.isEmpty()) return
+        viewModelScope.launch {
+            playlist.tracks.forEach { track ->
+                if (track.sourceType == AudioSourceType.REMOTE_FREE) {
+                    trackRepository.saveRemoteTrackToLibrary(track)
+                }
+                playbackController.enqueueTrack(track)
+            }
+            _events.tryEmit("Playlist en cola: ${playlist.title} (${playlist.trackCount} pistas)")
         }
     }
 

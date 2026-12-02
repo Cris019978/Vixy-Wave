@@ -125,3 +125,20 @@ sealed interface RemoteLoadState<out T> {
     data class Error(val error: RemoteSourceError, val canRetry: Boolean = true) :
         RemoteLoadState<Nothing>
 }
+
+/**
+ * Curated system-recommended playlist/mix generated dynamically from SearchExtractor
+ * and/or the user's local library, rendered as ordered rounded-square cards on Home.
+ */
+data class RecommendedPlaylist(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val badge: String,
+    val artworkUri: String?,
+    val tracks: List<Track>,
+    val isLocal: Boolean = false
+) {
+    val trackCount: Int get() = tracks.size
+}
+

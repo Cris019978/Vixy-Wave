@@ -110,4 +110,29 @@ class ExampleUnitTest {
         assertFalse(fresh.isExpired(1_500L))
         assertTrue(fresh.isExpired(2_000L))
     }
+
+    @Test
+    fun `recommended playlist exposes accurate track count and collection metadata`() {
+        val sampleTrack = Track(
+            id = "yt_demo1",
+            title = "Lofi Chill",
+            artist = "Veyra Studio",
+            album = "YouTube Open Source",
+            durationMs = 180_000L,
+            uri = "vixy-yt://demo1",
+            artworkUri = "https://i.ytimg.com/vi/demo1/hqdefault.jpg",
+            sourceType = AudioSourceType.REMOTE_FREE
+        )
+        val playlist = com.example.data.model.RecommendedPlaylist(
+            id = "pl_lofi",
+            title = "Lo-Fi Nocturno",
+            subtitle = "Beats para fluir",
+            badge = "2 PISTAS",
+            artworkUri = sampleTrack.artworkUri,
+            tracks = listOf(sampleTrack, sampleTrack.copy(id = "yt_demo2"))
+        )
+        assertEquals(2, playlist.trackCount)
+        assertEquals("Lo-Fi Nocturno", playlist.title)
+        assertFalse(playlist.isLocal)
+    }
 }

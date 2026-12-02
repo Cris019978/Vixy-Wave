@@ -63,5 +63,13 @@
     <string name="home_topic_synth">Synth</string>
     <string name="home_topic_acoustic">Acústico</string>
     <string name="home_topic_local">Locales</string>
-    <string name="home_rec_empty">No hay recomendaciones disponibles en este modo todavía.</string>
+    <string name="home_rec_empty">No hay playlists recomendadas disponibles en este modo todavía.</string>
+    <string name="home_greeting_title">Inicio</string>
+    <string name="home_most_played_soft_title">Tus más escuchadas</string>
+    <string name="home_recommendations_soft_title">Playlists para ti</string>
+    <string name="home_recommendations_subtitle">Selección inteligente · SearchExtractor</string>
+    <string name="action_play_playlist">Reproducir playlist</string>
+    <string name="action_enqueue_playlist">Añadir playlist a la cola</string>
+    <string name="playlist_added_to_queue">Playlist en cola: %1$s (%2$d pistas)</string>
+    <string name="playlist_empty_error">Esta playlist no tiene pistas disponibles.</string>
 </resources>
