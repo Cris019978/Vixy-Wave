@@ -2,6 +2,8 @@ package com.example.ui.player
 
 import android.Manifest
 import android.content.res.ColorStateList
+import android.graphics.RenderEffect
+import android.graphics.Shader
 import android.os.Build
 import android.os.Bundle
 import android.text.Editable
@@ -38,6 +40,7 @@ import com.example.theme.VeyraSurfaceMode
 import com.example.theme.VeyraThemeResolver
 import com.example.theme.VeyraTimeFormatter
 import com.example.ui.views.RemainingTimeProgressView
+import com.example.ui.views.SoftBlurTransformation
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.launch
@@ -58,6 +61,8 @@ class PlayerActivity : AppCompatActivity() {
     private var queueAdapter: QueueAdapter? = null
     private var isScrubbingLocally = false
     private var renderedExpandedState: Boolean? = null
+    private var lastLoadedArtworkKey: String? = null
+    private val blurTransformation = SoftBlurTransformation()
 
     private val audioPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -80,9 +85,18 @@ class PlayerActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, collapseBackCallback)
 
         applyEdgeToEdgeInsets()
+        setupBlurredBackdrop()
         setupHomeLists()
         setupControls()
         observeUiState()
+    }
+
+    private fun setupBlurredBackdrop() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            binding.ivPlayerBlurredBg.setRenderEffect(
+                RenderEffect.createBlurEffect(90f, 90f, Shader.TileMode.CLAMP)
+            )
+        }
     }
 
     override fun onStart() {
@@ -238,8 +252,8 @@ class PlayerActivity : AppCompatActivity() {
         binding.remainingTimeProgressView.setVisualStyle(state.theme.progressStyle)
         binding.remainingTimeProgressView.setColors(
             accent = palette.accent,
-            inactiveTrack = palette.trackInactive,
-            bufferTrack = palette.trackBuffer
+            inactiveTrack = 0x45FFFFFF,
+            bufferTrack = 0x73FFFFFF
         )
         mostPlayedAdapter.setAccentColor(palette.accent)
         recommendationsAdapter.setAccentColor(palette.accent)
@@ -292,52 +306,78 @@ class PlayerActivity : AppCompatActivity() {
         if (track != null) {
             binding.miniPlayerBar.visibility = View.VISIBLE
             binding.tvTrackTitle.text = track.title
-            binding.tvTrackArtist.text = "${track.artist} — ${track.album}"
-            binding.tvTechnicalMeta.text = track.technicalSummary()
+            binding.tvTrackArtist.text = track.artist
+            binding.tvTechnicalMeta.text = track.technicalOriginLabel()
+            binding.tvTechnicalRate.text = track.technicalQualityLabel()
 
             binding.tvMiniTitle.text = track.title
             binding.tvMiniSubtitle.text = "${track.artist} · $remainingStr"
 
-            binding.ivAlbumArtwork.load(track.parsedArtworkUri()) {
-                crossfade(220)
-                placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
-                error(R.drawable.artwork_vixy_placeholder_1796229770135)
-            }
-            binding.ivMiniArtwork.load(track.parsedArtworkUri()) {
-                crossfade(180)
-                placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
-                error(R.drawable.artwork_vixy_placeholder_1796229770135)
+            val artKey = track.artworkUri ?: "__placeholder__"
+            if (lastLoadedArtworkKey != artKey) {
+                lastLoadedArtworkKey = artKey
+                val artUri = track.parsedArtworkUri()
+                binding.ivAlbumArtwork.load(artUri) {
+                    crossfade(240)
+                    placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
+                    error(R.drawable.artwork_vixy_placeholder_1796229770135)
+                }
+                binding.ivPlayerBlurredBg.load(artUri ?: R.drawable.artwork_vixy_placeholder_1796229770135) {
+                    crossfade(360)
+                    transformations(blurTransformation)
+                    placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
+                    error(R.drawable.artwork_vixy_placeholder_1796229770135)
+                }
+                binding.ivMiniArtwork.load(artUri) {
+                    crossfade(180)
+                    placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
+                    error(R.drawable.artwork_vixy_placeholder_1796229770135)
+                }
             }
         } else {
             binding.miniPlayerBar.visibility = View.GONE
             binding.tvTrackTitle.text = getString(R.string.empty_track_title)
             binding.tvTrackArtist.text = getString(R.string.empty_track_artist)
             binding.tvTechnicalMeta.text = getString(R.string.empty_tech_specs)
-            binding.ivAlbumArtwork.setImageResource(R.drawable.artwork_vixy_placeholder_1796229770135)
+            binding.tvTechnicalRate.text = ""
+            if (lastLoadedArtworkKey != "__empty__") {
+                lastLoadedArtworkKey = "__empty__"
+                binding.ivAlbumArtwork.setImageResource(R.drawable.artwork_vixy_placeholder_1796229770135)
+                binding.ivPlayerBlurredBg.load(R.drawable.artwork_vixy_placeholder_1796229770135) {
+                    transformations(blurTransformation)
+                }
+            }
         }
 
-        // Uiverse Play / Pause animated SVG toggle (both Full & Mini)
+        // Uiverse Play / Pause animated toggle (both Full Glass Ring & Mini)
         binding.btnPlayPause.setPlaying(state.playback.isPlaying)
         binding.btnMiniPlayPause.setPlaying(state.playback.isPlaying)
 
-        // Shuffle / Repeat accents
-        binding.btnShuffle.imageTintList = ColorStateList.valueOf(
-            if (state.playback.shuffleEnabled) palette.accent else getColor(R.color.vixy_text_muted)
+        // Animated outlined transport buttons (Shuffle, Previous, Next, Repeat)
+        binding.btnShuffle.setColors(
+            active = 0xFFFFFFFF.toInt(),
+            inactive = 0x80FFFFFF.toInt(),
+            accent = palette.accent
         )
-        binding.btnRepeat.setImageResource(
-            if (state.playback.repeatMode == Player.REPEAT_MODE_ONE) {
-                R.drawable.ic_repeat_one
-            } else {
-                R.drawable.ic_repeat
-            }
+        binding.btnShuffle.setTransportActive(state.playback.shuffleEnabled)
+
+        binding.btnPrevious.setColors(
+            active = 0xFFFFFFFF.toInt(),
+            inactive = 0x80FFFFFF.toInt(),
+            accent = palette.accent
         )
-        binding.btnRepeat.imageTintList = ColorStateList.valueOf(
-            if (state.playback.repeatMode != Player.REPEAT_MODE_OFF) {
-                palette.accent
-            } else {
-                getColor(R.color.vixy_text_muted)
-            }
+        binding.btnNext.setColors(
+            active = 0xFFFFFFFF.toInt(),
+            inactive = 0x80FFFFFF.toInt(),
+            accent = palette.accent
         )
+
+        binding.btnRepeat.setColors(
+            active = 0xFFFFFFFF.toInt(),
+            inactive = 0x80FFFFFF.toInt(),
+            accent = palette.accent
+        )
+        binding.btnRepeat.setRepeatModeState(state.playback.repeatMode)
 
         // Progress & Remaining Time
         binding.remainingTimeProgressView.updatePlaybackProgress(

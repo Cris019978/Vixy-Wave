@@ -58,6 +58,26 @@ data class Track(
         }
         return parts.joinToString(" · ")
     }
+
+    fun technicalOriginLabel(): String {
+        val origin = when {
+            sourceType == AudioSourceType.LOCAL -> "LOCAL"
+            isCachedOffline -> "CACHED"
+            providerId == "youtube_opensource" -> "YT OPEN"
+            else -> "STREAM"
+        }
+        return "$origin // ${codec.uppercase()}"
+    }
+
+    fun technicalQualityLabel(): String {
+        val rate = sampleRateHz?.takeIf { it > 0 }?.let { hz ->
+            val khz = hz / 1000.0
+            if (khz % 1.0 == 0.0) "${khz.toInt()} kHz"
+            else String.format(java.util.Locale.US, "%.1f kHz", khz)
+        }
+        val kbps = bitrateKbps?.takeIf { it > 0 }?.let { "$it kbps" }
+        return listOfNotNull(rate, kbps).joinToString(" · ").ifEmpty { "AUDIO" }
+    }
 }
 
 typealias TrackItem = Track

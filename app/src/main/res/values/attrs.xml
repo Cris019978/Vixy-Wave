@@ -21,5 +21,22 @@
     <declare-styleable name="UiversePlayPauseButton">
         <attr name="uiverseIconColor" format="color" />
         <attr name="uiverseIconSize" format="dimension" />
+        <attr name="uiverseVisualStyle" format="enum">
+            <enum name="solid_compact" value="0" />
+            <enum name="outlined_glass_ring" value="1" />
+        </attr>
+    </declare-styleable>
+
+    <declare-styleable name="AnimatedTransportButton">
+        <attr name="vixyTransportType" format="enum">
+            <enum name="shuffle" value="0" />
+            <enum name="previous" value="1" />
+            <enum name="next" value="2" />
+            <enum name="repeat" value="3" />
+        </attr>
+        <attr name="vixyTransportColor" format="color" />
+        <attr name="vixyTransportInactiveColor" format="color" />
+        <attr name="vixyTransportAccentColor" format="color" />
+        <attr name="vixyTransportIconSize" format="dimension" />
     </declare-styleable>
 </resources>

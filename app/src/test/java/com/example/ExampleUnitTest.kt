@@ -40,6 +40,8 @@ class ExampleUnitTest {
             sampleRateHz = 44100
         )
         assertEquals("LOCAL · FLAC · 960 kbps · 44.1 kHz", localTrack.technicalSummary())
+        assertEquals("LOCAL // FLAC", localTrack.technicalOriginLabel())
+        assertEquals("44.1 kHz · 960 kbps", localTrack.technicalQualityLabel())
         assertFalse(localTrack.isLazyResolvable())
 
         val ytTrack = localTrack.copy(
@@ -53,6 +55,7 @@ class ExampleUnitTest {
         )
         assertTrue(ytTrack.isLazyResolvable())
         assertEquals("YT OPEN · M4A · 128 kbps · 44.1 kHz", ytTrack.technicalSummary())
+        assertEquals("YT OPEN // M4A", ytTrack.technicalOriginLabel())
     }
 
     @Test

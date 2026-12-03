@@ -10,6 +10,9 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.util.AttributeSet
 import android.util.TypedValue
@@ -21,13 +24,18 @@ import androidx.core.content.withStyledAttributes
 import androidx.core.graphics.drawable.DrawableCompat
 import androidx.core.graphics.withSave
 import com.example.R
+import kotlin.math.PI
+import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Native Android adaptation of the Uiverse.io Play&Pause toggle ("quiet-lionfish-18").
- * Preserves the exact SVG silhouettes, white icon styling (--color: white, --size: 45dp),
- * and the 300ms keyframes-fill pop animation (scale 0 -> 1.1 -> 1.0, opacity 0 -> 1)
- * using Canvas + ValueAnimator with zero recomposition overhead.
+ * Supports both:
+ * - SOLID_COMPACT: original filled SVG silhouette for the compact Mini-Player.
+ * - OUTLINED_GLASS_RING: frosted double circular ring + crisp outlined Play/Pause paths
+ *   matching the full-player glass aesthetic while preserving the 300ms keyframes-fill pop
+ *   animation (scale 0 -> 1.1 -> 1.0, opacity 0 -> 1).
  */
 class UiversePlayPauseButton @JvmOverloads constructor(
     context: Context,
@@ -35,11 +43,17 @@ class UiversePlayPauseButton @JvmOverloads constructor(
     defStyleAttr: Int = 0
 ) : View(context, attrs, defStyleAttr) {
 
+    enum class VisualStyle {
+        SOLID_COMPACT,
+        OUTLINED_GLASS_RING
+    }
+
     private val density = resources.displayMetrics.density
 
     @ColorInt
     private var iconColor: Int = Color.WHITE
     private var iconHeightPx: Float = 45f * density
+    private var visualStyle: VisualStyle = VisualStyle.SOLID_COMPACT
 
     private val playDrawable: Drawable? =
         ContextCompat.getDrawable(context, R.drawable.ic_uiverse_play)?.mutate()
@@ -49,14 +63,43 @@ class UiversePlayPauseButton @JvmOverloads constructor(
     private var isPlayingState: Boolean = false
     private var animScale: Float = 1f
     private var animAlpha: Float = 1f
+    private var ringPulse: Float = 0f
 
     private var fillAnimator: ValueAnimator? = null
+
+    private val outerRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.25f * density
+        color = 0x66FFFFFF
+    }
+
+    private val innerGlassFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = 0x26FFFFFF
+    }
+
+    private val innerGlassBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.3f * density
+        color = 0x9EFFFFFF.toInt()
+    }
+
+    private val outlineIconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+        strokeWidth = 1.9f * density
+        color = iconColor
+    }
+
+    private val playOutlinePath = Path()
+    private val pauseLeftRect = RectF()
+    private val pauseRightRect = RectF()
 
     init {
         isClickable = true
         isFocusable = true
 
-        // Apply borderless Material ripple feedback so taps feel responsive without changing look
         if (background == null) {
             val outValue = TypedValue()
             if (context.theme.resolveAttribute(
@@ -75,6 +118,12 @@ class UiversePlayPauseButton @JvmOverloads constructor(
                 R.styleable.UiversePlayPauseButton_uiverseIconSize,
                 iconHeightPx
             )
+            val styleIndex = getInt(R.styleable.UiversePlayPauseButton_uiverseVisualStyle, 0)
+            visualStyle = if (styleIndex == 1) {
+                VisualStyle.OUTLINED_GLASS_RING
+            } else {
+                VisualStyle.SOLID_COMPACT
+            }
         }
 
         applyIconTint()
@@ -102,6 +151,7 @@ class UiversePlayPauseButton @JvmOverloads constructor(
         } else {
             animScale = 1f
             animAlpha = 1f
+            ringPulse = 0f
             invalidate()
         }
     }
@@ -111,6 +161,7 @@ class UiversePlayPauseButton @JvmOverloads constructor(
     private fun applyIconTint() {
         playDrawable?.let { DrawableCompat.setTint(it, iconColor) }
         pauseDrawable?.let { DrawableCompat.setTint(it, iconColor) }
+        outlineIconPaint.color = iconColor
     }
 
     private fun startKeyframesFillAnimation() {
@@ -136,6 +187,7 @@ class UiversePlayPauseButton @JvmOverloads constructor(
             addUpdateListener { anim ->
                 animScale = anim.getAnimatedValue(PROP_SCALE) as Float
                 animAlpha = anim.getAnimatedValue(PROP_ALPHA) as Float
+                ringPulse = sin(anim.animatedFraction * PI).toFloat()
                 invalidate()
             }
             start()
@@ -144,7 +196,8 @@ class UiversePlayPauseButton @JvmOverloads constructor(
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val minTouchPx = (48f * density).roundToInt()
-        val desiredPx = (iconHeightPx + 28f * density).roundToInt().coerceAtLeast(minTouchPx)
+        val extraPadding = if (visualStyle == VisualStyle.OUTLINED_GLASS_RING) 46f else 28f
+        val desiredPx = (iconHeightPx + extraPadding * density).roundToInt().coerceAtLeast(minTouchPx)
         setMeasuredDimension(
             resolveSize(desiredPx, widthMeasureSpec),
             resolveSize(desiredPx, heightMeasureSpec)
@@ -158,6 +211,14 @@ class UiversePlayPauseButton @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        if (visualStyle == VisualStyle.OUTLINED_GLASS_RING) {
+            drawOutlinedGlassRing(canvas)
+        } else {
+            drawSolidCompact(canvas)
+        }
+    }
+
+    private fun drawSolidCompact(canvas: Canvas) {
         val activeDrawable = if (isPlayingState) pauseDrawable else playDrawable ?: return
         activeDrawable ?: return
 
@@ -185,6 +246,64 @@ class UiversePlayPauseButton @JvmOverloads constructor(
         canvas.withSave {
             scale(animScale, animScale, cx, cy)
             activeDrawable.draw(this)
+        }
+    }
+
+    private fun drawOutlinedGlassRing(canvas: Canvas) {
+        val cx = width * 0.5f
+        val cy = height * 0.5f
+        val maxRadius = (min(width, height) * 0.5f) - (3f * density)
+        val outerR = maxRadius * (1f + 0.03f * ringPulse)
+        val innerR = (outerR - 6f * density).coerceAtLeast(iconHeightPx * 0.72f)
+
+        // Outer subtle hairline halo ring + inner frosted glass circle
+        outerRingPaint.alpha = (102 + (85 * ringPulse)).roundToInt().coerceIn(0, 255)
+        canvas.drawCircle(cx, cy, outerR, outerRingPaint)
+        canvas.drawCircle(cx, cy, innerR, innerGlassFillPaint)
+        canvas.drawCircle(cx, cy, innerR, innerGlassBorderPaint)
+
+        outlineIconPaint.alpha = (255f * animAlpha).roundToInt().coerceIn(0, 255)
+
+        canvas.withSave {
+            scale(animScale, animScale, cx, cy)
+            if (isPlayingState) {
+                // Outlined twin Pause bars matching reference style
+                val barH = iconHeightPx * 0.92f
+                val barW = iconHeightPx * 0.27f
+                val gap = iconHeightPx * 0.22f
+                val corner = 2.2f * density
+
+                pauseLeftRect.set(
+                    cx - gap * 0.5f - barW,
+                    cy - barH * 0.5f,
+                    cx - gap * 0.5f,
+                    cy + barH * 0.5f
+                )
+                pauseRightRect.set(
+                    cx + gap * 0.5f,
+                    cy - barH * 0.5f,
+                    cx + gap * 0.5f + barW,
+                    cy + barH * 0.5f
+                )
+                drawRoundRect(pauseLeftRect, corner, corner, outlineIconPaint)
+                drawRoundRect(pauseRightRect, corner, corner, outlineIconPaint)
+            } else {
+                // Outlined Play triangle optically centered inside ring
+                val h = iconHeightPx * 0.92f
+                val w = h * 0.84f
+                val opticalShiftX = w * 0.08f
+                val leftX = cx - w * 0.5f + opticalShiftX
+                val rightX = cx + w * 0.5f + opticalShiftX
+                val topY = cy - h * 0.5f
+                val bottomY = cy + h * 0.5f
+
+                playOutlinePath.reset()
+                playOutlinePath.moveTo(leftX, topY)
+                playOutlinePath.lineTo(rightX, cy)
+                playOutlinePath.lineTo(leftX, bottomY)
+                playOutlinePath.close()
+                drawPath(playOutlinePath, outlineIconPaint)
+            }
         }
     }
 

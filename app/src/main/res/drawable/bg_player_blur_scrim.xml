@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Top atmospheric vignette behind header icons -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:centerColor="#00050508"
+                android:centerY="0.24"
+                android:endColor="#00050508"
+                android:startColor="#C4040407" />
+        </shape>
+    </item>
+    <!-- Lower diffused fade blending artwork aura smoothly into deep dark controls zone -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:centerColor="#7306060A"
+                android:centerY="0.56"
+                android:endColor="#FA030305"
+                android:startColor="#1406060A" />
+        </shape>
+    </item>
+</layer-list>
