@@ -758,10 +758,56 @@
                             android:textSize="14sp" />
                     </com.google.android.material.textfield.TextInputLayout>
 
+                    <HorizontalScrollView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:scrollbars="none">
+
+                        <com.google.android.material.chip.ChipGroup
+                            android:id="@+id/chipGroupSearchFilter"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            app:chipSpacingHorizontal="8dp"
+                            app:selectionRequired="true"
+                            app:singleLine="true"
+                            app:singleSelection="true">
+
+                            <com.google.android.material.chip.Chip
+                                android:id="@+id/chipSearchAll"
+                                style="@style/Widget.Vixy.SoftFilterChip"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:checked="true"
+                                android:text="@string/search_filter_all" />
+
+                            <com.google.android.material.chip.Chip
+                                android:id="@+id/chipSearchSongs"
+                                style="@style/Widget.Vixy.SoftFilterChip"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="@string/search_filter_songs" />
+
+                            <com.google.android.material.chip.Chip
+                                android:id="@+id/chipSearchAlbums"
+                                style="@style/Widget.Vixy.SoftFilterChip"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="@string/search_filter_albums" />
+
+                            <com.google.android.material.chip.Chip
+                                android:id="@+id/chipSearchPlaylists"
+                                style="@style/Widget.Vixy.SoftFilterChip"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="@string/search_filter_playlists" />
+                        </com.google.android.material.chip.ChipGroup>
+                    </HorizontalScrollView>
+
                     <FrameLayout
                         android:layout_width="match_parent"
                         android:layout_height="0dp"
-                        android:layout_marginTop="12dp"
+                        android:layout_marginTop="10dp"
                         android:layout_weight="1">
 
                         <androidx.recyclerview.widget.RecyclerView

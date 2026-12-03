@@ -7,6 +7,8 @@ import com.example.VixyApp
 import com.example.data.model.AudioSourceType
 import com.example.data.model.RecommendedPlaylist
 import com.example.data.model.RemoteLoadState
+import com.example.data.model.RemoteMusicCollection
+import com.example.data.model.RemoteSearchFilter
 import com.example.data.model.SearchResultPage
 import com.example.data.model.Track
 import com.example.data.repository.RecommendationTopic
@@ -72,6 +74,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val hasPermission = MutableStateFlow(trackRepository.hasLocalAudioPermission())
     private val isPlayerExpanded = MutableStateFlow(false)
     private val selectedTopic = MutableStateFlow(RecommendationTopic.FOR_YOU)
+    private val searchFilter = MutableStateFlow(RemoteSearchFilter.ALL)
 
     private val _searchState = MutableStateFlow<RemoteLoadState<SearchResultPage>>(RemoteLoadState.Idle)
     val searchState: StateFlow<RemoteLoadState<SearchResultPage>> = _searchState.asStateFlow()
@@ -178,17 +181,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun observeActivePlaybackForPlayCounts() {
         viewModelScope.launch {
-            playbackController.state
-                .map { snapshot -> snapshot.isPlaying to snapshot.currentMediaId }
-                .distinctUntilChanged()
-                .collect { (playing, mediaId) ->
-                    if (playing && !mediaId.isNullOrBlank() && mediaId != lastRecordedPlayTrackId) {
-                        lastRecordedPlayTrackId = mediaId
-                        trackRepository.recordTrackPlay(mediaId)
-                    } else if (!playing && mediaId == null) {
-                        lastRecordedPlayTrackId = null
-                    }
+            playbackController.state.collect { snapshot ->
+                val mediaId = snapshot.currentMediaId
+                if (shouldRecordPlay(snapshot, lastRecordedPlayTrackId) && !mediaId.isNullOrBlank()) {
+                    lastRecordedPlayTrackId = mediaId
+                    trackRepository.recordTrackPlay(mediaId)
+                } else if (!snapshot.isPlaying && mediaId == null) {
+                    lastRecordedPlayTrackId = null
                 }
+            }
         }
     }
 
@@ -265,6 +266,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     // --- Online Search (Paginated & Cancellable) ---
 
+    fun setSearchFilter(filter: RemoteSearchFilter) {
+        if (searchFilter.value == filter) return
+        searchFilter.value = filter
+        if (lastSearchQuery.isNotBlank()) {
+            submitSearchImmediate(lastSearchQuery)
+        }
+    }
+
     fun onSearchQueryChanged(rawQuery: String) {
         val trimmed = rawQuery.trim()
         if (trimmed == lastSearchQuery && _searchState.value is RemoteLoadState.Success) {
@@ -278,10 +287,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
+        val activeFilter = searchFilter.value
         searchJob = viewModelScope.launch {
             delay(350L)
             _searchState.value = RemoteLoadState.Loading(isPagination = false)
-            _searchState.value = trackRepository.searchOnline(trimmed, pageToken = null)
+            _searchState.value = trackRepository.searchOnline(trimmed, activeFilter, pageToken = null)
         }
     }
 
@@ -295,25 +305,34 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
+        val activeFilter = searchFilter.value
         searchJob = viewModelScope.launch {
             _searchState.value = RemoteLoadState.Loading(isPagination = false)
-            _searchState.value = trackRepository.searchOnline(trimmed, pageToken = null)
+            _searchState.value = trackRepository.searchOnline(trimmed, activeFilter, pageToken = null)
         }
     }
 
     fun loadNextSearchPage() {
         val current = _searchState.value as? RemoteLoadState.Success ?: return
         val nextToken = current.data.nextPageToken ?: return
+        val activeFilter = searchFilter.value
 
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
-            val result = trackRepository.searchOnline(current.data.query, pageToken = nextToken)
+            val result = trackRepository.searchOnline(
+                query = current.data.query,
+                filter = activeFilter,
+                pageToken = nextToken
+            )
             _searchState.value = when (result) {
                 is RemoteLoadState.Success -> {
-                    val merged = (current.data.items + result.data.items).distinctBy { it.id }
+                    val mergedSongs = (current.data.items + result.data.items).distinctBy { it.id }
+                    val mergedCols =
+                        (current.data.collections + result.data.collections).distinctBy { it.browseId }
                     RemoteLoadState.Success(
                         current.data.copy(
-                            items = merged,
+                            items = mergedSongs,
+                            collections = mergedCols,
                             nextPageToken = result.data.nextPageToken
                         )
                     )
@@ -348,9 +367,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val prepared = trackRepository.prepareTrackForPlayback(track)
                 prepared.onSuccess { readyTrack ->
-                    lastRecordedPlayTrackId = readyTrack.id
-                    trackRepository.recordTrackPlay(readyTrack.id)
                     playbackController.playImmediateTrack(readyTrack)
+                    if (lastRecordedPlayTrackId == readyTrack.id) {
+                        lastRecordedPlayTrackId = null
+                    }
                     if (expandPlayerAfter) {
                         isPlayerExpanded.value = true
                     }
@@ -392,14 +412,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         }
                     }
                     val fullQueue = listOf(readyFirst) + rest
-                    lastRecordedPlayTrackId = readyFirst.id
-                    trackRepository.recordTrackPlay(readyFirst.id)
                     playbackController.setQueueAndPlay(
                         tracks = fullQueue,
                         startIndex = 0,
                         startPositionMs = 0L,
                         autoPlay = true
                     )
+                    if (lastRecordedPlayTrackId == readyFirst.id) {
+                        lastRecordedPlayTrackId = null
+                    }
                 }.onFailure { err ->
                     _events.tryEmit(err.localizedMessage ?: "No se pudo iniciar la playlist.")
                 }
@@ -424,23 +445,82 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun playCollection(collection: RemoteMusicCollection) {
+        resolveJob?.cancel()
+        resolveJob = viewModelScope.launch {
+            isResolvingStream.value = true
+            try {
+                val tracksResult = trackRepository.fetchCollectionTracks(collection)
+                tracksResult.onSuccess { tracks ->
+                    val first = tracks.first()
+                    val preparedFirst = trackRepository.prepareTrackForPlayback(first)
+                    preparedFirst.onSuccess { readyFirst ->
+                        val rest = tracks.drop(1)
+                        rest.forEach { t ->
+                            if (t.sourceType == AudioSourceType.REMOTE_FREE) {
+                                trackRepository.saveRemoteTrackToLibrary(t)
+                            }
+                        }
+                        val fullQueue = listOf(readyFirst) + rest
+                        playbackController.setQueueAndPlay(
+                            tracks = fullQueue,
+                            startIndex = 0,
+                            startPositionMs = 0L,
+                            autoPlay = true
+                        )
+                        if (lastRecordedPlayTrackId == readyFirst.id) {
+                            lastRecordedPlayTrackId = null
+                        }
+                    }.onFailure { err ->
+                        _events.tryEmit(err.localizedMessage ?: "No se pudo reproducir el álbum o playlist.")
+                    }
+                }.onFailure { err ->
+                    _events.tryEmit(err.localizedMessage ?: "No se encontraron pistas en ${collection.title}.")
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } finally {
+                isResolvingStream.value = false
+            }
+        }
+    }
+
+    fun enqueueCollection(collection: RemoteMusicCollection) {
+        viewModelScope.launch {
+            val result = trackRepository.fetchCollectionTracks(collection)
+            result.onSuccess { tracks ->
+                tracks.forEach { t ->
+                    if (t.sourceType == AudioSourceType.REMOTE_FREE) {
+                        trackRepository.saveRemoteTrackToLibrary(t)
+                    }
+                    playbackController.enqueueTrack(t)
+                }
+                _events.tryEmit("${collection.kind.labelEs} en cola: ${collection.title} (${tracks.size} pistas)")
+            }.onFailure { err ->
+                _events.tryEmit(err.localizedMessage ?: "No se pudo añadir ${collection.title}.")
+            }
+        }
+    }
+
     // --- Playback Controls ---
 
     fun playTrack(track: Track) {
         val queue = uiState.value.filteredTracks.ifEmpty { uiState.value.allTracks }
         val index = queue.indexOfFirst { it.id == track.id }.takeIf { it >= 0 } ?: 0
-        lastRecordedPlayTrackId = track.id
-        viewModelScope.launch { trackRepository.recordTrackPlay(track.id) }
         playbackController.setQueueAndPlay(queue, index, startPositionMs = 0L, autoPlay = true)
+        if (lastRecordedPlayTrackId == track.id) {
+            lastRecordedPlayTrackId = null
+        }
     }
 
     fun togglePlayPause() {
         val state = uiState.value
         if (playbackController.currentQueueCount() == 0 && state.allTracks.isNotEmpty()) {
             val first = state.allTracks.first()
-            lastRecordedPlayTrackId = first.id
-            viewModelScope.launch { trackRepository.recordTrackPlay(first.id) }
             playbackController.setQueueAndPlay(state.allTracks, 0, autoPlay = true)
+            if (lastRecordedPlayTrackId == first.id) {
+                lastRecordedPlayTrackId = null
+            }
         } else {
             playbackController.togglePlayPause()
         }
@@ -520,5 +600,22 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         recommendationJob?.cancel()
         playbackController.disconnect()
         super.onCleared()
+    }
+
+    companion object {
+        internal fun shouldRecordPlay(
+            snapshot: PlaybackStateSnapshot,
+            lastRecordedTrackId: String?
+        ): Boolean {
+            val mediaId = snapshot.currentMediaId
+            return snapshot.isConnected &&
+                snapshot.isReady &&
+                snapshot.isPlaying &&
+                !snapshot.isBuffering &&
+                snapshot.errorMessage == null &&
+                snapshot.positionMs > 0L &&
+                !mediaId.isNullOrBlank() &&
+                mediaId != lastRecordedTrackId
+        }
     }
 }

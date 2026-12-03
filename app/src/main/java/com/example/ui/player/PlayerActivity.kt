@@ -32,6 +32,7 @@ import com.example.R
 import com.example.data.model.AudioSourceType
 import com.example.data.model.RecommendedPlaylist
 import com.example.data.model.RemoteLoadState
+import com.example.data.model.RemoteSearchFilter
 import com.example.data.model.SearchResultPage
 import com.example.data.model.Track
 import com.example.data.repository.RecommendationTopic
@@ -182,13 +183,19 @@ class PlayerActivity : AppCompatActivity() {
         binding.rvLibraryTracks.layoutManager = LinearLayoutManager(this)
         binding.rvLibraryTracks.adapter = libraryAdapter
 
-        // Tab 3: Inline Buscar list
+        // Tab 3: Inline Buscar list (Songs, Albums & Playlists)
         inlineSearchAdapter = SearchResultsAdapter(
-            onPlayClicked = { track ->
+            onPlayTrackClicked = { track ->
                 viewModel.playRemoteOrRecommendedTrack(track, expandPlayerAfter = false)
             },
-            onAddToQueueClicked = { track ->
+            onAddTrackToQueueClicked = { track ->
                 viewModel.addSearchTrackToQueue(track)
+            },
+            onPlayCollectionClicked = { collection ->
+                viewModel.playCollection(collection)
+            },
+            onAddCollectionToQueueClicked = { collection ->
+                viewModel.enqueueCollection(collection)
             }
         )
         binding.rvInlineSearchResults.layoutManager = LinearLayoutManager(this)
@@ -285,6 +292,15 @@ class PlayerActivity : AppCompatActivity() {
             } else {
                 false
             }
+        }
+        binding.chipGroupSearchFilter.setOnCheckedStateChangeListener { _, checkedIds ->
+            val filter = when (checkedIds.firstOrNull()) {
+                R.id.chipSearchSongs -> RemoteSearchFilter.SONGS
+                R.id.chipSearchAlbums -> RemoteSearchFilter.ALBUMS
+                R.id.chipSearchPlaylists -> RemoteSearchFilter.PLAYLISTS
+                else -> RemoteSearchFilter.ALL
+            }
+            viewModel.setSearchFilter(filter)
         }
         binding.btnInlineSearchRetry.setOnClickListener { viewModel.retrySearch() }
         binding.btnInlineSearchLoadMore.setOnClickListener { viewModel.loadNextSearchPage() }
@@ -706,7 +722,7 @@ class PlayerActivity : AppCompatActivity() {
                 binding.inlineSearchMorphingLoader.setLoading(false)
                 binding.inlineSearchStatusContainer.visibility = View.GONE
                 binding.rvInlineSearchResults.visibility = View.VISIBLE
-                inlineSearchAdapter.submitList(searchState.data.items)
+                inlineSearchAdapter.submitList(searchState.data.toCatalogItems())
                 binding.btnInlineSearchLoadMore.visibility =
                     if (searchState.data.hasMore) View.VISIBLE else View.GONE
             }

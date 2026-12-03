@@ -1,21 +1,23 @@
 package com.example
 
 import com.example.data.model.AudioSourceType
+import com.example.data.model.RecommendedPlaylist
+import com.example.data.model.RemoteCollectionKind
+import com.example.data.model.RemoteSearchFilter
 import com.example.data.model.ResolvedAudioStream
 import com.example.data.model.Track
 import com.example.data.source.YoutubeOpenSourceProvider
+import com.example.data.source.innertube.YouTubeMusicInnerTubeClient
+import com.example.playback.PlaybackStateSnapshot
 import com.example.theme.VeyraDisplayMode
 import com.example.theme.VeyraThemeState
 import com.example.theme.VeyraTimeFormatter
+import com.example.ui.player.PlayerViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.schabi.newpipe.extractor.MediaFormat
-import org.schabi.newpipe.extractor.stream.AudioStream
-import org.schabi.newpipe.extractor.stream.DeliveryMethod
 
 class ExampleUnitTest {
 
@@ -50,18 +52,18 @@ class ExampleUnitTest {
             id = "yt_dQw4w9WgXcQ",
             uri = "vixy-yt://dQw4w9WgXcQ",
             sourceType = AudioSourceType.REMOTE_FREE,
-            codec = "m4a",
-            bitrateKbps = 128,
+            codec = "opus",
+            bitrateKbps = 136,
             providerId = YoutubeOpenSourceProvider.PROVIDER_ID,
             isCachedOffline = false
         )
         assertTrue(ytTrack.isLazyResolvable())
-        assertEquals("YT OPEN · M4A · 128 kbps · 44.1 kHz", ytTrack.technicalSummary())
-        assertEquals("YT OPEN // M4A", ytTrack.technicalOriginLabel())
+        assertEquals("YT OPEN · OPUS · 136 kbps · 44.1 kHz", ytTrack.technicalSummary())
+        assertEquals("YT OPEN // OPUS", ytTrack.technicalOriginLabel())
     }
 
     @Test
-    fun `youtube provider parses video ids and selects optimal progressive audio stream`() {
+    fun `innertube client parses songs, albums, playlists, square artwork, and explore mixes`() {
         assertEquals(
             "abc123XYZ",
             YoutubeOpenSourceProvider.extractVideoId("vixy-yt://abc123XYZ")
@@ -70,37 +72,151 @@ class ExampleUnitTest {
             "https://www.youtube.com/watch?v=abc123XYZ",
             YoutubeOpenSourceProvider.toWatchUrl("vixy-yt://abc123XYZ")
         )
+        assertEquals(
+            "https://lh3.googleusercontent.com/cover=w544-h544-l90-rj",
+            YouTubeMusicInnerTubeClient.upgradeSquareArtworkUrl(
+                "https://lh3.googleusercontent.com/cover=w120-h120-l90-rj"
+            )
+        )
 
         val provider = YoutubeOpenSourceProvider()
-        val torrentStream = AudioStream.Builder()
-            .setId("tor")
-            .setContent("magnet:?xt=urn:btih:123", false)
-            .setMediaFormat(MediaFormat.M4A)
-            .setAverageBitrate(320)
-            .setDeliveryMethod(DeliveryMethod.TORRENT)
-            .build()
+        val searchJson = """
+            {
+              "contents": {
+                "tabbedSearchResultsRenderer": {
+                  "tabs": [
+                    {
+                      "tabRenderer": {
+                        "content": {
+                          "sectionListRenderer": {
+                            "contents": [
+                              {
+                                "musicShelfRenderer": {
+                                  "continuations": [
+                                    { "nextContinuationData": { "continuation": "NEXT_PAGE_TOKEN_1" } }
+                                  ],
+                                  "contents": [
+                                    {
+                                      "musicResponsiveListItemRenderer": {
+                                        "playlistItemData": { "videoId": "songXYZ01" },
+                                        "thumbnail": {
+                                          "musicThumbnailRenderer": {
+                                            "thumbnail": {
+                                              "thumbnails": [
+                                                { "url": "https://lh3.googleusercontent.com/art1=w60-h60-l90-rj", "width": 60 }
+                                              ]
+                                            }
+                                          }
+                                        },
+                                        "flexColumns": [
+                                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [ { "text": "Midnight Drift" } ] } } },
+                                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [ { "text": "Canción • Veyra Pulse • Neon Tape • 3:42" } ] } } }
+                                        ]
+                                      }
+                                    },
+                                    {
+                                      "musicResponsiveListItemRenderer": {
+                                        "navigationEndpoint": { "browseEndpoint": { "browseId": "MPREb_album01" } },
+                                        "thumbnail": {
+                                          "musicThumbnailRenderer": {
+                                            "thumbnail": {
+                                              "thumbnails": [
+                                                { "url": "https://lh3.googleusercontent.com/alb1=w120-h120-l90-rj", "width": 120 }
+                                              ]
+                                            }
+                                          }
+                                        },
+                                        "flexColumns": [
+                                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [ { "text": "Neon Horizon" } ] } } },
+                                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [ { "text": "Álbum • Veyra Pulse • 2025" } ] } } }
+                                        ]
+                                      }
+                                    }
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
 
-        assertNull(provider.selectOptimalAudioStream(listOf(torrentStream)))
+        val catalog = provider.parseMusicSearchCatalog(
+            jsonText = searchJson,
+            query = "veyra",
+            filter = RemoteSearchFilter.ALL
+        )
+        assertEquals("NEXT_PAGE_TOKEN_1", catalog.nextPageToken)
+        assertEquals(1, catalog.songs.size)
+        assertEquals("yt_songXYZ01", catalog.songs.first().id)
+        assertEquals("Midnight Drift", catalog.songs.first().title)
+        assertEquals("Veyra Pulse", catalog.songs.first().artist)
+        assertEquals(222_000L, catalog.songs.first().durationMs)
+        assertEquals(
+            "https://lh3.googleusercontent.com/art1=w544-h544-l90-rj",
+            catalog.songs.first().artworkUri
+        )
 
-        val lowOpus = AudioStream.Builder()
-            .setId("249")
-            .setContent("https://example.com/249.webm", true)
-            .setMediaFormat(MediaFormat.WEBMA_OPUS)
-            .setAverageBitrate(50)
-            .setDeliveryMethod(DeliveryMethod.PROGRESSIVE_HTTP)
-            .build()
+        assertEquals(1, catalog.collections.size)
+        assertEquals(RemoteCollectionKind.ALBUM, catalog.collections.first().kind)
+        assertEquals("MPREb_album01", catalog.collections.first().browseId)
+        assertEquals(
+            "https://lh3.googleusercontent.com/alb1=w544-h544-l90-rj",
+            catalog.collections.first().artworkUri
+        )
 
-        val crispM4a = AudioStream.Builder()
-            .setId("140")
-            .setContent("https://example.com/140.m4a", true)
-            .setMediaFormat(MediaFormat.M4A)
-            .setAverageBitrate(128)
-            .setDeliveryMethod(DeliveryMethod.PROGRESSIVE_HTTP)
-            .build()
-
-        val selected = provider.selectOptimalAudioStream(listOf(torrentStream, lowOpus, crispM4a))
-        assertNotNull(selected)
-        assertEquals("140", selected?.id)
+        val exploreJson = """
+            {
+              "contents": {
+                "singleColumnBrowseResultsRenderer": {
+                  "tabs": [
+                    {
+                      "tabRenderer": {
+                        "content": {
+                          "sectionListRenderer": {
+                            "contents": [
+                              {
+                                "musicCarouselShelfRenderer": {
+                                  "contents": [
+                                    {
+                                      "musicTwoRowItemRenderer": {
+                                        "title": { "runs": [ { "text": "Lo-Fi Nocturno Mix" } ] },
+                                        "subtitle": { "runs": [ { "text": "Playlist • YouTube Music" } ] },
+                                        "navigationEndpoint": { "browseEndpoint": { "browseId": "VLPL_mix01" } },
+                                        "thumbnailRenderer": {
+                                          "musicThumbnailRenderer": {
+                                            "thumbnail": {
+                                              "thumbnails": [
+                                                { "url": "https://lh3.googleusercontent.com/mix1=w226-h226-l90-rj", "width": 226 }
+                                              ]
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+        val mixes = provider.parseExploreMixCollections(exploreJson)
+        assertEquals(1, mixes.size)
+        assertEquals("Lo-Fi Nocturno Mix", mixes.first().title)
+        assertEquals(RemoteCollectionKind.PLAYLIST, mixes.first().kind)
+        assertEquals("https://lh3.googleusercontent.com/mix1=w544-h544-l90-rj", mixes.first().artworkUri)
     }
 
     @Test
@@ -122,13 +238,13 @@ class ExampleUnitTest {
             id = "yt_demo1",
             title = "Lofi Chill",
             artist = "Veyra Studio",
-            album = "YouTube Open Source",
+            album = "YouTube Music",
             durationMs = 180_000L,
             uri = "vixy-yt://demo1",
             artworkUri = "https://i.ytimg.com/vi/demo1/hqdefault.jpg",
             sourceType = AudioSourceType.REMOTE_FREE
         )
-        val playlist = com.example.data.model.RecommendedPlaylist(
+        val playlist = RecommendedPlaylist(
             id = "pl_lofi",
             title = "Lo-Fi Nocturno",
             subtitle = "Beats para fluir",
@@ -142,7 +258,7 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun `youtube provider parses innertube, piped, and invidious audio stream fallbacks`() {
+    fun `youtube provider parses innertube opus and m4a, piped, and invidious audio streams`() {
         val provider = YoutubeOpenSourceProvider()
 
         val innerTubeJson = """
@@ -154,6 +270,12 @@ class ExampleUnitTest {
                     "mimeType": "video/mp4; codecs=\"avc1\"",
                     "bitrate": 800000,
                     "url": "https://rr1.example.com/video.mp4"
+                  },
+                  {
+                    "mimeType": "audio/webm; codecs=\"opus\"",
+                    "bitrate": 135000,
+                    "audioSampleRate": "48000",
+                    "url": "https://rr1.example.com/audio.webm"
                   },
                   {
                     "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
@@ -172,9 +294,10 @@ class ExampleUnitTest {
             requiredUserAgent = "TestAgent/1.0"
         )
         assertNotNull(innerResolved)
-        assertEquals("https://rr1.example.com/audio.m4a", innerResolved?.streamUrl)
-        assertEquals("M4A", innerResolved?.codec)
-        assertEquals(131, innerResolved?.bitrateKbps)
+        assertEquals("https://rr1.example.com/audio.webm", innerResolved?.streamUrl)
+        assertEquals("OPUS", innerResolved?.codec)
+        assertEquals(135, innerResolved?.bitrateKbps)
+        assertEquals(48000, innerResolved?.sampleRateHz)
         assertEquals("TestAgent/1.0", innerResolved?.requiredUserAgent)
 
         val pipedJson = """
@@ -218,7 +341,7 @@ class ExampleUnitTest {
                   "title": "Ambient Drift",
                   "uploaderName": "Veyra Audio",
                   "duration": 215,
-                  "thumbnail": "https://i.ytimg.com/vi/demoXYZ99/hqdefault.jpg"
+                  "thumbnail": "https://i.ytimg.com/vi/demoXYZ99/mqdefault.jpg"
                 }
               ]
             }
@@ -227,6 +350,7 @@ class ExampleUnitTest {
         assertEquals(1, parsedTracks.size)
         assertEquals("yt_demoXYZ99", parsedTracks.first().id)
         assertEquals("vixy-yt://demoXYZ99", parsedTracks.first().uri)
+        assertEquals("https://i.ytimg.com/vi/demoXYZ99/hqdefault.jpg", parsedTracks.first().artworkUri)
     }
 
     @Test
@@ -235,5 +359,38 @@ class ExampleUnitTest {
         assertEquals(VeyraDisplayMode.NORMAL, VeyraDisplayMode.fromId(null))
         assertEquals(VeyraDisplayMode.NORMAL, VeyraDisplayMode.fromId("unknown"))
         assertEquals(VeyraDisplayMode.FULLSCREEN, VeyraDisplayMode.fromId("fullscreen"))
+    }
+
+    @Test
+    fun `play count only increments when track is ready and actively playing`() {
+        val loadingOffline = PlaybackStateSnapshot(
+            isConnected = true,
+            isPlaying = false,
+            isReady = false,
+            isBuffering = true,
+            currentMediaId = "yt_offline1",
+            positionMs = 0L
+        )
+        assertFalse(PlayerViewModel.shouldRecordPlay(loadingOffline, null))
+
+        val failedLoad = loadingOffline.copy(
+            isBuffering = false,
+            errorMessage = "Sin conexión a internet"
+        )
+        assertFalse(PlayerViewModel.shouldRecordPlay(failedLoad, null))
+
+        val readyZeroMs = PlaybackStateSnapshot(
+            isConnected = true,
+            isPlaying = true,
+            isReady = true,
+            isBuffering = false,
+            currentMediaId = "yt_online1",
+            positionMs = 0L
+        )
+        assertFalse(PlayerViewModel.shouldRecordPlay(readyZeroMs, null))
+
+        val activelyPlaying = readyZeroMs.copy(positionMs = 250L)
+        assertTrue(PlayerViewModel.shouldRecordPlay(activelyPlaying, null))
+        assertFalse(PlayerViewModel.shouldRecordPlay(activelyPlaying, "yt_online1"))
     }
 }

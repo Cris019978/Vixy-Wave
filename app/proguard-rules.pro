@@ -4,13 +4,34 @@
 -keep class com.example.playback.VixyPlaybackService { *; }
 -keep class * extends androidx.room.RoomDatabase { *; }
 
-# Keep NewPipeExtractor and Rhino JS engine required for stream signature deciphering
--keep class org.mozilla.javascript.** { *; }
--keep class org.mozilla.classfile.ClassFileWriter
--keep class org.schabi.newpipe.extractor.** { *; }
--dontwarn org.mozilla.javascript.tools.**
--dontwarn javax.annotation.**
--dontwarn java.beans.**
--dontwarn javax.script.**
--dontwarn jdk.dynalink.**
+# Keep kotlinx.serialization runtime and InnerTube DTO serializers under R8 minification
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.AnnotationsKt
 
+-keepclassmembers class kotlinx.serialization.json.** {
+    *** Companion;
+}
+-keepclasseswithmembers class kotlinx.serialization.json.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+-keep,includedescriptorclasses class com.example.data.source.innertube.**$$serializer { *; }
+-keepclassmembers class com.example.data.source.innertube.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.example.data.source.innertube.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-if @kotlinx.serialization.Serializable class **
+-keepclassmembers class <1> {
+    static <1>$Companion Companion;
+}
+-if @kotlinx.serialization.Serializable class **
+-keepclassmembers class <1>$Companion {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# OkHttp / Okio clean R8 rules
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn javax.annotation.**

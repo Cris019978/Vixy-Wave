@@ -3,6 +3,7 @@ import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesS
 plugins {
   alias(libs.plugins.android.application)
   // alias(libs.plugins.kotlin.compose)
+  alias(libs.plugins.kotlin.serialization)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
@@ -101,9 +102,9 @@ dependencies {
   implementation(libs.androidx.media3.database)
   implementation(libs.androidx.media3.common)
 
-  // Open-source YouTube audio extraction + HTTP client
-  implementation(libs.newpipe.extractor)
+  // Lightweight pure-Kotlin InnerTube YouTube Music client (OkHttp + kotlinx.serialization, zero JS/JNI)
   implementation(libs.okhttp)
+  implementation(libs.kotlinx.serialization.json)
 
   // Offline-first persistence (Room + DataStore)
   implementation(libs.androidx.room.ktx)

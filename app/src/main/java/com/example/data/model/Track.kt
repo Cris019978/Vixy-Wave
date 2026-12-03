@@ -82,6 +82,64 @@ data class Track(
 
 typealias TrackItem = Track
 
+enum class RemoteSearchFilter {
+    ALL,
+    SONGS,
+    ALBUMS,
+    PLAYLISTS
+}
+
+enum class RemoteCollectionKind(val labelEs: String) {
+    ALBUM("Álbum"),
+    PLAYLIST("Playlist")
+}
+
+/**
+ * Remote album or playlist returned by an [com.example.data.source.AudioSourceProvider]
+ * with square high-resolution cover art and lazy browseId resolution.
+ */
+data class RemoteMusicCollection(
+    val id: String,
+    val browseId: String,
+    val title: String,
+    val subtitle: String,
+    val artworkUri: String? = null,
+    val kind: RemoteCollectionKind,
+    val providerId: String
+)
+
+/**
+ * Unified catalog item for presenting songs, albums, and playlists in search results.
+ */
+sealed interface CatalogSearchItem {
+    val stableId: String
+
+    data class Song(val track: Track) : CatalogSearchItem {
+        override val stableId: String get() = "song_${track.id}"
+    }
+
+    data class Collection(val collection: RemoteMusicCollection) : CatalogSearchItem {
+        override val stableId: String get() = "col_${collection.id}"
+    }
+}
+
+/**
+ * Paginated search response containing playable tracks and/or music collections.
+ */
+data class CatalogSearchResult(
+    val query: String,
+    val filter: RemoteSearchFilter = RemoteSearchFilter.ALL,
+    val songs: List<Track> = emptyList(),
+    val collections: List<RemoteMusicCollection> = emptyList(),
+    val nextPageToken: String? = null,
+    val providerId: String
+) {
+    val hasMore: Boolean get() = !nextPageToken.isNullOrBlank()
+
+    fun toDisplayItems(): List<CatalogSearchItem> =
+        songs.map(CatalogSearchItem::Song) + collections.map(CatalogSearchItem::Collection)
+}
+
 /**
  * Paginated search response returned by any [com.example.data.source.AudioSourceProvider].
  */
@@ -89,9 +147,13 @@ data class SearchResultPage(
     val query: String,
     val items: List<Track>,
     val nextPageToken: String? = null,
-    val providerId: String
+    val providerId: String,
+    val collections: List<RemoteMusicCollection> = emptyList()
 ) {
     val hasMore: Boolean get() = !nextPageToken.isNullOrBlank()
+
+    fun toCatalogItems(): List<CatalogSearchItem> =
+        items.map(CatalogSearchItem::Song) + collections.map(CatalogSearchItem::Collection)
 }
 
 /**

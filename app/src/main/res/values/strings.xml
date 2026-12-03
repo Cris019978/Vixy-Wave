@@ -98,7 +98,11 @@
 
     <!-- Inline Search Tab -->
     <string name="search_tab_title">Buscar audio</string>
-    <string name="search_tab_subtitle">Extractor abierto de YouTube · Caché automática</string>
+    <string name="search_tab_subtitle">InnerTube YouTube Music · Caché automática</string>
+    <string name="search_filter_all">Todo</string>
+    <string name="search_filter_songs">Canciones</string>
+    <string name="search_filter_albums">Álbumes</string>
+    <string name="search_filter_playlists">Playlists</string>
 
     <!-- Display Mode & Drag Handle -->
     <string name="theme_display_mode_label">MODO DE PANTALLA</string>

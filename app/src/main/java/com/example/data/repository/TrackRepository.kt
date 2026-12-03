@@ -5,6 +5,8 @@ import com.example.data.local.TrackEntity
 import com.example.data.model.AudioSourceType
 import com.example.data.model.RecommendedPlaylist
 import com.example.data.model.RemoteLoadState
+import com.example.data.model.RemoteMusicCollection
+import com.example.data.model.RemoteSearchFilter
 import com.example.data.model.RemoteSourceError
 import com.example.data.model.SearchResultPage
 import com.example.data.model.Track
@@ -231,7 +233,16 @@ class TrackRepository(
 
         var firstError: RemoteSourceError? = null
         val generated = coroutineScope {
-            seeds.map { seed ->
+            val exploreFuture = if (topic == RecommendationTopic.FOR_YOU) {
+                async {
+                    runCatching { searchProvider.fetchExploreMixes() }.getOrDefault(emptyList())
+                }
+            } else {
+                null
+            }
+
+            val seedCount = if (topic == RecommendationTopic.FOR_YOU) 2 else seeds.size
+            val seedPlaylists = seeds.take(seedCount).map { seed ->
                 async {
                     try {
                         val page = searchProvider.search(seed.query, pageToken = null)
@@ -265,7 +276,20 @@ class TrackRepository(
                         null
                     }
                 }
-            }.awaitAll().filterNotNull().toMutableList()
+            }.awaitAll().filterNotNull()
+
+            val exploreMixes = exploreFuture?.await().orEmpty().map { playlist ->
+                playlist.copy(
+                    tracks = playlist.tracks.map { track ->
+                        track.copy(isCachedOffline = isTrackCached(track.id, track.uri))
+                    }
+                )
+            }
+
+            (exploreMixes + seedPlaylists)
+                .distinctBy { it.id }
+                .take(6)
+                .toMutableList()
         }
 
         if (topic == RecommendationTopic.FOR_YOU && localTracks.isNotEmpty()) {
@@ -410,10 +434,12 @@ class TrackRepository(
     }
 
     /**
-     * Executes a paginated, cancellable search across the primary online search provider.
+     * Executes a paginated, cancellable search across songs, albums, and playlists
+     * using the active [AudioSourceProvider].
      */
     suspend fun searchOnline(
         query: String,
+        filter: RemoteSearchFilter = RemoteSearchFilter.ALL,
         pageToken: String? = null
     ): RemoteLoadState<SearchResultPage> {
         val trimmed = query.trim()
@@ -423,14 +449,22 @@ class TrackRepository(
             ?: return RemoteLoadState.Empty(trimmed)
 
         return try {
-            val page = searchProvider.search(trimmed, pageToken)
-            val hydrated = page.items.map { track ->
+            val catalog = searchProvider.searchCatalog(trimmed, filter, pageToken)
+            val hydratedSongs = catalog.songs.map { track ->
                 track.copy(isCachedOffline = isTrackCached(track.id, track.uri))
             }
-            if (hydrated.isEmpty() && pageToken == null) {
+            if (hydratedSongs.isEmpty() && catalog.collections.isEmpty() && pageToken == null) {
                 RemoteLoadState.Empty(trimmed)
             } else {
-                RemoteLoadState.Success(page.copy(items = hydrated))
+                RemoteLoadState.Success(
+                    SearchResultPage(
+                        query = catalog.query,
+                        items = hydratedSongs,
+                        nextPageToken = catalog.nextPageToken,
+                        providerId = catalog.providerId,
+                        collections = catalog.collections
+                    )
+                )
             }
         } catch (cancel: CancellationException) {
             throw cancel
@@ -438,6 +472,29 @@ class TrackRepository(
             RemoteLoadState.Error(remoteError)
         } catch (t: Throwable) {
             RemoteLoadState.Error(RemoteSourceError.ExtractionChanged(t))
+        }
+    }
+
+    suspend fun fetchCollectionTracks(collection: RemoteMusicCollection): Result<List<Track>> {
+        val provider = remoteProviders.firstOrNull { it.providerId == collection.providerId }
+            ?: remoteProviders.firstOrNull { it.supportsRemoteSearch }
+            ?: return Result.failure(RemoteSourceError.NoPlayableStream())
+        return try {
+            val tracks = provider.fetchCollectionTracks(collection.browseId).map { track ->
+                track.copy(
+                    artworkUri = track.artworkUri ?: collection.artworkUri,
+                    isCachedOffline = isTrackCached(track.id, track.uri)
+                )
+            }
+            if (tracks.isEmpty()) {
+                Result.failure(RemoteSourceError.NoPlayableStream())
+            } else {
+                Result.success(tracks)
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (t: Throwable) {
+            Result.failure(t)
         }
     }
 

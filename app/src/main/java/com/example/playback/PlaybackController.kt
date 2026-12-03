@@ -24,6 +24,7 @@ import kotlinx.coroutines.launch
 data class PlaybackStateSnapshot(
     val isConnected: Boolean = false,
     val isPlaying: Boolean = false,
+    val isReady: Boolean = false,
     val isBuffering: Boolean = false,
     val currentMediaId: String? = null,
     val currentIndex: Int = -1,
@@ -59,6 +60,7 @@ class PlaybackController(
         override fun onPlayerError(error: PlaybackException) {
             _state.update {
                 it.copy(
+                    isReady = false,
                     isBuffering = false,
                     isPlaying = false,
                     errorMessage = error.localizedMessage ?: "Audio playback error"
@@ -193,6 +195,7 @@ class PlaybackController(
 
     private fun syncFromPlayer(player: Player) {
         val playing = player.isPlaying
+        val ready = player.playbackState == Player.STATE_READY
         val buffering = player.playbackState == Player.STATE_BUFFERING
         val duration = player.duration.takeIf { it > 0L } ?: 0L
         val position = player.currentPosition.coerceAtLeast(0L)
@@ -202,6 +205,7 @@ class PlaybackController(
             it.copy(
                 isConnected = true,
                 isPlaying = playing,
+                isReady = ready,
                 isBuffering = buffering,
                 currentMediaId = player.currentMediaItem?.mediaId,
                 currentIndex = player.currentMediaItemIndex,
@@ -229,6 +233,7 @@ class PlaybackController(
                 if (player != null && player.isPlaying) {
                     _state.update {
                         it.copy(
+                            isReady = player.playbackState == Player.STATE_READY,
                             positionMs = player.currentPosition.coerceAtLeast(0L),
                             durationMs = player.duration.takeIf { d -> d > 0L } ?: it.durationMs,
                             bufferedPositionMs = player.bufferedPosition.coerceAtLeast(0L)
