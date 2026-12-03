@@ -10,3 +10,7 @@
 -keep class org.schabi.newpipe.extractor.** { *; }
 -dontwarn org.mozilla.javascript.tools.**
 -dontwarn javax.annotation.**
+-dontwarn java.beans.**
+-dontwarn javax.script.**
+-dontwarn jdk.dynalink.**
+

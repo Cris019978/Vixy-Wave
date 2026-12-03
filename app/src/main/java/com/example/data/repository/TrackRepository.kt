@@ -307,8 +307,9 @@ class TrackRepository(
             return@withContext RemoteLoadState.Success(fallbackPlaylists)
         }
 
-        if (firstError != null) {
-            RemoteLoadState.Error(firstError!!)
+        val errorToReport = firstError
+        if (errorToReport != null) {
+            RemoteLoadState.Error(errorToReport)
         } else {
             RemoteLoadState.Empty(topic.label)
         }
