@@ -447,6 +447,7 @@ class TrackRepository(
             val cached = isTrackCached(track.id, track.uri)
             val updatedTrack = if (track.isLazyResolvable() && !cached) {
                 val provider = remoteProviders.firstOrNull { it.providerId == track.providerId }
+                    ?: remoteProviders.firstOrNull { it.supportsRemoteSearch }
                 if (provider != null) {
                     val resolved = provider.resolvePlayableStream(track)
                     track.copy(
@@ -477,6 +478,10 @@ class TrackRepository(
         } catch (t: Throwable) {
             Result.failure(t)
         }
+    }
+
+    fun invalidateStreamCache(trackId: String) {
+        remoteProviders.forEach { it.invalidateCachedStream(trackId) }
     }
 
     suspend fun saveRemoteTrackToLibrary(track: Track) {

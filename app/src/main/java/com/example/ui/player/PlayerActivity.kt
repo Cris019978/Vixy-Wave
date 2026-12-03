@@ -12,15 +12,15 @@ import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.text.format.Formatter
-import android.view.ViewGroup
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.updateLayoutParams
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.updatePadding
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -37,16 +37,16 @@ import com.example.data.model.Track
 import com.example.data.repository.RecommendationTopic
 import com.example.databinding.ActivityPlayerBinding
 import com.example.databinding.BottomSheetQueueBinding
-import com.example.databinding.BottomSheetSearchBinding
-import com.example.databinding.BottomSheetThemeBinding
 import com.example.playback.CacheManager
 import com.example.theme.ProgressVisualStyle
 import com.example.theme.VeyraAccent
+import com.example.theme.VeyraDisplayMode
 import com.example.theme.VeyraSurfaceMode
 import com.example.theme.VeyraThemeResolver
 import com.example.theme.VeyraTimeFormatter
 import com.example.ui.views.RemainingTimeProgressView
 import com.example.ui.views.SoftBlurTransformation
+import com.example.ui.views.TopDragHandleLayout
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.launch
@@ -73,7 +73,7 @@ class PlayerActivity : AppCompatActivity() {
     private var currentHomeTab: Int = 0
     private var currentLibraryFilter: Int = 0
     private var isSyncingInlineThemeChips = false
-    private var lastMiniBarVisible: Boolean? = null
+    private var lastAppliedDisplayMode: VeyraDisplayMode? = null
     private val blurTransformation = SoftBlurTransformation()
 
     private val audioPermissionLauncher = registerForActivityResult(
@@ -202,15 +202,9 @@ class PlayerActivity : AppCompatActivity() {
         }
         selectHomeTab(0, syncNavBar = true)
 
-        // Home header & actions
-        binding.btnHomeSearch.setOnClickListener {
-            selectHomeTab(3, syncNavBar = true)
-            binding.etInlineSearchQuery.requestFocus()
-        }
-        binding.btnHomeScanLocal.setOnClickListener { requestOrScanLocalAudio() }
+        // Home header & actions (tab switching strictly via FloatingNavBarView)
         binding.btnHomeGrantAudioPermission.setOnClickListener { requestOrScanLocalAudio() }
         binding.btnHomeQueue.setOnClickListener { showQueueBottomSheet() }
-        binding.btnHomeTheme.setOnClickListener { selectHomeTab(2, syncNavBar = true) }
         binding.btnRefreshRecommendations.setOnClickListener { viewModel.refreshRecommendations() }
         binding.btnRecRetry.setOnClickListener { viewModel.refreshRecommendations() }
 
@@ -262,6 +256,13 @@ class PlayerActivity : AppCompatActivity() {
                 R.id.chipInlineStyleWave -> viewModel.setProgressStyle(ProgressVisualStyle.ORGANIC_WAVE)
             }
         }
+        binding.chipGroupInlineDisplayMode.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (isSyncingInlineThemeChips) return@setOnCheckedStateChangeListener
+            when (checkedIds.firstOrNull()) {
+                R.id.chipInlineDisplayNormal -> viewModel.setDisplayMode(VeyraDisplayMode.NORMAL)
+                R.id.chipInlineDisplayFullscreen -> viewModel.setDisplayMode(VeyraDisplayMode.FULLSCREEN)
+            }
+        }
         binding.btnInlineScanLocal.setOnClickListener { requestOrScanLocalAudio() }
         binding.btnInlineClearCache.setOnClickListener {
             viewModel.clearAudioCache()
@@ -293,13 +294,60 @@ class PlayerActivity : AppCompatActivity() {
         binding.btnMiniPlayPause.setOnClickListener { viewModel.togglePlayPause() }
         binding.btnMiniNext.setOnClickListener { viewModel.skipNext() }
 
-        // Full player header -> shrinks smoothly down to Home + Mini-player
+        // Full player top drag handle & header -> shrinks smoothly down to Home + Mini-player
         binding.btnCollapsePlayer.setOnClickListener { viewModel.collapsePlayer() }
-        binding.btnOpenSearch.setOnClickListener { showSearchBottomSheet() }
-        binding.btnScanLocal.setOnClickListener { requestOrScanLocalAudio() }
+        binding.playerDragIndicator.setOnClickListener { viewModel.collapsePlayer() }
+        binding.playerTopDragZone.setOnPullDownListener(object :
+            TopDragHandleLayout.OnPullDownListener {
+            override fun onPullProgress(offsetY: Float) {
+                val overlay = binding.fullPlayerOverlay
+                val heightPx = (overlay.height.takeIf { it > 0 } ?: 1000).toFloat()
+                val progress = (offsetY / (heightPx * 0.65f)).coerceIn(0f, 1f)
+                overlay.animate().cancel()
+                overlay.translationY = offsetY
+                val scale = 1f - 0.05f * progress
+                overlay.scaleX = scale
+                overlay.scaleY = scale
+                overlay.alpha = 1f - 0.25f * progress
+            }
+
+            override fun onPullReleased(offsetY: Float, velocityY: Float) {
+                val overlay = binding.fullPlayerOverlay
+                val heightPx = (overlay.height.takeIf { it > 0 } ?: 1000).toFloat()
+                val thresholdPx =
+                    (120f * resources.displayMetrics.density).coerceAtMost(heightPx * 0.25f)
+                if (offsetY > thresholdPx || velocityY > 900f) {
+                    overlay.animate()
+                        .translationY(heightPx)
+                        .alpha(0f)
+                        .scaleX(0.94f)
+                        .scaleY(0.94f)
+                        .setDuration(200L)
+                        .setInterpolator(DecelerateInterpolator())
+                        .withEndAction {
+                            renderedExpandedState = false
+                            overlay.visibility = View.GONE
+                            overlay.translationY = 0f
+                            overlay.scaleX = 1f
+                            overlay.scaleY = 1f
+                            overlay.alpha = 1f
+                            viewModel.collapsePlayer()
+                        }
+                        .start()
+                } else {
+                    overlay.animate()
+                        .translationY(0f)
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .alpha(1f)
+                        .setDuration(200L)
+                        .setInterpolator(DecelerateInterpolator())
+                        .start()
+                }
+            }
+        })
         binding.btnGrantAudioPermission.setOnClickListener { requestOrScanLocalAudio() }
         binding.btnOpenQueue.setOnClickListener { showQueueBottomSheet() }
-        binding.btnOpenTheme.setOnClickListener { showThemeBottomSheet() }
 
         // Full player transport
         binding.btnPlayPause.setOnClickListener { viewModel.togglePlayPause() }
@@ -368,18 +416,21 @@ class PlayerActivity : AppCompatActivity() {
         binding.tvCacheUsage.text = getString(R.string.settings_cache_usage, formatted)
     }
 
-    private fun updateBottomChromeClearance(miniBarVisible: Boolean) {
-        if (lastMiniBarVisible == miniBarVisible) return
-        lastMiniBarVisible = miniBarVisible
-        val bottomPadPx = ((if (miniBarVisible) 176 else 96) * resources.displayMetrics.density).toInt()
-        val loadMoreMarginPx = ((if (miniBarVisible) 176 else 96) * resources.displayMetrics.density).toInt()
-        binding.homeScrollView.updatePadding(bottom = bottomPadPx)
-        binding.libraryViewContainer.updatePadding(bottom = bottomPadPx)
-        binding.settingsViewContainer.updatePadding(bottom = bottomPadPx)
-        binding.rvInlineSearchResults.updatePadding(bottom = bottomPadPx)
-        binding.btnInlineSearchLoadMore.updateLayoutParams<ViewGroup.MarginLayoutParams> {
-            bottomMargin = loadMoreMarginPx
+    private fun applyDisplayMode(mode: VeyraDisplayMode) {
+        if (lastAppliedDisplayMode == mode) return
+        lastAppliedDisplayMode = mode
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        when (mode) {
+            VeyraDisplayMode.NORMAL -> {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+            VeyraDisplayMode.FULLSCREEN -> {
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            }
         }
+        ViewCompat.requestApplyInsets(binding.playerRoot)
     }
 
     private fun observeUiState() {
@@ -436,8 +487,9 @@ class PlayerActivity : AppCompatActivity() {
         mostPlayedAdapter.setAccentColor(palette.accent)
         recommendationsAdapter.setAccentColor(palette.accent)
 
-        // Sync inline settings chips & library tab
+        // Sync inline settings chips, display mode & library tab
         syncInlineThemeChips(state)
+        applyDisplayMode(state.theme.displayMode)
         renderLibraryTab(state)
 
         // Sync expand / shrink player transition
@@ -487,7 +539,6 @@ class PlayerActivity : AppCompatActivity() {
 
         if (track != null) {
             binding.miniPlayerBar.visibility = View.VISIBLE
-            updateBottomChromeClearance(miniBarVisible = true)
             binding.tvTrackTitle.text = track.title
             binding.tvTrackArtist.text = track.artist
             binding.tvTechnicalMeta.text = track.technicalOriginLabel()
@@ -519,7 +570,6 @@ class PlayerActivity : AppCompatActivity() {
             }
         } else {
             binding.miniPlayerBar.visibility = View.GONE
-            updateBottomChromeClearance(miniBarVisible = false)
             binding.tvTrackTitle.text = getString(R.string.empty_track_title)
             binding.tvTrackArtist.text = getString(R.string.empty_track_artist)
             binding.tvTechnicalMeta.text = getString(R.string.empty_tech_specs)
@@ -605,6 +655,10 @@ class PlayerActivity : AppCompatActivity() {
             ProgressVisualStyle.MINIMAL_LINE -> binding.chipInlineStyleLine.isChecked = true
             ProgressVisualStyle.DOT_MATRIX -> binding.chipInlineStyleDots.isChecked = true
             ProgressVisualStyle.ORGANIC_WAVE -> binding.chipInlineStyleWave.isChecked = true
+        }
+        when (state.theme.displayMode) {
+            VeyraDisplayMode.NORMAL -> binding.chipInlineDisplayNormal.isChecked = true
+            VeyraDisplayMode.FULLSCREEN -> binding.chipInlineDisplayFullscreen.isChecked = true
         }
         isSyncingInlineThemeChips = false
     }
@@ -770,107 +824,6 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun showSearchBottomSheet() {
-        val dialog = BottomSheetDialog(this, R.style.Theme_Vixy_BottomSheetDialog)
-        val sheetBinding = BottomSheetSearchBinding.inflate(layoutInflater)
-        dialog.setContentView(sheetBinding.root)
-
-        val palette = VeyraThemeResolver.resolve(this, viewModel.uiState.value.theme)
-        sheetBinding.searchMorphingLoader.setAccentColor(palette.accent)
-        sheetBinding.btnSearchRetry.setTextColor(palette.accent)
-
-        val adapter = SearchResultsAdapter(
-            onPlayClicked = { track ->
-                viewModel.playRemoteOrRecommendedTrack(track, expandPlayerAfter = false)
-                dialog.dismiss()
-            },
-            onAddToQueueClicked = { track ->
-                viewModel.addSearchTrackToQueue(track)
-            }
-        )
-        sheetBinding.rvSearchResults.layoutManager = LinearLayoutManager(this)
-        sheetBinding.rvSearchResults.adapter = adapter
-
-        sheetBinding.etSearchQuery.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                viewModel.onSearchQueryChanged(s?.toString().orEmpty())
-            }
-            override fun afterTextChanged(s: Editable?) = Unit
-        })
-
-        sheetBinding.etSearchQuery.setOnEditorActionListener { v, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
-                viewModel.submitSearchImmediate(v.text?.toString().orEmpty())
-                true
-            } else {
-                false
-            }
-        }
-
-        sheetBinding.btnSearchRetry.setOnClickListener { viewModel.retrySearch() }
-        sheetBinding.btnSearchLoadMore.setOnClickListener { viewModel.loadNextSearchPage() }
-
-        val observerJob = lifecycleScope.launch {
-            viewModel.searchState.collect { searchState ->
-                when (searchState) {
-                    RemoteLoadState.Idle -> {
-                        sheetBinding.rvSearchResults.visibility = View.GONE
-                        sheetBinding.searchLoadingContainer.visibility = View.GONE
-                        sheetBinding.searchMorphingLoader.setLoading(false)
-                        sheetBinding.searchStatusContainer.visibility = View.VISIBLE
-                        sheetBinding.tvSearchStatusMessage.text = getString(R.string.search_idle_prompt)
-                        sheetBinding.btnSearchRetry.visibility = View.GONE
-                        sheetBinding.btnSearchLoadMore.visibility = View.GONE
-                    }
-                    is RemoteLoadState.Loading -> {
-                        sheetBinding.searchStatusContainer.visibility = View.GONE
-                        sheetBinding.searchLoadingContainer.visibility = View.VISIBLE
-                        sheetBinding.searchMorphingLoader.setLoading(true)
-                        if (!searchState.isPagination) {
-                            sheetBinding.rvSearchResults.visibility = View.GONE
-                            sheetBinding.btnSearchLoadMore.visibility = View.GONE
-                        }
-                    }
-                    is RemoteLoadState.Success -> {
-                        sheetBinding.searchLoadingContainer.visibility = View.GONE
-                        sheetBinding.searchMorphingLoader.setLoading(false)
-                        sheetBinding.searchStatusContainer.visibility = View.GONE
-                        sheetBinding.rvSearchResults.visibility = View.VISIBLE
-                        adapter.submitList(searchState.data.items)
-                        sheetBinding.btnSearchLoadMore.visibility =
-                            if (searchState.data.hasMore) View.VISIBLE else View.GONE
-                    }
-                    is RemoteLoadState.Empty -> {
-                        sheetBinding.rvSearchResults.visibility = View.GONE
-                        sheetBinding.searchLoadingContainer.visibility = View.GONE
-                        sheetBinding.searchMorphingLoader.setLoading(false)
-                        sheetBinding.searchStatusContainer.visibility = View.VISIBLE
-                        sheetBinding.tvSearchStatusMessage.text = getString(R.string.search_empty_prompt)
-                        sheetBinding.btnSearchRetry.visibility = View.GONE
-                        sheetBinding.btnSearchLoadMore.visibility = View.GONE
-                    }
-                    is RemoteLoadState.Error -> {
-                        sheetBinding.rvSearchResults.visibility = View.GONE
-                        sheetBinding.searchLoadingContainer.visibility = View.GONE
-                        sheetBinding.searchMorphingLoader.setLoading(false)
-                        sheetBinding.searchStatusContainer.visibility = View.VISIBLE
-                        sheetBinding.tvSearchStatusMessage.text = searchState.error.userMessage
-                        sheetBinding.btnSearchRetry.visibility =
-                            if (searchState.canRetry) View.VISIBLE else View.GONE
-                        sheetBinding.btnSearchLoadMore.visibility = View.GONE
-                    }
-                }
-            }
-        }
-
-        dialog.setOnDismissListener {
-            observerJob.cancel()
-            viewModel.cancelActiveSearch()
-        }
-        dialog.show()
-    }
-
     private fun requestOrScanLocalAudio() {
         val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             Manifest.permission.READ_MEDIA_AUDIO
@@ -919,65 +872,6 @@ class PlayerActivity : AppCompatActivity() {
         }
 
         dialog.setOnDismissListener { queueAdapter = null }
-        dialog.show()
-    }
-
-    private fun showThemeBottomSheet() {
-        val dialog = BottomSheetDialog(this, R.style.Theme_Vixy_BottomSheetDialog)
-        val sheetBinding = BottomSheetThemeBinding.inflate(layoutInflater)
-        dialog.setContentView(sheetBinding.root)
-
-        val theme = viewModel.uiState.value.theme
-
-        when (theme.accent) {
-            VeyraAccent.SIGNAL_RED -> sheetBinding.chipAccentRed.isChecked = true
-            VeyraAccent.AMBER_PULSE -> sheetBinding.chipAccentAmber.isChecked = true
-            VeyraAccent.ACID_LIME -> sheetBinding.chipAccentLime.isChecked = true
-            VeyraAccent.ICE_CYAN -> sheetBinding.chipAccentCyan.isChecked = true
-            VeyraAccent.MONO_WHITE -> sheetBinding.chipAccentMono.isChecked = true
-        }
-
-        when (theme.surfaceMode) {
-            VeyraSurfaceMode.OLED_BLACK -> sheetBinding.chipSurfaceOled.isChecked = true
-            VeyraSurfaceMode.CARBON_CONTRAST -> sheetBinding.chipSurfaceCarbon.isChecked = true
-        }
-
-        when (theme.progressStyle) {
-            ProgressVisualStyle.MINIMAL_LINE -> sheetBinding.chipStyleLine.isChecked = true
-            ProgressVisualStyle.DOT_MATRIX -> sheetBinding.chipStyleDots.isChecked = true
-            ProgressVisualStyle.ORGANIC_WAVE -> sheetBinding.chipStyleWave.isChecked = true
-        }
-
-        sheetBinding.chipGroupAccent.setOnCheckedStateChangeListener { _, checkedIds ->
-            when (checkedIds.firstOrNull()) {
-                R.id.chipAccentRed -> viewModel.setAccent(VeyraAccent.SIGNAL_RED)
-                R.id.chipAccentAmber -> viewModel.setAccent(VeyraAccent.AMBER_PULSE)
-                R.id.chipAccentLime -> viewModel.setAccent(VeyraAccent.ACID_LIME)
-                R.id.chipAccentCyan -> viewModel.setAccent(VeyraAccent.ICE_CYAN)
-                R.id.chipAccentMono -> viewModel.setAccent(VeyraAccent.MONO_WHITE)
-            }
-        }
-
-        sheetBinding.chipGroupSurface.setOnCheckedStateChangeListener { _, checkedIds ->
-            when (checkedIds.firstOrNull()) {
-                R.id.chipSurfaceOled -> viewModel.setSurfaceMode(VeyraSurfaceMode.OLED_BLACK)
-                R.id.chipSurfaceCarbon -> viewModel.setSurfaceMode(VeyraSurfaceMode.CARBON_CONTRAST)
-            }
-        }
-
-        sheetBinding.chipGroupProgressStyle.setOnCheckedStateChangeListener { _, checkedIds ->
-            when (checkedIds.firstOrNull()) {
-                R.id.chipStyleLine -> viewModel.setProgressStyle(ProgressVisualStyle.MINIMAL_LINE)
-                R.id.chipStyleDots -> viewModel.setProgressStyle(ProgressVisualStyle.DOT_MATRIX)
-                R.id.chipStyleWave -> viewModel.setProgressStyle(ProgressVisualStyle.ORGANIC_WAVE)
-            }
-        }
-
-        sheetBinding.btnClearCache.setOnClickListener {
-            viewModel.clearAudioCache()
-            dialog.dismiss()
-        }
-
         dialog.show()
     }
 }

@@ -13,9 +13,11 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.util.AttributeSet
+import android.util.TypedValue
 import android.view.MotionEvent
 import android.view.SoundEffectConstants
 import android.view.View
+import android.view.ViewOutlineProvider
 import androidx.annotation.ColorInt
 import androidx.core.content.res.ResourcesCompat
 import androidx.interpolator.view.animation.FastOutSlowInInterpolator
@@ -113,7 +115,11 @@ class FloatingNavBarView @JvmOverloads constructor(
 
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
-        textSize = 10.5f * resources.displayMetrics.scaledDensity
+        textSize = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP,
+            10.5f,
+            resources.displayMetrics
+        )
         typeface = runCatching {
             ResourcesCompat.getFont(context, R.font.space_grotesk)
         }.getOrNull() ?: Typeface.DEFAULT_BOLD
@@ -126,6 +132,13 @@ class FloatingNavBarView @JvmOverloads constructor(
         isClickable = true
         isFocusable = true
         contentDescription = context.getString(R.string.cd_floating_navbar)
+        outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: android.graphics.Outline) {
+                if (view.width > 0 && view.height > 0) {
+                    outline.setRoundRect(0, 0, view.width, view.height, view.height / 2f)
+                }
+            }
+        }
 
         attrs?.let {
             val ta = context.obtainStyledAttributes(it, R.styleable.FloatingNavBarView)
@@ -213,7 +226,7 @@ class FloatingNavBarView @JvmOverloads constructor(
             pillRect.top,
             0f,
             pillRect.bottom,
-            intArrayOf(0xEB151A26.toInt(), 0xEE0B0E16.toInt()),
+            intArrayOf(0xF21D2434.toInt(), 0xF5111521.toInt()),
             null,
             Shader.TileMode.CLAMP
         )
@@ -223,7 +236,7 @@ class FloatingNavBarView @JvmOverloads constructor(
             pillRect.top,
             0f,
             pillRect.bottom,
-            intArrayOf(0x4CFFFFFF, 0x1AFFFFFF, 0x10FFFFFF),
+            intArrayOf(0x66FFFFFF, 0x28FFFFFF, 0x18FFFFFF),
             floatArrayOf(0f, 0.55f, 1f),
             Shader.TileMode.CLAMP
         )

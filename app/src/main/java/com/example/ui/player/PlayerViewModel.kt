@@ -15,6 +15,7 @@ import com.example.playback.PlaybackController
 import com.example.playback.PlaybackStateSnapshot
 import com.example.theme.ProgressVisualStyle
 import com.example.theme.VeyraAccent
+import com.example.theme.VeyraDisplayMode
 import com.example.theme.VeyraSurfaceMode
 import com.example.theme.VeyraThemeState
 import kotlinx.coroutines.CancellationException
@@ -156,6 +157,23 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         refreshCatalogs()
         loadRecommendations(RecommendationTopic.FOR_YOU)
         observeActivePlaybackForPlayCounts()
+        observePlaybackErrors()
+    }
+
+    private fun observePlaybackErrors() {
+        viewModelScope.launch {
+            playbackController.state
+                .map { snapshot -> snapshot.errorMessage to snapshot.currentMediaId }
+                .distinctUntilChanged()
+                .collect { (errorMsg, mediaId) ->
+                    if (!errorMsg.isNullOrBlank()) {
+                        if (!mediaId.isNullOrBlank()) {
+                            trackRepository.invalidateStreamCache(mediaId)
+                        }
+                        _events.tryEmit("Error de reproducción: $errorMsg")
+                    }
+                }
+        }
     }
 
     private fun observeActivePlaybackForPlayCounts() {
@@ -462,6 +480,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setProgressStyle(style: ProgressVisualStyle) {
         viewModelScope.launch { themePrefs.setProgressStyle(style) }
+    }
+
+    fun setDisplayMode(mode: VeyraDisplayMode) {
+        viewModelScope.launch { themePrefs.setDisplayMode(mode) }
     }
 
     fun clearAudioCache() {

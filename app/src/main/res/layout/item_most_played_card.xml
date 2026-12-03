@@ -7,6 +7,7 @@
     android:layout_marginEnd="12dp"
     android:background="@drawable/bg_soft_card"
     android:clickable="true"
+    android:clipToOutline="true"
     android:focusable="true"
     android:foreground="?attr/selectableItemBackground"
     android:orientation="vertical"

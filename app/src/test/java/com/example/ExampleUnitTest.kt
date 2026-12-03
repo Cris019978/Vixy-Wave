@@ -4,6 +4,8 @@ import com.example.data.model.AudioSourceType
 import com.example.data.model.ResolvedAudioStream
 import com.example.data.model.Track
 import com.example.data.source.YoutubeOpenSourceProvider
+import com.example.theme.VeyraDisplayMode
+import com.example.theme.VeyraThemeState
 import com.example.theme.VeyraTimeFormatter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -225,5 +227,13 @@ class ExampleUnitTest {
         assertEquals(1, parsedTracks.size)
         assertEquals("yt_demoXYZ99", parsedTracks.first().id)
         assertEquals("vixy-yt://demoXYZ99", parsedTracks.first().uri)
+    }
+
+    @Test
+    fun `display mode defaults to normal and resolves fullscreen cleanly`() {
+        assertEquals(VeyraDisplayMode.NORMAL, VeyraThemeState().displayMode)
+        assertEquals(VeyraDisplayMode.NORMAL, VeyraDisplayMode.fromId(null))
+        assertEquals(VeyraDisplayMode.NORMAL, VeyraDisplayMode.fromId("unknown"))
+        assertEquals(VeyraDisplayMode.FULLSCREEN, VeyraDisplayMode.fromId("fullscreen"))
     }
 }

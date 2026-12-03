@@ -5,8 +5,6 @@ import com.example.data.model.RemoteSourceError
 import com.example.data.model.ResolvedAudioStream
 import com.example.data.model.SearchResultPage
 import com.example.data.model.Track
-import org.json.JSONArray
-import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -16,6 +14,8 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
 import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.Page
@@ -35,11 +35,12 @@ import java.net.URLEncoder
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
 /**
  * Open-source YouTube audio search and stream resolution adapter backed by NewPipeExtractor
- * with resilient InnerTube + Piped/Invidious fallbacks.
+ * with HTTP-verified InnerTube + Piped/Invidious fallbacks.
  *
  * Completely encapsulated behind [AudioSourceProvider] so VixyPlaybackService, CacheManager,
  * and UI remain agnostic to YouTube extraction details.
@@ -60,6 +61,7 @@ class YoutubeOpenSourceProvider(
     )
 
     private data class InnerTubeClientConfig(
+        val clientId: String,
         val clientName: String,
         val clientVersion: String,
         val userAgent: String,
@@ -67,8 +69,15 @@ class YoutubeOpenSourceProvider(
         val deviceMake: String? = null,
         val deviceModel: String? = null,
         val osName: String? = null,
-        val osVersion: String? = null
+        val osVersion: String? = null,
+        val embedUrl: String? = null
     )
+
+    private val probeClient: OkHttpClient = httpClient.newBuilder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
 
     private val pageRegistry = ConcurrentHashMap<String, CachedPageRef>()
     private val resolvedUrlCache = ConcurrentHashMap<String, ResolvedAudioStream>()
@@ -84,6 +93,10 @@ class YoutubeOpenSourceProvider(
                 }
             }
         }
+    }
+
+    override fun invalidateCachedStream(trackId: String) {
+        resolvedUrlCache.remove(trackId)
     }
 
     override suspend fun fetchTracks(): List<Track> = emptyList()
@@ -214,10 +227,10 @@ class YoutubeOpenSourceProvider(
     fun resolveUriBlocking(vixyUri: String): String = resolveStreamBlocking(vixyUri).streamUrl
 
     /**
-     * 3-layer stream resolution pipeline:
-     * 1. NewPipeExtractor (StreamInfo.getInfo)
-     * 2. Direct YouTube InnerTube player clients (ANDROID_VR, IOS, TVHTML5) with matching User-Agent
-     * 3. Public open-source Piped & Invidious instances (bypasses datacenter/emulator bot-checks)
+     * 3-layer HTTP-verified stream resolution pipeline:
+     * 1. NewPipeExtractor (StreamInfo.getInfo) verified against 403/HTML blocks
+     * 2. Direct YouTube InnerTube clients (ANDROID_VR, IOS, TVHTML5_SIMPLY_EMBEDDED_PLAYER, ANDROID_TESTSUITE)
+     * 3. Public open-source Piped & Invidious (direct + &local=true proxy) instances
      */
     private fun resolveStreamInternal(videoId: String, trackId: String): ResolvedAudioStream {
         ensureInitialized()
@@ -227,28 +240,30 @@ class YoutubeOpenSourceProvider(
         try {
             val watchUrl = "https://www.youtube.com/watch?v=$videoId"
             val streamInfo = StreamInfo.getInfo(ServiceList.YouTube, watchUrl)
-            val bestAudio = selectOptimalAudioStream(streamInfo.audioStreams)
-            if (bestAudio != null && bestAudio.content.isNotBlank()) {
+            val ranked = rankAudioStreams(streamInfo.audioStreams)
+            for (candidate in ranked.take(3)) {
                 val resolved = ResolvedAudioStream(
                     trackId = trackId,
-                    streamUrl = bestAudio.content,
-                    codec = bestAudio.format?.name ?: "M4A",
-                    bitrateKbps = bestAudio.averageBitrate.takeIf { it > 0 } ?: 128,
+                    streamUrl = candidate.content,
+                    codec = candidate.format?.name ?: "M4A",
+                    bitrateKbps = candidate.averageBitrate.takeIf { it > 0 } ?: 128,
                     sampleRateHz = 44100,
                     requiredUserAgent = null
                 )
-                resolvedUrlCache[trackId] = resolved
-                return resolved
+                if (verifyStreamReachable(resolved.streamUrl, resolved.requiredUserAgent)) {
+                    resolvedUrlCache[trackId] = resolved
+                    return resolved
+                }
             }
         } catch (t: Throwable) {
             lastError = t
         }
 
-        // Layer 2: Direct InnerTube clients
+        // Layer 2: Direct InnerTube clients with explicit client headers + HTTP verification
         for (client in INNERTUBE_CLIENTS) {
             try {
                 val resolved = resolveViaInnerTube(videoId, trackId, client)
-                if (resolved != null) {
+                if (resolved != null && verifyStreamReachable(resolved.streamUrl, resolved.requiredUserAgent)) {
                     resolvedUrlCache[trackId] = resolved
                     return resolved
                 }
@@ -261,7 +276,7 @@ class YoutubeOpenSourceProvider(
         for (baseUrl in PIPED_INSTANCES) {
             try {
                 val resolved = resolveViaPiped(baseUrl, videoId, trackId)
-                if (resolved != null) {
+                if (resolved != null && verifyStreamReachable(resolved.streamUrl, resolved.requiredUserAgent)) {
                     resolvedUrlCache[trackId] = resolved
                     return resolved
                 }
@@ -270,13 +285,20 @@ class YoutubeOpenSourceProvider(
             }
         }
 
-        // Layer 3b: Invidious public instances
+        // Layer 3b: Invidious public instances (with &local=true proxy fallback if IP-bound)
         for (baseUrl in INVIDIOUS_INSTANCES) {
             try {
                 val resolved = resolveViaInvidious(baseUrl, videoId, trackId)
                 if (resolved != null) {
-                    resolvedUrlCache[trackId] = resolved
-                    return resolved
+                    if (verifyStreamReachable(resolved.streamUrl, resolved.requiredUserAgent)) {
+                        resolvedUrlCache[trackId] = resolved
+                        return resolved
+                    }
+                    val proxied = buildInvidiousLocalProxyStream(baseUrl, videoId, trackId, resolved)
+                    if (proxied != null && verifyStreamReachable(proxied.streamUrl, null)) {
+                        resolvedUrlCache[trackId] = proxied
+                        return proxied
+                    }
                 }
             } catch (t: Throwable) {
                 lastError = t
@@ -284,6 +306,28 @@ class YoutubeOpenSourceProvider(
         }
 
         throw (lastError ?: RemoteSourceError.NoPlayableStream())
+    }
+
+    /**
+     * Probes bytes 0..511 using the exact same User-Agent ExoPlayer/CacheManager will send,
+     * rejecting HTTP 403/404 or HTML bot-check pages before caching or handing off to Media3.
+     */
+    private fun verifyStreamReachable(url: String, userAgent: String?): Boolean {
+        if (!url.startsWith("http", ignoreCase = true)) return false
+        return runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", userAgent ?: BROWSER_USER_AGENT)
+                .header("Range", "bytes=0-511")
+                .get()
+                .build()
+            probeClient.newCall(req).execute().use { resp ->
+                val contentType = resp.header("Content-Type").orEmpty()
+                val okStatus = resp.code in 200..299 || resp.code == 206
+                val notHtml = !contentType.contains("text/html", ignoreCase = true)
+                okStatus && notHtml
+            }
+        }.getOrDefault(false)
     }
 
     private fun resolveViaInnerTube(
@@ -302,16 +346,22 @@ class YoutubeOpenSourceProvider(
             client.osName?.let { put("osName", it) }
             client.osVersion?.let { put("osVersion", it) }
         }
+        val contextJson = JSONObject().put("client", clientJson)
+        if (!client.embedUrl.isNullOrBlank()) {
+            contextJson.put("thirdParty", JSONObject().put("embedUrl", client.embedUrl))
+        }
         val payload = JSONObject().apply {
             put("videoId", videoId)
             put("contentCheckOk", true)
             put("racyCheckOk", true)
-            put("context", JSONObject().put("client", clientJson))
+            put("context", contextJson)
         }.toString()
 
         val request = Request.Builder()
             .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
             .header("User-Agent", client.userAgent)
+            .header("X-YouTube-Client-Name", client.clientId)
+            .header("X-YouTube-Client-Version", client.clientVersion)
             .header("Content-Type", "application/json")
             .header("Origin", "https://www.youtube.com")
             .header("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
@@ -370,6 +420,27 @@ class YoutubeOpenSourceProvider(
         }
     }
 
+    private fun buildInvidiousLocalProxyStream(
+        baseUrl: String,
+        videoId: String,
+        trackId: String,
+        original: ResolvedAudioStream
+    ): ResolvedAudioStream? {
+        val parsed = runCatching { java.net.URI(original.streamUrl) }.getOrNull()
+        val itag = parsed?.rawQuery
+            ?.split('&')
+            ?.firstOrNull { it.startsWith("itag=") }
+            ?.removePrefix("itag=")
+            ?.takeIf { it.isNotBlank() }
+            ?: "140"
+        val proxyUrl = "$baseUrl/latest_version?id=$videoId&itag=$itag&local=true"
+        return original.copy(
+            trackId = trackId,
+            streamUrl = proxyUrl,
+            requiredUserAgent = null
+        )
+    }
+
     private fun searchViaPipedFallback(query: String): List<Track> {
         val encoded = URLEncoder.encode(query, Charsets.UTF_8.name())
         for (baseUrl in PIPED_INSTANCES) {
@@ -416,7 +487,14 @@ class YoutubeOpenSourceProvider(
         val audioFormats = candidates.filter { fmt ->
             val mime = fmt.optString("mimeType")
             val url = fmt.optString("url")
-            mime.startsWith("audio/", ignoreCase = true) && url.isNotBlank()
+            mime.startsWith("audio/", ignoreCase = true) && url.startsWith("http", ignoreCase = true)
+        }.ifEmpty {
+            // Progressive mp4 fallback if audio-only formats are encrypted/empty
+            candidates.filter { fmt ->
+                val mime = fmt.optString("mimeType")
+                val url = fmt.optString("url")
+                mime.startsWith("video/mp4", ignoreCase = true) && url.startsWith("http", ignoreCase = true)
+            }
         }
         if (audioFormats.isEmpty()) return null
 
@@ -565,11 +643,12 @@ class YoutubeOpenSourceProvider(
 
     private fun scoreAudioCandidate(mimeType: String, bitrateKbps: Int): Int {
         var score = when {
-            mimeType.contains("mp4", ignoreCase = true) ||
-                mimeType.contains("m4a", ignoreCase = true) -> 1_500
+            mimeType.contains("audio/mp4", ignoreCase = true) ||
+                mimeType.contains("m4a", ignoreCase = true) -> 2_000
             mimeType.contains("opus", ignoreCase = true) ||
-                mimeType.contains("webm", ignoreCase = true) -> 1_200
-            else -> 600
+                mimeType.contains("audio/webm", ignoreCase = true) -> 1_700
+            mimeType.startsWith("audio/", ignoreCase = true) -> 1_100
+            else -> 200
         }
         score += when {
             bitrateKbps in 120..192 -> 600
@@ -593,17 +672,21 @@ class YoutubeOpenSourceProvider(
 
     /**
      * Selects the cleanest audio-only stream compatible with ExoPlayer + SimpleCache:
-     * 1. Rejects empty URLs and non-HTTP torrent streams.
+     * 1. Rejects non-HTTP/manifest streams and torrent streams.
      * 2. Prefers PROGRESSIVE_HTTP streams (cacheable byte-for-byte by SimpleCache).
      * 3. Prefers M4A (AAC-LC) and WEBMA/OPUS formats around 96–192 kbps.
      */
-    internal fun selectOptimalAudioStream(streams: List<AudioStream>): AudioStream? {
-        val candidates = streams.filter { stream ->
-            !stream.content.isNullOrBlank() && stream.deliveryMethod != DeliveryMethod.TORRENT
-        }
-        if (candidates.isEmpty()) return null
+    internal fun selectOptimalAudioStream(streams: List<AudioStream>): AudioStream? =
+        rankAudioStreams(streams).firstOrNull()
 
-        return candidates.maxByOrNull { stream ->
+    internal fun rankAudioStreams(streams: List<AudioStream>): List<AudioStream> {
+        val candidates = streams.filter { stream ->
+            stream.isUrl &&
+                !stream.content.isNullOrBlank() &&
+                stream.content.startsWith("http", ignoreCase = true) &&
+                stream.deliveryMethod != DeliveryMethod.TORRENT
+        }
+        return candidates.sortedByDescending { stream ->
             var score = 0
             if (stream.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP) {
                 score += 10_000
@@ -696,6 +779,7 @@ class YoutubeOpenSourceProvider(
 
         private val INNERTUBE_CLIENTS = listOf(
             InnerTubeClientConfig(
+                clientId = "28",
                 clientName = "ANDROID_VR",
                 clientVersion = "1.60.19",
                 userAgent = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1) gzip",
@@ -706,6 +790,7 @@ class YoutubeOpenSourceProvider(
                 osVersion = "12"
             ),
             InnerTubeClientConfig(
+                clientId = "5",
                 clientName = "IOS",
                 clientVersion = "20.10.4",
                 userAgent = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
@@ -715,20 +800,35 @@ class YoutubeOpenSourceProvider(
                 osVersion = "18.3.2.22D82"
             ),
             InnerTubeClientConfig(
-                clientName = "TVHTML5",
-                clientVersion = "7.20250319.10.00",
-                userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
+                clientId = "85",
+                clientName = "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+                clientVersion = "2.0",
+                userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+                embedUrl = "https://www.youtube.com/"
+            ),
+            InnerTubeClientConfig(
+                clientId = "30",
+                clientName = "ANDROID_TESTSUITE",
+                clientVersion = "1.9",
+                userAgent = "com.google.android.youtube/1.9 (Linux; U; Android 13; en_US) gzip",
+                androidSdkVersion = 33,
+                osName = "Android",
+                osVersion = "13"
             )
         )
 
         private val PIPED_INSTANCES = listOf(
-            "https://pipedapi.kavin.rocks",
             "https://api.piped.private.coffee",
-            "https://pipedapi.adminforge.de"
+            "https://pipedapi.kavin.rocks",
+            "https://pipedapi.adminforge.de",
+            "https://pipedapi.leptons.xyz",
+            "https://pipedapi.nosebs.ru"
         )
 
         private val INVIDIOUS_INSTANCES = listOf(
             "https://inv.nadeko.net",
+            "https://invidious.nerdvpn.de",
+            "https://inv.tux.pizza",
             "https://yewtu.be"
         )
 

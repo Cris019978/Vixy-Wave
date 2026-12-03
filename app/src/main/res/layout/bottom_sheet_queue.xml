@@ -47,7 +47,7 @@
 
         <com.google.android.material.chip.Chip
             android:id="@+id/chipFilterAll"
-            style="@style/Widget.Material3.Chip.Filter"
+            style="@style/Widget.Vixy.SoftFilterChip"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:checked="true"
@@ -57,7 +57,7 @@
 
         <com.google.android.material.chip.Chip
             android:id="@+id/chipFilterLocal"
-            style="@style/Widget.Material3.Chip.Filter"
+            style="@style/Widget.Vixy.SoftFilterChip"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:fontFamily="@font/jetbrains_mono"
@@ -66,7 +66,7 @@
 
         <com.google.android.material.chip.Chip
             android:id="@+id/chipFilterOnline"
-            style="@style/Widget.Material3.Chip.Filter"
+            style="@style/Widget.Vixy.SoftFilterChip"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:fontFamily="@font/jetbrains_mono"

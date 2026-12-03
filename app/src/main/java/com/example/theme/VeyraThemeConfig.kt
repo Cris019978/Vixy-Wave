@@ -53,10 +53,21 @@ enum class ProgressVisualStyle(val id: String) {
     }
 }
 
+enum class VeyraDisplayMode(val id: String) {
+    NORMAL("normal"),
+    FULLSCREEN("fullscreen");
+
+    companion object {
+        fun fromId(id: String?): VeyraDisplayMode =
+            entries.firstOrNull { it.id == id } ?: NORMAL
+    }
+}
+
 data class VeyraThemeState(
     val accent: VeyraAccent = VeyraAccent.SIGNAL_RED,
     val surfaceMode: VeyraSurfaceMode = VeyraSurfaceMode.OLED_BLACK,
-    val progressStyle: ProgressVisualStyle = ProgressVisualStyle.MINIMAL_LINE
+    val progressStyle: ProgressVisualStyle = ProgressVisualStyle.MINIMAL_LINE,
+    val displayMode: VeyraDisplayMode = VeyraDisplayMode.NORMAL
 )
 
 data class VeyraResolvedColors(

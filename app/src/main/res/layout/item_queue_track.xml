@@ -3,19 +3,21 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="?attr/selectableItemBackground"
+    android:layout_marginBottom="6dp"
+    android:background="@drawable/bg_soft_list_item"
     android:gravity="center_vertical"
     android:minHeight="64dp"
     android:orientation="horizontal"
-    android:paddingHorizontal="8dp"
+    android:paddingHorizontal="12dp"
     android:paddingVertical="10dp">
 
     <View
         android:id="@+id/activeIndicatorBar"
-        android:layout_width="3dp"
-        android:layout_height="32dp"
+        android:layout_width="3.5dp"
+        android:layout_height="30dp"
         android:layout_marginEnd="12dp"
-        android:background="@color/veyra_accent_signal_red"
+        android:background="@drawable/bg_hairline_pill"
+        android:backgroundTint="@color/veyra_accent_signal_red"
         android:visibility="invisible"
         tools:visibility="visible" />
 

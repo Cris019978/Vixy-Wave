@@ -54,4 +54,6 @@ interface AudioSourceProvider {
             expiresAtMs = Long.MAX_VALUE
         )
     }
+
+    fun invalidateCachedStream(trackId: String) = Unit
 }

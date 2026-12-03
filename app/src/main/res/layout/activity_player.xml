@@ -59,7 +59,9 @@
                         android:id="@+id/tvHomeTitle"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:ellipsize="end"
                         android:fontFamily="@font/space_grotesk"
+                        android:maxLines="1"
                         android:text="@string/home_greeting_title"
                         android:textColor="@color/vixy_text_primary"
                         android:textSize="26sp"
@@ -89,33 +91,12 @@
                             android:layout_marginStart="6dp"
                             android:fontFamily="@font/jetbrains_mono"
                             android:letterSpacing="0.08"
+                            android:maxLines="1"
                             android:text="@string/status_idle"
                             android:textColor="@color/vixy_text_secondary"
                             android:textSize="10sp" />
                     </LinearLayout>
                 </LinearLayout>
-
-                <ImageButton
-                    android:id="@+id/btnHomeSearch"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="@string/action_search_online"
-                    android:padding="12dp"
-                    android:scaleType="centerInside"
-                    android:src="@drawable/ic_search"
-                    app:tint="@color/vixy_text_primary" />
-
-                <ImageButton
-                    android:id="@+id/btnHomeScanLocal"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="@string/action_scan_local"
-                    android:padding="12dp"
-                    android:scaleType="centerInside"
-                    android:src="@drawable/ic_folder_scan"
-                    app:tint="@color/vixy_text_secondary" />
 
                 <ImageButton
                     android:id="@+id/btnHomeQueue"
@@ -127,17 +108,6 @@
                     android:scaleType="centerInside"
                     android:src="@drawable/ic_queue_music"
                     app:tint="@color/vixy_text_primary" />
-
-                <ImageButton
-                    android:id="@+id/btnHomeTheme"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="@string/action_theme"
-                    android:padding="12dp"
-                    android:scaleType="centerInside"
-                    android:src="@drawable/ic_tune"
-                    app:tint="@color/vixy_text_primary" />
             </LinearLayout>
 
             <!-- 4-TAB HOME CONTAINER (Explorar / Mi Biblioteca / Ajustes / Buscar) -->
@@ -146,7 +116,7 @@
                 android:layout_width="0dp"
                 android:layout_height="0dp"
                 android:layout_marginTop="12dp"
-                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintBottom_toTopOf="@id/homeBottomDock"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toBottomOf="@id/homeTopBar">
@@ -157,7 +127,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
                     android:clipToPadding="false"
-                    android:paddingBottom="188dp">
+                    android:paddingBottom="16dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -402,7 +372,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
                     android:clipToPadding="false"
-                    android:paddingBottom="188dp"
+                    android:paddingBottom="16dp"
                     android:visibility="gone">
 
                     <LinearLayout
@@ -468,7 +438,7 @@
                             android:text="@string/action_scan_local_button"
                             android:textColor="@color/vixy_text_primary"
                             android:textSize="11sp"
-                            app:cornerRadius="16dp"
+                            app:cornerRadius="24dp"
                             app:strokeColor="@color/vixy_soft_border" />
 
                         <TextView
@@ -501,7 +471,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
                     android:clipToPadding="false"
-                    android:paddingBottom="188dp"
+                    android:paddingBottom="16dp"
                     android:visibility="gone">
 
                     <LinearLayout
@@ -650,6 +620,40 @@
                                     android:layout_height="wrap_content"
                                     android:text="@string/style_organic_wave" />
                             </com.google.android.material.chip.ChipGroup>
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="18dp"
+                                android:fontFamily="@font/jetbrains_mono"
+                                android:letterSpacing="0.10"
+                                android:text="@string/theme_display_mode_label"
+                                android:textColor="@color/vixy_text_secondary"
+                                android:textSize="10.5sp" />
+
+                            <com.google.android.material.chip.ChipGroup
+                                android:id="@+id/chipGroupInlineDisplayMode"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                app:selectionRequired="true"
+                                app:singleSelection="true">
+
+                                <com.google.android.material.chip.Chip
+                                    android:id="@+id/chipInlineDisplayNormal"
+                                    style="@style/Widget.Vixy.SoftFilterChip"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:checked="true"
+                                    android:text="@string/display_mode_normal" />
+
+                                <com.google.android.material.chip.Chip
+                                    android:id="@+id/chipInlineDisplayFullscreen"
+                                    style="@style/Widget.Vixy.SoftFilterChip"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="@string/display_mode_fullscreen" />
+                            </com.google.android.material.chip.ChipGroup>
                         </LinearLayout>
 
                         <LinearLayout
@@ -689,7 +693,7 @@
                                 android:text="@string/action_scan_local_button"
                                 android:textColor="@color/vixy_text_primary"
                                 android:textSize="11sp"
-                                app:cornerRadius="14dp"
+                                app:cornerRadius="24dp"
                                 app:strokeColor="@color/vixy_soft_border" />
 
                             <com.google.android.material.button.MaterialButton
@@ -703,7 +707,7 @@
                                 android:text="@string/cache_clear"
                                 android:textColor="@color/vixy_text_secondary"
                                 android:textSize="11sp"
-                                app:cornerRadius="14dp"
+                                app:cornerRadius="24dp"
                                 app:strokeColor="@color/vixy_soft_border" />
                         </LinearLayout>
                     </LinearLayout>
@@ -732,10 +736,10 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="12dp"
                         app:boxBackgroundColor="@color/vixy_soft_card_surface"
-                        app:boxCornerRadiusBottomEnd="18dp"
-                        app:boxCornerRadiusBottomStart="18dp"
-                        app:boxCornerRadiusTopEnd="18dp"
-                        app:boxCornerRadiusTopStart="18dp"
+                        app:boxCornerRadiusBottomEnd="24dp"
+                        app:boxCornerRadiusBottomStart="24dp"
+                        app:boxCornerRadiusTopEnd="24dp"
+                        app:boxCornerRadiusTopStart="24dp"
                         app:boxStrokeColor="@color/vixy_soft_border"
                         app:endIconMode="clear_text"
                         app:startIconDrawable="@drawable/ic_search"
@@ -765,7 +769,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="match_parent"
                             android:clipToPadding="false"
-                            android:paddingBottom="188dp"
+                            android:paddingBottom="12dp"
                             tools:listitem="@layout/item_search_result" />
 
                         <LinearLayout
@@ -774,7 +778,6 @@
                             android:layout_height="match_parent"
                             android:gravity="center"
                             android:orientation="vertical"
-                            android:paddingBottom="120dp"
                             android:visibility="gone">
 
                             <com.example.ui.views.MorphingLoaderView
@@ -818,6 +821,7 @@
                                 android:text="@string/search_retry"
                                 android:textSize="11sp"
                                 android:visibility="gone"
+                                app:cornerRadius="100dp"
                                 app:strokeColor="@color/vixy_soft_border" />
                         </LinearLayout>
                     </FrameLayout>
@@ -827,144 +831,155 @@
                         style="@style/Widget.Material3.Button.TonalButton"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginBottom="100dp"
+                        android:layout_marginTop="8dp"
+                        android:layout_marginBottom="8dp"
                         android:fontFamily="@font/jetbrains_mono"
                         android:minHeight="48dp"
                         android:text="@string/search_load_more"
                         android:textSize="11sp"
-                        android:visibility="gone" />
+                        android:visibility="gone"
+                        app:cornerRadius="24dp" />
                 </LinearLayout>
             </FrameLayout>
 
-            <!-- DOCKED SOFT ROUNDED SHRUNK MINI-PLAYER BAR -->
+            <!-- NON-OVERLAPPING BOTTOM DOCK (Mini-Player + Floating Pill Navigation Bar) -->
             <LinearLayout
-                android:id="@+id/miniPlayerBar"
+                android:id="@+id/homeBottomDock"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginHorizontal="16dp"
-                android:layout_marginBottom="10dp"
-                android:background="@drawable/bg_soft_mini_player"
-                android:clickable="true"
-                android:contentDescription="@string/action_expand_player"
-                android:elevation="12dp"
-                android:focusable="true"
-                android:foreground="?attr/selectableItemBackground"
+                android:clipChildren="false"
+                android:clipToPadding="false"
                 android:orientation="vertical"
-                app:layout_constraintBottom_toTopOf="@id/floatingNavBar"
+                android:paddingTop="6dp"
+                app:layout_constraintBottom_toBottomOf="parent"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent">
 
+                <!-- DOCKED SOFT ROUNDED SHRUNK MINI-PLAYER BAR -->
                 <LinearLayout
+                    android:id="@+id/miniPlayerBar"
                     android:layout_width="match_parent"
-                    android:layout_height="68dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="12dp">
-
-                    <FrameLayout
-                        android:layout_width="46dp"
-                        android:layout_height="46dp">
-
-                        <com.google.android.material.imageview.ShapeableImageView
-                            android:id="@+id/ivMiniArtwork"
-                            android:layout_width="match_parent"
-                            android:layout_height="match_parent"
-                            android:contentDescription="@string/cd_album_art"
-                            android:scaleType="centerCrop"
-                            android:src="@drawable/artwork_vixy_placeholder_1796229770135"
-                            app:shapeAppearanceOverlay="@style/ShapeAppearance.Vixy.SoftThumb" />
-
-                        <com.example.ui.views.MorphingLoaderView
-                            android:id="@+id/miniMorphingLoader"
-                            android:layout_width="34dp"
-                            android:layout_height="34dp"
-                            android:layout_gravity="center"
-                            android:visibility="gone"
-                            app:vixyAccentColor="@color/veyra_accent_signal_red"
-                            app:vixyLobeCount="6"
-                            app:vixyStrokeWidth="2dp" />
-                    </FrameLayout>
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="16dp"
+                    android:layout_marginBottom="10dp"
+                    android:background="@drawable/bg_soft_mini_player"
+                    android:clickable="true"
+                    android:clipToOutline="true"
+                    android:contentDescription="@string/action_expand_player"
+                    android:elevation="12dp"
+                    android:focusable="true"
+                    android:foreground="?attr/selectableItemBackground"
+                    android:orientation="vertical">
 
                     <LinearLayout
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_marginStart="12dp"
-                        android:layout_weight="1"
-                        android:orientation="vertical">
+                        android:layout_width="match_parent"
+                        android:layout_height="68dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="12dp">
 
-                        <TextView
-                            android:id="@+id/tvMiniTitle"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:ellipsize="end"
-                            android:fontFamily="@font/space_grotesk"
-                            android:maxLines="1"
-                            android:text="@string/empty_track_title"
-                            android:textColor="@color/vixy_text_primary"
-                            android:textSize="14sp"
-                            android:textStyle="bold" />
+                        <FrameLayout
+                            android:layout_width="46dp"
+                            android:layout_height="46dp">
 
-                        <TextView
-                            android:id="@+id/tvMiniSubtitle"
-                            android:layout_width="match_parent"
+                            <com.google.android.material.imageview.ShapeableImageView
+                                android:id="@+id/ivMiniArtwork"
+                                android:layout_width="match_parent"
+                                android:layout_height="match_parent"
+                                android:contentDescription="@string/cd_album_art"
+                                android:scaleType="centerCrop"
+                                android:src="@drawable/artwork_vixy_placeholder_1796229770135"
+                                app:shapeAppearanceOverlay="@style/ShapeAppearance.Vixy.SoftThumb" />
+
+                            <com.example.ui.views.MorphingLoaderView
+                                android:id="@+id/miniMorphingLoader"
+                                android:layout_width="34dp"
+                                android:layout_height="34dp"
+                                android:layout_gravity="center"
+                                android:visibility="gone"
+                                app:vixyAccentColor="@color/veyra_accent_signal_red"
+                                app:vixyLobeCount="6"
+                                app:vixyStrokeWidth="2dp" />
+                        </FrameLayout>
+
+                        <LinearLayout
+                            android:layout_width="0dp"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="2dp"
-                            android:ellipsize="end"
-                            android:fontFamily="@font/jetbrains_mono"
-                            android:fontFeatureSettings="tnum"
-                            android:maxLines="1"
-                            android:text="@string/empty_track_artist"
-                            android:textColor="@color/vixy_text_secondary"
-                            android:textSize="11sp" />
+                            android:layout_marginStart="12dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:id="@+id/tvMiniTitle"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:ellipsize="end"
+                                android:fontFamily="@font/space_grotesk"
+                                android:maxLines="1"
+                                android:text="@string/empty_track_title"
+                                android:textColor="@color/vixy_text_primary"
+                                android:textSize="14sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvMiniSubtitle"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:ellipsize="end"
+                                android:fontFamily="@font/jetbrains_mono"
+                                android:fontFeatureSettings="tnum"
+                                android:maxLines="1"
+                                android:text="@string/empty_track_artist"
+                                android:textColor="@color/vixy_text_secondary"
+                                android:textSize="11sp" />
+                        </LinearLayout>
+
+                        <com.example.ui.views.UiversePlayPauseButton
+                            android:id="@+id/btnMiniPlayPause"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            android:contentDescription="@string/action_play_pause"
+                            app:uiverseIconColor="@android:color/white"
+                            app:uiverseIconSize="22dp" />
+
+                        <ImageButton
+                            android:id="@+id/btnMiniNext"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            android:background="?attr/selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/action_next"
+                            android:padding="12dp"
+                            android:scaleType="centerInside"
+                            android:src="@drawable/ic_skip_next"
+                            app:tint="@color/vixy_text_primary" />
                     </LinearLayout>
 
-                    <com.example.ui.views.UiversePlayPauseButton
-                        android:id="@+id/btnMiniPlayPause"
-                        android:layout_width="48dp"
-                        android:layout_height="48dp"
-                        android:contentDescription="@string/action_play_pause"
-                        app:uiverseIconColor="@android:color/white"
-                        app:uiverseIconSize="22dp" />
-
-                    <ImageButton
-                        android:id="@+id/btnMiniNext"
-                        android:layout_width="48dp"
-                        android:layout_height="48dp"
-                        android:background="?attr/selectableItemBackgroundBorderless"
-                        android:contentDescription="@string/action_next"
-                        android:padding="12dp"
-                        android:scaleType="centerInside"
-                        android:src="@drawable/ic_skip_next"
-                        app:tint="@color/vixy_text_primary" />
+                    <!-- Soft inset live progress line -->
+                    <ProgressBar
+                        android:id="@+id/miniProgressBar"
+                        style="?android:attr/progressBarStyleHorizontal"
+                        android:layout_width="match_parent"
+                        android:layout_height="2dp"
+                        android:layout_marginHorizontal="24dp"
+                        android:layout_marginBottom="4dp"
+                        android:max="1000"
+                        android:progress="0"
+                        android:progressBackgroundTint="@color/vixy_track_inactive"
+                        android:progressTint="@color/veyra_accent_signal_red" />
                 </LinearLayout>
 
-                <!-- Soft inset live progress line -->
-                <ProgressBar
-                    android:id="@+id/miniProgressBar"
-                    style="?android:attr/progressBarStyleHorizontal"
+                <!-- FLOATING FROSTED-GLASS PILL BOTTOM NAVIGATION BAR -->
+                <com.example.ui.views.FloatingNavBarView
+                    android:id="@+id/floatingNavBar"
                     android:layout_width="match_parent"
-                    android:layout_height="2dp"
-                    android:layout_marginHorizontal="24dp"
-                    android:layout_marginBottom="4dp"
-                    android:max="1000"
-                    android:progress="0"
-                    android:progressBackgroundTint="@color/vixy_track_inactive"
-                    android:progressTint="@color/veyra_accent_signal_red" />
+                    android:layout_height="68dp"
+                    android:layout_marginHorizontal="16dp"
+                    android:layout_marginBottom="10dp"
+                    android:elevation="16dp"
+                    app:vixyNavAccentColor="@color/veyra_accent_signal_red"
+                    app:vixyNavSelectedTab="0" />
             </LinearLayout>
-
-            <!-- FLOATING FROSTED-GLASS PILL BOTTOM NAVIGATION BAR -->
-            <com.example.ui.views.FloatingNavBarView
-                android:id="@+id/floatingNavBar"
-                android:layout_width="0dp"
-                android:layout_height="68dp"
-                android:layout_marginHorizontal="16dp"
-                android:layout_marginBottom="10dp"
-                android:elevation="16dp"
-                app:layout_constraintBottom_toBottomOf="parent"
-                app:layout_constraintEnd_toEndOf="parent"
-                app:layout_constraintStart_toStartOf="parent"
-                app:vixyNavAccentColor="@color/veyra_accent_signal_red"
-                app:vixyNavSelectedTab="0" />
         </androidx.constraintlayout.widget.ConstraintLayout>
     </androidx.constraintlayout.widget.ConstraintLayout>
 
@@ -1017,117 +1032,106 @@
             app:layout_constraintTop_toTopOf="parent"
             app:layout_constraintWidth_max="560dp">
 
-            <!-- TOP HEADER WITH COLLAPSE CHEVRON -->
-            <LinearLayout
-                android:id="@+id/topBar"
+            <!-- TOP DRAG ZONE WITH VISIBLE HANDLE LINE (ONLY PULL-DOWN TRIGGER) -->
+            <com.example.ui.views.TopDragHandleLayout
+                android:id="@+id/playerTopDragZone"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
+                android:orientation="vertical"
+                android:paddingTop="2dp"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toTopOf="parent">
 
-                <ImageButton
-                    android:id="@+id/btnCollapsePlayer"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:layout_marginStart="-10dp"
-                    android:layout_marginEnd="4dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="@string/action_collapse_player"
-                    android:padding="10dp"
-                    android:scaleType="centerInside"
-                    android:src="@drawable/ic_expand_more"
-                    app:tint="@color/vixy_text_primary" />
+                <View
+                    android:id="@+id/playerDragIndicator"
+                    android:layout_width="52dp"
+                    android:layout_height="5dp"
+                    android:layout_gravity="center_horizontal"
+                    android:layout_marginTop="2dp"
+                    android:layout_marginBottom="8dp"
+                    android:background="@drawable/bg_hairline_pill"
+                    android:backgroundTint="#99FFFFFF"
+                    android:contentDescription="@string/cd_player_drag_handle" />
 
                 <LinearLayout
-                    android:layout_width="0dp"
+                    android:id="@+id/topBar"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:orientation="vertical">
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
 
-                    <TextView
-                        android:id="@+id/tvBrandHeader"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="@font/jetbrains_mono"
-                        android:letterSpacing="0.14"
-                        android:text="@string/brand_header"
-                        android:textColor="#B8FFFFFF"
-                        android:textSize="10.5sp" />
+                    <ImageButton
+                        android:id="@+id/btnCollapsePlayer"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:layout_marginStart="-10dp"
+                        android:layout_marginEnd="6dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/action_collapse_player"
+                        android:padding="10dp"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_expand_more"
+                        app:tint="@color/vixy_text_primary" />
 
                     <LinearLayout
-                        android:layout_width="wrap_content"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <View
-                            android:id="@+id/statusDot"
-                            android:layout_width="6.5dp"
-                            android:layout_height="6.5dp"
-                            android:background="@drawable/bg_hairline_pill"
-                            android:backgroundTint="@color/veyra_accent_signal_red" />
+                        android:layout_weight="1"
+                        android:orientation="vertical">
 
                         <TextView
-                            android:id="@+id/tvPlaybackStatus"
+                            android:id="@+id/tvBrandHeader"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginStart="8dp"
+                            android:ellipsize="end"
                             android:fontFamily="@font/jetbrains_mono"
-                            android:letterSpacing="0.12"
-                            android:text="@string/status_idle"
-                            android:textColor="@color/vixy_text_primary"
-                            android:textSize="11sp" />
+                            android:letterSpacing="0.14"
+                            android:maxLines="1"
+                            android:text="@string/brand_header"
+                            android:textColor="#B8FFFFFF"
+                            android:textSize="10.5sp" />
+
+                        <LinearLayout
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <View
+                                android:id="@+id/statusDot"
+                                android:layout_width="6.5dp"
+                                android:layout_height="6.5dp"
+                                android:background="@drawable/bg_hairline_pill"
+                                android:backgroundTint="@color/veyra_accent_signal_red" />
+
+                            <TextView
+                                android:id="@+id/tvPlaybackStatus"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:fontFamily="@font/jetbrains_mono"
+                                android:letterSpacing="0.12"
+                                android:maxLines="1"
+                                android:text="@string/status_idle"
+                                android:textColor="@color/vixy_text_primary"
+                                android:textSize="11sp" />
+                        </LinearLayout>
                     </LinearLayout>
+
+                    <ImageButton
+                        android:id="@+id/btnOpenQueue"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="@string/action_queue"
+                        android:padding="12dp"
+                        android:scaleType="centerInside"
+                        android:src="@drawable/ic_queue_music"
+                        app:tint="@color/vixy_text_primary" />
                 </LinearLayout>
-
-                <ImageButton
-                    android:id="@+id/btnOpenSearch"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="@string/action_search_online"
-                    android:padding="12dp"
-                    android:scaleType="centerInside"
-                    android:src="@drawable/ic_search"
-                    app:tint="@color/vixy_text_primary" />
-
-                <ImageButton
-                    android:id="@+id/btnScanLocal"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="@string/action_scan_local"
-                    android:padding="12dp"
-                    android:scaleType="centerInside"
-                    android:src="@drawable/ic_folder_scan"
-                    app:tint="#CCFFFFFF" />
-
-                <ImageButton
-                    android:id="@+id/btnOpenQueue"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="@string/action_queue"
-                    android:padding="12dp"
-                    android:scaleType="centerInside"
-                    android:src="@drawable/ic_queue_music"
-                    app:tint="@color/vixy_text_primary" />
-
-                <ImageButton
-                    android:id="@+id/btnOpenTheme"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="@string/action_theme"
-                    android:padding="12dp"
-                    android:scaleType="centerInside"
-                    android:src="@drawable/ic_tune"
-                    app:tint="@color/vixy_text_primary" />
-            </LinearLayout>
+            </com.example.ui.views.TopDragHandleLayout>
 
             <!-- OPTIONAL INLINE AUDIO PERMISSION BANNER -->
             <LinearLayout
@@ -1143,7 +1147,7 @@
                 android:visibility="gone"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toBottomOf="@id/topBar">
+                app:layout_constraintTop_toBottomOf="@id/playerTopDragZone">
 
                 <TextView
                     android:id="@+id/tvPermissionRationale"
