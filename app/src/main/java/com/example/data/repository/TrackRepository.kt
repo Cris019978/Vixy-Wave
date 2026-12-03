@@ -60,7 +60,11 @@ class TrackRepository(
         val localTracks = localProvider.fetchTracks().map { track ->
             val prev = existingMap[track.id]
             if (prev != null) {
-                track.copy(playCount = prev.playCount, lastPlayedAtMs = prev.lastPlayedAtMs)
+                track.copy(
+                    playCount = prev.playCount,
+                    lastPlayedAtMs = prev.lastPlayedAtMs,
+                    isFavorite = prev.isFavorite
+                )
             } else {
                 track
             }
@@ -84,7 +88,8 @@ class TrackRepository(
             track.copy(
                 isCachedOffline = isTrackCached(track.id, track.uri),
                 playCount = prev?.playCount ?: track.playCount,
-                lastPlayedAtMs = prev?.lastPlayedAtMs ?: track.lastPlayedAtMs
+                lastPlayedAtMs = prev?.lastPlayedAtMs ?: track.lastPlayedAtMs,
+                isFavorite = prev?.isFavorite ?: track.isFavorite
             )
         }
         if (remoteTracks.isNotEmpty()) {
@@ -95,6 +100,17 @@ class TrackRepository(
 
     suspend fun recordTrackPlay(trackId: String) {
         trackDao.incrementPlayCount(trackId, System.currentTimeMillis())
+    }
+
+    suspend fun toggleFavorite(track: Track): Boolean {
+        val existing = trackDao.getTrackById(track.id)
+        val nextFavorite = !(existing?.isFavorite ?: track.isFavorite)
+        if (existing == null) {
+            trackDao.upsertTracks(listOf(TrackEntity.fromDomain(track.copy(isFavorite = nextFavorite))))
+        } else {
+            trackDao.setFavorite(track.id, nextFavorite)
+        }
+        return nextFavorite
     }
 
     /**
@@ -513,19 +529,22 @@ class TrackRepository(
                         sampleRateHz = resolved.sampleRateHz,
                         isCachedOffline = isTrackCached(track.id, track.uri),
                         playCount = existing?.playCount ?: track.playCount,
-                        lastPlayedAtMs = existing?.lastPlayedAtMs ?: track.lastPlayedAtMs
+                        lastPlayedAtMs = existing?.lastPlayedAtMs ?: track.lastPlayedAtMs,
+                        isFavorite = existing?.isFavorite ?: track.isFavorite
                     )
                 } else {
                     track.copy(
                         playCount = existing?.playCount ?: track.playCount,
-                        lastPlayedAtMs = existing?.lastPlayedAtMs ?: track.lastPlayedAtMs
+                        lastPlayedAtMs = existing?.lastPlayedAtMs ?: track.lastPlayedAtMs,
+                        isFavorite = existing?.isFavorite ?: track.isFavorite
                     )
                 }
             } else {
                 track.copy(
                     isCachedOffline = cached,
                     playCount = existing?.playCount ?: track.playCount,
-                    lastPlayedAtMs = existing?.lastPlayedAtMs ?: track.lastPlayedAtMs
+                    lastPlayedAtMs = existing?.lastPlayedAtMs ?: track.lastPlayedAtMs,
+                    isFavorite = existing?.isFavorite ?: track.isFavorite
                 )
             }
             trackDao.upsertTracks(listOf(TrackEntity.fromDomain(updatedTrack)))
@@ -547,7 +566,8 @@ class TrackRepository(
         val merged = track.copy(
             isCachedOffline = cached,
             playCount = existing?.playCount ?: track.playCount,
-            lastPlayedAtMs = existing?.lastPlayedAtMs ?: track.lastPlayedAtMs
+            lastPlayedAtMs = existing?.lastPlayedAtMs ?: track.lastPlayedAtMs,
+            isFavorite = existing?.isFavorite ?: track.isFavorite
         )
         trackDao.upsertTracks(listOf(TrackEntity.fromDomain(merged)))
     }

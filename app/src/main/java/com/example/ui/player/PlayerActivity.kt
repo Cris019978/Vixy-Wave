@@ -1,9 +1,12 @@
 package com.example.ui.player
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.RenderEffect
 import android.graphics.Shader
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.text.Editable
@@ -16,17 +19,21 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.annotation.ColorInt
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.PopupMenu
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.updatePadding
+import androidx.core.widget.NestedScrollView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import coil.load
 import com.example.R
 import com.example.data.model.AudioSourceType
@@ -45,6 +52,7 @@ import com.example.theme.VeyraDisplayMode
 import com.example.theme.VeyraSurfaceMode
 import com.example.theme.VeyraThemeResolver
 import com.example.theme.VeyraTimeFormatter
+import com.example.ui.views.ArtworkColorExtractor
 import com.example.ui.views.RemainingTimeProgressView
 import com.example.ui.views.SoftBlurTransformation
 import com.example.ui.views.TopDragHandleLayout
@@ -54,14 +62,15 @@ import kotlinx.coroutines.launch
 
 /**
  * Main Activity for Vixy (Veyra Team).
- * Hosts the 4-tab Home shell (Explorar, Mi Biblioteca, Ajustes, Buscar) with a frosted-glass
- * floating navigation bar, shrinkable Mini-Player, and expandable Full Player overlay.
+ * Hosts the 4-tab Home shell (Explorar, Mi Biblioteca, Ajustes, Buscar) with a scroll-reactive
+ * frosted-glass floating navigation bar, gliding Mini-Player, and ambient Full Player overlay.
  */
 class PlayerActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityPlayerBinding
     private val viewModel: PlayerViewModel by viewModels()
 
+    private lateinit var quickDialAdapter: QuickDialAdapter
     private lateinit var mostPlayedAdapter: MostPlayedAdapter
     private lateinit var recommendationsAdapter: RecommendedPlaylistsAdapter
     private lateinit var libraryAdapter: QueueAdapter
@@ -75,6 +84,11 @@ class PlayerActivity : AppCompatActivity() {
     private var currentLibraryFilter: Int = 0
     private var isSyncingInlineThemeChips = false
     private var lastAppliedDisplayMode: VeyraDisplayMode? = null
+    private var isBottomNavVisible: Boolean = true
+    private var scrollDeltaAccumulator: Int = 0
+    @ColorInt
+    private var currentAmbientColor: Int = 0xFF12141E.toInt()
+    private var ambientColorAnimator: ValueAnimator? = null
     private val blurTransformation = SoftBlurTransformation()
 
     private val audioPermissionLauncher = registerForActivityResult(
@@ -147,9 +161,28 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun setupHomeLists() {
-        mostPlayedAdapter = MostPlayedAdapter { track ->
-            viewModel.playTrack(track)
+        val playHomeTrack: (Track) -> Unit = { track ->
+            if (track.isLazyResolvable() && !track.isCachedOffline) {
+                viewModel.playRemoteOrRecommendedTrack(track, expandPlayerAfter = false)
+            } else {
+                viewModel.playTrack(track)
+            }
         }
+
+        quickDialAdapter = QuickDialAdapter(
+            onTrackClicked = playHomeTrack,
+            onShuffleClicked = { viewModel.playShuffleMix() }
+        )
+        val quickDialSpacingPx = (10 * resources.displayMetrics.density).toInt()
+        binding.rvQuickDial.layoutManager = GridLayoutManager(this, 3)
+        if (binding.rvQuickDial.itemDecorationCount == 0) {
+            binding.rvQuickDial.addItemDecoration(
+                GridSpacingItemDecoration(spanCount = 3, spacingPx = quickDialSpacingPx)
+            )
+        }
+        binding.rvQuickDial.adapter = quickDialAdapter
+
+        mostPlayedAdapter = MostPlayedAdapter(playHomeTrack)
         binding.rvMostPlayed.layoutManager =
             LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         binding.rvMostPlayed.adapter = mostPlayedAdapter
@@ -162,24 +195,12 @@ class PlayerActivity : AppCompatActivity() {
                 viewModel.enqueueRecommendedPlaylist(playlist)
             }
         )
-        val spanCount = if (resources.configuration.screenWidthDp >= 600) 3 else 2
-        val spacingPx = (14 * resources.displayMetrics.density).toInt()
-        binding.rvRecommendations.layoutManager = GridLayoutManager(this, spanCount)
-        if (binding.rvRecommendations.itemDecorationCount == 0) {
-            binding.rvRecommendations.addItemDecoration(
-                GridSpacingItemDecoration(spanCount = spanCount, spacingPx = spacingPx)
-            )
-        }
+        binding.rvRecommendations.layoutManager =
+            LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         binding.rvRecommendations.adapter = recommendationsAdapter
 
         // Tab 1: Mi Biblioteca list
-        libraryAdapter = QueueAdapter { track ->
-            if (track.isLazyResolvable() && !track.isCachedOffline) {
-                viewModel.playRemoteOrRecommendedTrack(track, expandPlayerAfter = false)
-            } else {
-                viewModel.playTrack(track)
-            }
-        }
+        libraryAdapter = QueueAdapter(playHomeTrack)
         binding.rvLibraryTracks.layoutManager = LinearLayoutManager(this)
         binding.rvLibraryTracks.adapter = libraryAdapter
 
@@ -203,11 +224,12 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun setupControls() {
-        // Floating frosted-glass pill navigation bar (always visible in Home)
+        // Floating frosted-glass pill navigation bar (scroll-reactive in Home)
         binding.floatingNavBar.setOnTabSelectedListener { tabIndex ->
             selectHomeTab(tabIndex, syncNavBar = false)
         }
         selectHomeTab(0, syncNavBar = true)
+        setupScrollResponsiveDock()
 
         // Home header & actions (tab switching strictly via FloatingNavBarView)
         binding.btnHomeGrantAudioPermission.setOnClickListener { requestOrScanLocalAudio() }
@@ -232,6 +254,7 @@ class PlayerActivity : AppCompatActivity() {
             currentLibraryFilter = when (checkedIds.firstOrNull()) {
                 R.id.chipLibLocal -> 1
                 R.id.chipLibOffline -> 2
+                R.id.chipLibFavorites -> 3
                 else -> 0
             }
             renderLibraryTab(viewModel.uiState.value)
@@ -364,6 +387,9 @@ class PlayerActivity : AppCompatActivity() {
         })
         binding.btnGrantAudioPermission.setOnClickListener { requestOrScanLocalAudio() }
         binding.btnOpenQueue.setOnClickListener { showQueueBottomSheet() }
+        binding.btnBottomQueue.setOnClickListener { showQueueBottomSheet() }
+        binding.btnPlayerFavorite.setOnClickListener { viewModel.toggleFavoriteCurrentTrack() }
+        binding.btnPlayerMore.setOnClickListener { showPlayerMoreMenu(it) }
 
         // Full player transport
         binding.btnPlayPause.setOnClickListener { viewModel.togglePlayPause() }
@@ -387,9 +413,127 @@ class PlayerActivity : AppCompatActivity() {
         })
     }
 
+    private fun setupScrollResponsiveDock() {
+        val density = resources.displayMetrics.density
+        val hideThresholdPx = (18f * density).toInt()
+        val showThresholdPx = (-12f * density).toInt()
+
+        val handleVerticalDelta: (Int, Int) -> Unit = { scrollY, dy ->
+            if (scrollY <= 16) {
+                scrollDeltaAccumulator = 0
+                setBottomNavVisible(visible = true, animate = true)
+            } else if (dy != 0) {
+                if ((dy > 0 && scrollDeltaAccumulator < 0) || (dy < 0 && scrollDeltaAccumulator > 0)) {
+                    scrollDeltaAccumulator = 0
+                }
+                scrollDeltaAccumulator += dy
+                if (scrollDeltaAccumulator >= hideThresholdPx) {
+                    scrollDeltaAccumulator = 0
+                    setBottomNavVisible(visible = false, animate = true)
+                } else if (scrollDeltaAccumulator <= showThresholdPx) {
+                    scrollDeltaAccumulator = 0
+                    setBottomNavVisible(visible = true, animate = true)
+                }
+            }
+        }
+
+        val nestedListener = NestedScrollView.OnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
+            handleVerticalDelta(scrollY, scrollY - oldScrollY)
+        }
+        binding.homeScrollView.setOnScrollChangeListener(nestedListener)
+        binding.libraryViewContainer.setOnScrollChangeListener(nestedListener)
+        binding.settingsViewContainer.setOnScrollChangeListener(nestedListener)
+
+        binding.rvInlineSearchResults.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                val offset = recyclerView.computeVerticalScrollOffset()
+                handleVerticalDelta(offset, dy)
+            }
+        })
+    }
+
+    private fun setBottomNavVisible(visible: Boolean, animate: Boolean) {
+        if (isBottomNavVisible == visible) return
+        isBottomNavVisible = visible
+
+        val density = resources.displayMetrics.density
+        val navHeight = binding.floatingNavBar.height.takeIf { it > 0 } ?: (68f * density).toInt()
+        val navBottomMargin = (10f * density)
+        val slideDownDistance = navHeight + navBottomMargin
+
+        binding.floatingNavBar.animate().cancel()
+        binding.miniPlayerBar.animate().cancel()
+
+        val targetNavTranslation = if (visible) 0f else slideDownDistance
+        val targetNavAlpha = if (visible) 1f else 0f
+        val targetMiniTranslation = if (visible) 0f else slideDownDistance
+        binding.floatingNavBar.isEnabled = visible
+
+        if (animate) {
+            val interp = DecelerateInterpolator()
+            binding.floatingNavBar.animate()
+                .translationY(targetNavTranslation)
+                .alpha(targetNavAlpha)
+                .setDuration(230L)
+                .setInterpolator(interp)
+                .start()
+            binding.miniPlayerBar.animate()
+                .translationY(targetMiniTranslation)
+                .setDuration(230L)
+                .setInterpolator(interp)
+                .start()
+        } else {
+            binding.floatingNavBar.translationY = targetNavTranslation
+            binding.floatingNavBar.alpha = targetNavAlpha
+            binding.miniPlayerBar.translationY = targetMiniTranslation
+        }
+    }
+
+    private fun showPlayerMoreMenu(anchor: View) {
+        val currentTrack = viewModel.uiState.value.currentTrack
+        val popup = PopupMenu(this, anchor)
+        if (currentTrack != null && currentTrack.artist.isNotBlank()) {
+            popup.menu.add(0, 1, 0, getString(R.string.player_option_search_artist))
+        }
+        popup.menu.add(0, 2, 1, getString(R.string.player_option_open_queue))
+        popup.menu.add(0, 3, 2, getString(R.string.player_option_display_mode))
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> {
+                    val artist = currentTrack?.artist.orEmpty()
+                    if (artist.isNotBlank()) {
+                        viewModel.collapsePlayer()
+                        selectHomeTab(3, syncNavBar = true)
+                        binding.etInlineSearchQuery.setText(artist)
+                        viewModel.submitSearchImmediate(artist)
+                    }
+                    true
+                }
+                2 -> {
+                    showQueueBottomSheet()
+                    true
+                }
+                3 -> {
+                    val currentMode = viewModel.uiState.value.theme.displayMode
+                    val nextMode = if (currentMode == VeyraDisplayMode.FULLSCREEN) {
+                        VeyraDisplayMode.NORMAL
+                    } else {
+                        VeyraDisplayMode.FULLSCREEN
+                    }
+                    viewModel.setDisplayMode(nextMode)
+                    true
+                }
+                else -> false
+            }
+        }
+        popup.show()
+    }
+
     private fun selectHomeTab(index: Int, syncNavBar: Boolean) {
         val clamped = index.coerceIn(0, 3)
         currentHomeTab = clamped
+        scrollDeltaAccumulator = 0
+        setBottomNavVisible(visible = true, animate = true)
         if (syncNavBar) {
             binding.floatingNavBar.setSelectedTab(clamped, animate = true, notifyListener = false)
         }
@@ -501,6 +645,7 @@ class PlayerActivity : AppCompatActivity() {
             bufferTrack = 0x73FFFFFF
         )
         mostPlayedAdapter.setAccentColor(palette.accent)
+        quickDialAdapter.setAccentColor(palette.accent)
         recommendationsAdapter.setAccentColor(palette.accent)
 
         // Sync inline settings chips, display mode & library tab
@@ -535,14 +680,29 @@ class PlayerActivity : AppCompatActivity() {
         binding.tvPlaybackStatus.text = statusLabel
         binding.tvHomeStatus.text = statusLabel
 
-        // Most Played section
-        if (state.mostPlayedTracks.isEmpty()) {
+        // Section 1: 3-column Quick Dial Grid (up to 8 top/library tracks + Shuffle tile)
+        val quickSeed = (state.mostPlayedTracks + state.allTracks)
+            .distinctBy { it.id }
+            .take(8)
+        if (quickSeed.isEmpty()) {
+            binding.rvQuickDial.visibility = View.GONE
+            binding.tvQuickDialEmpty.visibility = View.VISIBLE
+        } else {
+            binding.rvQuickDial.visibility = View.VISIBLE
+            binding.tvQuickDialEmpty.visibility = View.GONE
+            val dialItems = quickSeed.map { QuickDialItem.TrackTile(it) } + QuickDialItem.ShuffleTile
+            quickDialAdapter.submitList(dialItems)
+        }
+
+        // Section 2: Continue Listening horizontal carousel
+        val continueTracks = state.mostPlayedTracks.ifEmpty { state.allTracks.take(10) }
+        if (continueTracks.isEmpty()) {
             binding.rvMostPlayed.visibility = View.GONE
             binding.tvMostPlayedEmpty.visibility = View.VISIBLE
         } else {
             binding.rvMostPlayed.visibility = View.VISIBLE
             binding.tvMostPlayedEmpty.visibility = View.GONE
-            mostPlayedAdapter.submitList(state.mostPlayedTracks)
+            mostPlayedAdapter.submitList(continueTracks)
         }
 
         // Track metadata & artwork (Full Player + Mini-Player)
@@ -559,6 +719,19 @@ class PlayerActivity : AppCompatActivity() {
             binding.tvTrackArtist.text = track.artist
             binding.tvTechnicalMeta.text = track.technicalOriginLabel()
             binding.tvTechnicalRate.text = track.technicalQualityLabel()
+            binding.tvPlayingFromLabel.text = when {
+                track.sourceType == AudioSourceType.LOCAL -> getString(R.string.player_playing_from_local)
+                track.isCachedOffline -> getString(R.string.player_playing_from_cache)
+                else -> getString(R.string.player_playing_from_yt)
+            }
+
+            binding.btnPlayerFavorite.isEnabled = true
+            binding.btnPlayerFavorite.setImageResource(
+                if (track.isFavorite) R.drawable.ic_star_filled else R.drawable.ic_star_outline
+            )
+            binding.btnPlayerFavorite.imageTintList = ColorStateList.valueOf(
+                if (track.isFavorite) palette.accent else Color.WHITE
+            )
 
             binding.tvMiniTitle.text = track.title
             binding.tvMiniSubtitle.text = "${track.artist} · $remainingStr"
@@ -569,8 +742,18 @@ class PlayerActivity : AppCompatActivity() {
                 val artUri = track.parsedArtworkUri()
                 binding.ivAlbumArtwork.load(artUri) {
                     crossfade(240)
+                    allowHardware(false)
                     placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
                     error(R.drawable.artwork_vixy_placeholder_1796229770135)
+                    listener(
+                        onSuccess = { _, result ->
+                            val ambient = ArtworkColorExtractor.extractAmbientBase(result.drawable)
+                            applyDynamicAmbientColor(ambient)
+                        },
+                        onError = { _, _ ->
+                            applyDynamicAmbientColor(0xFF141824.toInt())
+                        }
+                    )
                 }
                 binding.ivPlayerBlurredBg.load(artUri ?: R.drawable.artwork_vixy_placeholder_1796229770135) {
                     crossfade(360)
@@ -590,12 +773,17 @@ class PlayerActivity : AppCompatActivity() {
             binding.tvTrackArtist.text = getString(R.string.empty_track_artist)
             binding.tvTechnicalMeta.text = getString(R.string.empty_tech_specs)
             binding.tvTechnicalRate.text = ""
+            binding.tvPlayingFromLabel.text = getString(R.string.player_playing_from_local)
+            binding.btnPlayerFavorite.isEnabled = false
+            binding.btnPlayerFavorite.setImageResource(R.drawable.ic_star_outline)
+            binding.btnPlayerFavorite.imageTintList = ColorStateList.valueOf(0x66FFFFFF)
             if (lastLoadedArtworkKey != "__empty__") {
                 lastLoadedArtworkKey = "__empty__"
                 binding.ivAlbumArtwork.setImageResource(R.drawable.artwork_vixy_placeholder_1796229770135)
                 binding.ivPlayerBlurredBg.load(R.drawable.artwork_vixy_placeholder_1796229770135) {
                     transformations(blurTransformation)
                 }
+                applyDynamicAmbientColor(0xFF141824.toInt())
             }
         }
 
@@ -679,11 +867,51 @@ class PlayerActivity : AppCompatActivity() {
         isSyncingInlineThemeChips = false
     }
 
+    private fun applyDynamicAmbientColor(@ColorInt targetBaseColor: Int) {
+        if (currentAmbientColor == targetBaseColor) return
+        ambientColorAnimator?.cancel()
+        val startColor = currentAmbientColor
+        ambientColorAnimator = ValueAnimator.ofArgb(startColor, targetBaseColor).apply {
+            duration = 380L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { anim ->
+                val color = anim.animatedValue as Int
+                currentAmbientColor = color
+                val overlayColor = Color.argb(
+                    214,
+                    Color.red(color),
+                    Color.green(color),
+                    Color.blue(color)
+                )
+                binding.viewPlayerAmbientOverlay.setBackgroundColor(overlayColor)
+
+                val midFade = Color.argb(
+                    118,
+                    Color.red(color),
+                    Color.green(color),
+                    Color.blue(color)
+                )
+                val bottomFade = Color.argb(
+                    242,
+                    Color.red(color),
+                    Color.green(color),
+                    Color.blue(color)
+                )
+                binding.ivArtworkBottomFade.background = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(Color.TRANSPARENT, midFade, bottomFade)
+                )
+            }
+            start()
+        }
+    }
+
     private fun renderLibraryTab(state: PlayerUiState) {
         val palette = VeyraThemeResolver.resolve(this, state.theme)
         val filtered: List<Track> = when (currentLibraryFilter) {
             1 -> state.allTracks.filter { it.sourceType == AudioSourceType.LOCAL }
             2 -> state.allTracks.filter { it.isCachedOffline }
+            3 -> state.allTracks.filter { it.isFavorite }
             else -> state.allTracks
         }
         libraryAdapter.submitList(filtered)
@@ -889,5 +1117,10 @@ class PlayerActivity : AppCompatActivity() {
 
         dialog.setOnDismissListener { queueAdapter = null }
         dialog.show()
+    }
+
+    override fun onDestroy() {
+        ambientColorAnimator?.cancel()
+        super.onDestroy()
     }
 }

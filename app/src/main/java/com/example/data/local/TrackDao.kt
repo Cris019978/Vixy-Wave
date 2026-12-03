@@ -38,6 +38,9 @@ interface TrackDao {
     @Query("UPDATE tracks SET isCachedOffline = :cached WHERE id = :trackId")
     suspend fun updateCachedState(trackId: String, cached: Boolean)
 
+    @Query("UPDATE tracks SET isFavorite = :favorite WHERE id = :trackId")
+    suspend fun setFavorite(trackId: String, favorite: Boolean)
+
     @Query("UPDATE tracks SET isCachedOffline = 0 WHERE sourceType = 'REMOTE_FREE'")
     suspend fun clearRemoteCachedFlags()
 }

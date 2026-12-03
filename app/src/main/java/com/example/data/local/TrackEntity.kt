@@ -22,7 +22,8 @@ data class TrackEntity(
     val isCachedOffline: Boolean,
     val playCount: Int = 0,
     val lastPlayedAtMs: Long = 0L,
-    val updatedAtMs: Long = System.currentTimeMillis()
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val isFavorite: Boolean = false
 ) {
     fun toDomain(): Track = Track(
         id = id,
@@ -40,7 +41,8 @@ data class TrackEntity(
         providerId = providerId,
         isCachedOffline = isCachedOffline,
         playCount = playCount,
-        lastPlayedAtMs = lastPlayedAtMs
+        lastPlayedAtMs = lastPlayedAtMs,
+        isFavorite = isFavorite
     )
 
     companion object {
@@ -59,7 +61,8 @@ data class TrackEntity(
             providerId = track.providerId,
             isCachedOffline = track.isCachedOffline,
             playCount = track.playCount,
-            lastPlayedAtMs = track.lastPlayedAtMs
+            lastPlayedAtMs = track.lastPlayedAtMs,
+            isFavorite = track.isFavorite
         )
     }
 }

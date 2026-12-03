@@ -27,7 +27,8 @@ data class Track(
     val providerId: String = "local_mediastore",
     val isCachedOffline: Boolean = false,
     val playCount: Int = 0,
-    val lastPlayedAtMs: Long = 0L
+    val lastPlayedAtMs: Long = 0L,
+    val isFavorite: Boolean = false
 ) {
     fun parsedUri(): Uri = uri.toUri()
 

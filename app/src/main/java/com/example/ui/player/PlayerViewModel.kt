@@ -542,6 +542,46 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         playbackController.toggleShuffle()
     }
 
+    fun playShuffleMix() {
+        val pool = (uiState.value.mostPlayedTracks + uiState.value.allTracks)
+            .distinctBy { it.id }
+            .ifEmpty {
+                val rec = _recommendationsState.value as? RemoteLoadState.Success
+                rec?.data?.flatMap { it.tracks }?.distinctBy { it.id }.orEmpty()
+            }
+        if (pool.isEmpty()) {
+            _events.tryEmit("Añade o busca canciones primero para mezclar.")
+            return
+        }
+        val shuffled = pool.shuffled()
+        val first = shuffled.first()
+        if (first.isLazyResolvable() && !first.isCachedOffline) {
+            playRecommendedPlaylist(
+                RecommendedPlaylist(
+                    id = "mix_shuffle",
+                    title = "Mix Aleatorio",
+                    subtitle = "Vixy",
+                    badge = "${shuffled.size} PISTAS",
+                    artworkUri = first.artworkUri,
+                    tracks = shuffled
+                )
+            )
+        } else {
+            playbackController.setQueueAndPlay(shuffled, startIndex = 0, startPositionMs = 0L, autoPlay = true)
+        }
+    }
+
+    fun toggleFavoriteCurrentTrack() {
+        val current = uiState.value.currentTrack ?: return
+        viewModelScope.launch {
+            val isFav = trackRepository.toggleFavorite(current)
+            _events.tryEmit(
+                if (isFav) "Añadida a Favoritas: ${current.title}"
+                else "Quitada de Favoritas: ${current.title}"
+            )
+        }
+    }
+
     fun cycleRepeatMode() {
         playbackController.cycleRepeatMode()
     }
