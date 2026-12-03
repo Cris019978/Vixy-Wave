@@ -103,7 +103,8 @@ data class ResolvedAudioStream(
     val codec: String,
     val bitrateKbps: Int,
     val sampleRateHz: Int? = 44100,
-    val expiresAtMs: Long = System.currentTimeMillis() + DEFAULT_STREAM_TTL_MS
+    val expiresAtMs: Long = System.currentTimeMillis() + DEFAULT_STREAM_TTL_MS,
+    val requiredUserAgent: String? = null
 ) {
     fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean = nowMs >= expiresAtMs
 
@@ -125,13 +126,16 @@ sealed class RemoteSourceError(val userMessage: String, cause: Throwable? = null
         RemoteSourceError("Fuente saturada temporalmente (HTTP 429). Espera unos segundos.", cause)
 
     class ExtractionChanged(cause: Throwable? = null) :
-        RemoteSourceError("La fuente cambió sus parámetros de extracción.", cause)
+        RemoteSourceError("No se pudo extraer este audio en este momento. Reintenta.", cause)
 
     class NoPlayableStream(cause: Throwable? = null) :
         RemoteSourceError("No se encontró un stream de audio compatible para esta pista.", cause)
 
     class RestrictedContent(cause: Throwable? = null) :
-        RemoteSourceError("Contenido restringido o no disponible en tu región.", cause)
+        RemoteSourceError(
+            "YouTube bloqueó temporalmente esta pista o requiere verificación. Prueba otra fuente o reintenta.",
+            cause
+        )
 }
 
 /**

@@ -138,4 +138,92 @@ class ExampleUnitTest {
         assertEquals("Lo-Fi Nocturno", playlist.title)
         assertFalse(playlist.isLocal)
     }
+
+    @Test
+    fun `youtube provider parses innertube, piped, and invidious audio stream fallbacks`() {
+        val provider = YoutubeOpenSourceProvider()
+
+        val innerTubeJson = """
+            {
+              "playabilityStatus": { "status": "OK" },
+              "streamingData": {
+                "adaptiveFormats": [
+                  {
+                    "mimeType": "video/mp4; codecs=\"avc1\"",
+                    "bitrate": 800000,
+                    "url": "https://rr1.example.com/video.mp4"
+                  },
+                  {
+                    "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                    "bitrate": 131072,
+                    "audioSampleRate": "44100",
+                    "url": "https://rr1.example.com/audio.m4a"
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val innerResolved = provider.parseInnerTubeAudioStream(
+            jsonText = innerTubeJson,
+            trackId = "yt_demo1",
+            requiredUserAgent = "TestAgent/1.0"
+        )
+        assertNotNull(innerResolved)
+        assertEquals("https://rr1.example.com/audio.m4a", innerResolved?.streamUrl)
+        assertEquals("M4A", innerResolved?.codec)
+        assertEquals(131, innerResolved?.bitrateKbps)
+        assertEquals("TestAgent/1.0", innerResolved?.requiredUserAgent)
+
+        val pipedJson = """
+            {
+              "audioStreams": [
+                {
+                  "url": "https://piped.example.com/audio.webm",
+                  "mimeType": "audio/webm; codecs=\"opus\"",
+                  "bitrate": 128000,
+                  "videoOnly": false
+                }
+              ]
+            }
+        """.trimIndent()
+        val pipedResolved = provider.parsePipedAudioStream(pipedJson, "yt_demo1")
+        assertNotNull(pipedResolved)
+        assertEquals("https://piped.example.com/audio.webm", pipedResolved?.streamUrl)
+        assertEquals("OPUS", pipedResolved?.codec)
+
+        val invidiousJson = """
+            {
+              "adaptiveFormats": [
+                {
+                  "type": "audio/mp4; codecs=\"mp4a.40.2\"",
+                  "bitrate": "129000",
+                  "url": "https://inv.example.com/audio.m4a"
+                }
+              ]
+            }
+        """.trimIndent()
+        val invResolved = provider.parseInvidiousAudioStream(invidiousJson, "yt_demo1")
+        assertNotNull(invResolved)
+        assertEquals("https://inv.example.com/audio.m4a", invResolved?.streamUrl)
+        assertEquals("M4A", invResolved?.codec)
+
+        val pipedSearchJson = """
+            {
+              "items": [
+                {
+                  "url": "/watch?v=demoXYZ99",
+                  "title": "Ambient Drift",
+                  "uploaderName": "Veyra Audio",
+                  "duration": 215,
+                  "thumbnail": "https://i.ytimg.com/vi/demoXYZ99/hqdefault.jpg"
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsedTracks = provider.parsePipedSearchTracks(pipedSearchJson)
+        assertEquals(1, parsedTracks.size)
+        assertEquals("yt_demoXYZ99", parsedTracks.first().id)
+        assertEquals("vixy-yt://demoXYZ99", parsedTracks.first().uri)
+    }
 }

@@ -39,4 +39,9 @@
         <attr name="vixyTransportAccentColor" format="color" />
         <attr name="vixyTransportIconSize" format="dimension" />
     </declare-styleable>
+
+    <declare-styleable name="FloatingNavBarView">
+        <attr name="vixyNavAccentColor" format="color" />
+        <attr name="vixyNavSelectedTab" format="integer" />
+    </declare-styleable>
 </resources>

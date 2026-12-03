@@ -11,6 +11,8 @@ import android.text.TextWatcher
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
+import android.text.format.Formatter
+import android.view.ViewGroup
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -18,22 +20,26 @@ import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.media3.common.Player
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import coil.load
 import com.example.R
+import com.example.data.model.AudioSourceType
 import com.example.data.model.RecommendedPlaylist
 import com.example.data.model.RemoteLoadState
+import com.example.data.model.SearchResultPage
+import com.example.data.model.Track
 import com.example.data.repository.RecommendationTopic
 import com.example.databinding.ActivityPlayerBinding
 import com.example.databinding.BottomSheetQueueBinding
 import com.example.databinding.BottomSheetSearchBinding
 import com.example.databinding.BottomSheetThemeBinding
+import com.example.playback.CacheManager
 import com.example.theme.ProgressVisualStyle
 import com.example.theme.VeyraAccent
 import com.example.theme.VeyraSurfaceMode
@@ -47,8 +53,8 @@ import kotlinx.coroutines.launch
 
 /**
  * Main Activity for Vixy (Veyra Team).
- * Hosts the Home discovery page (Most Played + SearchExtractor recommendations)
- * with a shrinkable Mini-Player that smoothly expands into the Full Player overlay.
+ * Hosts the 4-tab Home shell (Explorar, Mi Biblioteca, Ajustes, Buscar) with a frosted-glass
+ * floating navigation bar, shrinkable Mini-Player, and expandable Full Player overlay.
  */
 class PlayerActivity : AppCompatActivity() {
 
@@ -57,11 +63,17 @@ class PlayerActivity : AppCompatActivity() {
 
     private lateinit var mostPlayedAdapter: MostPlayedAdapter
     private lateinit var recommendationsAdapter: RecommendedPlaylistsAdapter
+    private lateinit var libraryAdapter: QueueAdapter
+    private lateinit var inlineSearchAdapter: SearchResultsAdapter
 
     private var queueAdapter: QueueAdapter? = null
     private var isScrubbingLocally = false
     private var renderedExpandedState: Boolean? = null
     private var lastLoadedArtworkKey: String? = null
+    private var currentHomeTab: Int = 0
+    private var currentLibraryFilter: Int = 0
+    private var isSyncingInlineThemeChips = false
+    private var lastMiniBarVisible: Boolean? = null
     private val blurTransformation = SoftBlurTransformation()
 
     private val audioPermissionLauncher = registerForActivityResult(
@@ -72,7 +84,11 @@ class PlayerActivity : AppCompatActivity() {
 
     private val collapseBackCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
-            viewModel.collapsePlayer()
+            if (viewModel.uiState.value.isPlayerExpanded) {
+                viewModel.collapsePlayer()
+            } else if (currentHomeTab != 0) {
+                selectHomeTab(0, syncNavBar = true)
+            }
         }
     }
 
@@ -154,15 +170,47 @@ class PlayerActivity : AppCompatActivity() {
             )
         }
         binding.rvRecommendations.adapter = recommendationsAdapter
+
+        // Tab 1: Mi Biblioteca list
+        libraryAdapter = QueueAdapter { track ->
+            if (track.isLazyResolvable() && !track.isCachedOffline) {
+                viewModel.playRemoteOrRecommendedTrack(track, expandPlayerAfter = false)
+            } else {
+                viewModel.playTrack(track)
+            }
+        }
+        binding.rvLibraryTracks.layoutManager = LinearLayoutManager(this)
+        binding.rvLibraryTracks.adapter = libraryAdapter
+
+        // Tab 3: Inline Buscar list
+        inlineSearchAdapter = SearchResultsAdapter(
+            onPlayClicked = { track ->
+                viewModel.playRemoteOrRecommendedTrack(track, expandPlayerAfter = false)
+            },
+            onAddToQueueClicked = { track ->
+                viewModel.addSearchTrackToQueue(track)
+            }
+        )
+        binding.rvInlineSearchResults.layoutManager = LinearLayoutManager(this)
+        binding.rvInlineSearchResults.adapter = inlineSearchAdapter
     }
 
     private fun setupControls() {
+        // Floating frosted-glass pill navigation bar (always visible in Home)
+        binding.floatingNavBar.setOnTabSelectedListener { tabIndex ->
+            selectHomeTab(tabIndex, syncNavBar = false)
+        }
+        selectHomeTab(0, syncNavBar = true)
+
         // Home header & actions
-        binding.btnHomeSearch.setOnClickListener { showSearchBottomSheet() }
+        binding.btnHomeSearch.setOnClickListener {
+            selectHomeTab(3, syncNavBar = true)
+            binding.etInlineSearchQuery.requestFocus()
+        }
         binding.btnHomeScanLocal.setOnClickListener { requestOrScanLocalAudio() }
         binding.btnHomeGrantAudioPermission.setOnClickListener { requestOrScanLocalAudio() }
         binding.btnHomeQueue.setOnClickListener { showQueueBottomSheet() }
-        binding.btnHomeTheme.setOnClickListener { showThemeBottomSheet() }
+        binding.btnHomeTheme.setOnClickListener { selectHomeTab(2, syncNavBar = true) }
         binding.btnRefreshRecommendations.setOnClickListener { viewModel.refreshRecommendations() }
         binding.btnRecRetry.setOnClickListener { viewModel.refreshRecommendations() }
 
@@ -176,6 +224,69 @@ class PlayerActivity : AppCompatActivity() {
             }
             viewModel.selectRecommendationTopic(topic)
         }
+
+        // Tab 1: Mi Biblioteca controls
+        binding.btnLibraryScanLocal.setOnClickListener { requestOrScanLocalAudio() }
+        binding.chipGroupLibraryFilter.setOnCheckedStateChangeListener { _, checkedIds ->
+            currentLibraryFilter = when (checkedIds.firstOrNull()) {
+                R.id.chipLibLocal -> 1
+                R.id.chipLibOffline -> 2
+                else -> 0
+            }
+            renderLibraryTab(viewModel.uiState.value)
+        }
+
+        // Tab 2: Ajustes controls
+        binding.chipGroupInlineAccent.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (isSyncingInlineThemeChips) return@setOnCheckedStateChangeListener
+            when (checkedIds.firstOrNull()) {
+                R.id.chipInlineAccentRed -> viewModel.setAccent(VeyraAccent.SIGNAL_RED)
+                R.id.chipInlineAccentAmber -> viewModel.setAccent(VeyraAccent.AMBER_PULSE)
+                R.id.chipInlineAccentLime -> viewModel.setAccent(VeyraAccent.ACID_LIME)
+                R.id.chipInlineAccentCyan -> viewModel.setAccent(VeyraAccent.ICE_CYAN)
+                R.id.chipInlineAccentMono -> viewModel.setAccent(VeyraAccent.MONO_WHITE)
+            }
+        }
+        binding.chipGroupInlineSurface.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (isSyncingInlineThemeChips) return@setOnCheckedStateChangeListener
+            when (checkedIds.firstOrNull()) {
+                R.id.chipInlineSurfaceOled -> viewModel.setSurfaceMode(VeyraSurfaceMode.OLED_BLACK)
+                R.id.chipInlineSurfaceCarbon -> viewModel.setSurfaceMode(VeyraSurfaceMode.CARBON_CONTRAST)
+            }
+        }
+        binding.chipGroupInlineProgressStyle.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (isSyncingInlineThemeChips) return@setOnCheckedStateChangeListener
+            when (checkedIds.firstOrNull()) {
+                R.id.chipInlineStyleLine -> viewModel.setProgressStyle(ProgressVisualStyle.MINIMAL_LINE)
+                R.id.chipInlineStyleDots -> viewModel.setProgressStyle(ProgressVisualStyle.DOT_MATRIX)
+                R.id.chipInlineStyleWave -> viewModel.setProgressStyle(ProgressVisualStyle.ORGANIC_WAVE)
+            }
+        }
+        binding.btnInlineScanLocal.setOnClickListener { requestOrScanLocalAudio() }
+        binding.btnInlineClearCache.setOnClickListener {
+            viewModel.clearAudioCache()
+            updateCacheUsageLabel()
+            Snackbar.make(binding.root, getString(R.string.cache_cleared_feedback), Snackbar.LENGTH_SHORT).show()
+        }
+
+        // Tab 3: Inline Buscar controls
+        binding.etInlineSearchQuery.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                viewModel.onSearchQueryChanged(s?.toString().orEmpty())
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+        binding.etInlineSearchQuery.setOnEditorActionListener { v, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                viewModel.submitSearchImmediate(v.text?.toString().orEmpty())
+                true
+            } else {
+                false
+            }
+        }
+        binding.btnInlineSearchRetry.setOnClickListener { viewModel.retrySearch() }
+        binding.btnInlineSearchLoadMore.setOnClickListener { viewModel.loadNextSearchPage() }
 
         // Mini-player bar -> expands smoothly into full player
         binding.miniPlayerBar.setOnClickListener { viewModel.expandPlayer() }
@@ -212,6 +323,65 @@ class PlayerActivity : AppCompatActivity() {
         })
     }
 
+    private fun selectHomeTab(index: Int, syncNavBar: Boolean) {
+        val clamped = index.coerceIn(0, 3)
+        currentHomeTab = clamped
+        if (syncNavBar) {
+            binding.floatingNavBar.setSelectedTab(clamped, animate = true, notifyListener = false)
+        }
+        collapseBackCallback.isEnabled = viewModel.uiState.value.isPlayerExpanded || clamped != 0
+
+        val tabViews = listOf(
+            binding.homeScrollView,
+            binding.libraryViewContainer,
+            binding.settingsViewContainer,
+            binding.searchViewContainer
+        )
+        tabViews.forEachIndexed { idx, view ->
+            if (idx == clamped) {
+                if (view.visibility != View.VISIBLE) {
+                    view.alpha = 0f
+                    view.visibility = View.VISIBLE
+                    view.animate().alpha(1f).setDuration(190L).start()
+                }
+            } else {
+                view.animate().cancel()
+                view.visibility = View.GONE
+            }
+        }
+
+        binding.tvHomeTitle.text = when (clamped) {
+            1 -> getString(R.string.library_title)
+            2 -> getString(R.string.settings_title)
+            3 -> getString(R.string.search_tab_title)
+            else -> getString(R.string.home_greeting_title)
+        }
+
+        if (clamped == 2) {
+            updateCacheUsageLabel()
+        }
+    }
+
+    private fun updateCacheUsageLabel() {
+        val bytes = CacheManager.getCacheSizeBytes(this)
+        val formatted = Formatter.formatShortFileSize(this, bytes)
+        binding.tvCacheUsage.text = getString(R.string.settings_cache_usage, formatted)
+    }
+
+    private fun updateBottomChromeClearance(miniBarVisible: Boolean) {
+        if (lastMiniBarVisible == miniBarVisible) return
+        lastMiniBarVisible = miniBarVisible
+        val bottomPadPx = ((if (miniBarVisible) 176 else 96) * resources.displayMetrics.density).toInt()
+        val loadMoreMarginPx = ((if (miniBarVisible) 176 else 96) * resources.displayMetrics.density).toInt()
+        binding.homeScrollView.updatePadding(bottom = bottomPadPx)
+        binding.libraryViewContainer.updatePadding(bottom = bottomPadPx)
+        binding.settingsViewContainer.updatePadding(bottom = bottomPadPx)
+        binding.rvInlineSearchResults.updatePadding(bottom = bottomPadPx)
+        binding.btnInlineSearchLoadMore.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+            bottomMargin = loadMoreMarginPx
+        }
+    }
+
     private fun observeUiState() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -223,6 +393,11 @@ class PlayerActivity : AppCompatActivity() {
                 launch {
                     viewModel.recommendationsState.collect { recState ->
                         renderRecommendations(recState)
+                    }
+                }
+                launch {
+                    viewModel.searchState.collect { searchState ->
+                        renderInlineSearchState(searchState)
                     }
                 }
                 launch {
@@ -249,6 +424,9 @@ class PlayerActivity : AppCompatActivity() {
         binding.morphingLoaderView.setAccentColor(palette.accent)
         binding.miniMorphingLoader.setAccentColor(palette.accent)
         binding.recMorphingLoader.setAccentColor(palette.accent)
+        binding.inlineSearchMorphingLoader.setAccentColor(palette.accent)
+        binding.btnInlineSearchRetry.setTextColor(palette.accent)
+        binding.floatingNavBar.setAccentColor(palette.accent)
         binding.remainingTimeProgressView.setVisualStyle(state.theme.progressStyle)
         binding.remainingTimeProgressView.setColors(
             accent = palette.accent,
@@ -257,6 +435,10 @@ class PlayerActivity : AppCompatActivity() {
         )
         mostPlayedAdapter.setAccentColor(palette.accent)
         recommendationsAdapter.setAccentColor(palette.accent)
+
+        // Sync inline settings chips & library tab
+        syncInlineThemeChips(state)
+        renderLibraryTab(state)
 
         // Sync expand / shrink player transition
         applyPlayerExpansionState(state.isPlayerExpanded)
@@ -305,6 +487,7 @@ class PlayerActivity : AppCompatActivity() {
 
         if (track != null) {
             binding.miniPlayerBar.visibility = View.VISIBLE
+            updateBottomChromeClearance(miniBarVisible = true)
             binding.tvTrackTitle.text = track.title
             binding.tvTrackArtist.text = track.artist
             binding.tvTechnicalMeta.text = track.technicalOriginLabel()
@@ -336,6 +519,7 @@ class PlayerActivity : AppCompatActivity() {
             }
         } else {
             binding.miniPlayerBar.visibility = View.GONE
+            updateBottomChromeClearance(miniBarVisible = false)
             binding.tvTrackTitle.text = getString(R.string.empty_track_title)
             binding.tvTrackArtist.text = getString(R.string.empty_track_artist)
             binding.tvTechnicalMeta.text = getString(R.string.empty_tech_specs)
@@ -404,8 +588,98 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
+    private fun syncInlineThemeChips(state: PlayerUiState) {
+        isSyncingInlineThemeChips = true
+        when (state.theme.accent) {
+            VeyraAccent.SIGNAL_RED -> binding.chipInlineAccentRed.isChecked = true
+            VeyraAccent.AMBER_PULSE -> binding.chipInlineAccentAmber.isChecked = true
+            VeyraAccent.ACID_LIME -> binding.chipInlineAccentLime.isChecked = true
+            VeyraAccent.ICE_CYAN -> binding.chipInlineAccentCyan.isChecked = true
+            VeyraAccent.MONO_WHITE -> binding.chipInlineAccentMono.isChecked = true
+        }
+        when (state.theme.surfaceMode) {
+            VeyraSurfaceMode.OLED_BLACK -> binding.chipInlineSurfaceOled.isChecked = true
+            VeyraSurfaceMode.CARBON_CONTRAST -> binding.chipInlineSurfaceCarbon.isChecked = true
+        }
+        when (state.theme.progressStyle) {
+            ProgressVisualStyle.MINIMAL_LINE -> binding.chipInlineStyleLine.isChecked = true
+            ProgressVisualStyle.DOT_MATRIX -> binding.chipInlineStyleDots.isChecked = true
+            ProgressVisualStyle.ORGANIC_WAVE -> binding.chipInlineStyleWave.isChecked = true
+        }
+        isSyncingInlineThemeChips = false
+    }
+
+    private fun renderLibraryTab(state: PlayerUiState) {
+        val palette = VeyraThemeResolver.resolve(this, state.theme)
+        val filtered: List<Track> = when (currentLibraryFilter) {
+            1 -> state.allTracks.filter { it.sourceType == AudioSourceType.LOCAL }
+            2 -> state.allTracks.filter { it.isCachedOffline }
+            else -> state.allTracks
+        }
+        libraryAdapter.submitList(filtered)
+        libraryAdapter.updateSelection(state.currentTrack?.id, palette.accent)
+        if (filtered.isEmpty()) {
+            binding.rvLibraryTracks.visibility = View.GONE
+            binding.tvLibraryEmpty.visibility = View.VISIBLE
+        } else {
+            binding.rvLibraryTracks.visibility = View.VISIBLE
+            binding.tvLibraryEmpty.visibility = View.GONE
+        }
+    }
+
+    private fun renderInlineSearchState(searchState: RemoteLoadState<SearchResultPage>) {
+        when (searchState) {
+            RemoteLoadState.Idle -> {
+                binding.rvInlineSearchResults.visibility = View.GONE
+                binding.inlineSearchLoadingContainer.visibility = View.GONE
+                binding.inlineSearchMorphingLoader.setLoading(false)
+                binding.inlineSearchStatusContainer.visibility = View.VISIBLE
+                binding.tvInlineSearchStatusMessage.text = getString(R.string.search_idle_prompt)
+                binding.btnInlineSearchRetry.visibility = View.GONE
+                binding.btnInlineSearchLoadMore.visibility = View.GONE
+            }
+            is RemoteLoadState.Loading -> {
+                binding.inlineSearchStatusContainer.visibility = View.GONE
+                binding.inlineSearchLoadingContainer.visibility = View.VISIBLE
+                binding.inlineSearchMorphingLoader.setLoading(true)
+                if (!searchState.isPagination) {
+                    binding.rvInlineSearchResults.visibility = View.GONE
+                    binding.btnInlineSearchLoadMore.visibility = View.GONE
+                }
+            }
+            is RemoteLoadState.Success -> {
+                binding.inlineSearchLoadingContainer.visibility = View.GONE
+                binding.inlineSearchMorphingLoader.setLoading(false)
+                binding.inlineSearchStatusContainer.visibility = View.GONE
+                binding.rvInlineSearchResults.visibility = View.VISIBLE
+                inlineSearchAdapter.submitList(searchState.data.items)
+                binding.btnInlineSearchLoadMore.visibility =
+                    if (searchState.data.hasMore) View.VISIBLE else View.GONE
+            }
+            is RemoteLoadState.Empty -> {
+                binding.rvInlineSearchResults.visibility = View.GONE
+                binding.inlineSearchLoadingContainer.visibility = View.GONE
+                binding.inlineSearchMorphingLoader.setLoading(false)
+                binding.inlineSearchStatusContainer.visibility = View.VISIBLE
+                binding.tvInlineSearchStatusMessage.text = getString(R.string.search_empty_prompt)
+                binding.btnInlineSearchRetry.visibility = View.GONE
+                binding.btnInlineSearchLoadMore.visibility = View.GONE
+            }
+            is RemoteLoadState.Error -> {
+                binding.rvInlineSearchResults.visibility = View.GONE
+                binding.inlineSearchLoadingContainer.visibility = View.GONE
+                binding.inlineSearchMorphingLoader.setLoading(false)
+                binding.inlineSearchStatusContainer.visibility = View.VISIBLE
+                binding.tvInlineSearchStatusMessage.text = searchState.error.userMessage
+                binding.btnInlineSearchRetry.visibility =
+                    if (searchState.canRetry) View.VISIBLE else View.GONE
+                binding.btnInlineSearchLoadMore.visibility = View.GONE
+            }
+        }
+    }
+
     private fun applyPlayerExpansionState(expanded: Boolean) {
-        collapseBackCallback.isEnabled = expanded
+        collapseBackCallback.isEnabled = expanded || currentHomeTab != 0
         if (renderedExpandedState == expanded) return
 
         val isInitialRender = renderedExpandedState == null

@@ -72,4 +72,31 @@
     <string name="action_enqueue_playlist">Añadir playlist a la cola</string>
     <string name="playlist_added_to_queue">Playlist en cola: %1$s (%2$d pistas)</string>
     <string name="playlist_empty_error">Esta playlist no tiene pistas disponibles.</string>
+
+    <!-- Floating Bottom Navigation Bar -->
+    <string name="nav_explore">Explorar</string>
+    <string name="nav_library">Mi Biblioteca</string>
+    <string name="nav_settings">Ajustes</string>
+    <string name="nav_search">Buscar</string>
+    <string name="cd_floating_navbar">Barra de navegación principal de Vixy</string>
+
+    <!-- Library Tab -->
+    <string name="library_title">Mi Biblioteca</string>
+    <string name="library_subtitle">Pistas locales y descargas en caché offline</string>
+    <string name="library_filter_all">Todas</string>
+    <string name="library_filter_local">Locales</string>
+    <string name="library_filter_offline">Offline / Caché</string>
+    <string name="library_empty">Aún no hay pistas en tu biblioteca. Escanea audio local o busca canciones para guardarlas automáticamente.</string>
+
+    <!-- Settings Tab -->
+    <string name="settings_title">Ajustes</string>
+    <string name="settings_subtitle">Motor visual Veyra Team y almacenamiento offline</string>
+    <string name="settings_storage_label">ALMACENAMIENTO Y CACHÉ</string>
+    <string name="settings_cache_usage">Caché offline usada: %1$s</string>
+    <string name="cache_cleared_feedback">Caché de audio limpia</string>
+    <string name="action_scan_local_button">Escanear audio del dispositivo</string>
+
+    <!-- Inline Search Tab -->
+    <string name="search_tab_title">Buscar audio</string>
+    <string name="search_tab_subtitle">Extractor abierto de YouTube · Caché automática</string>
 </resources>

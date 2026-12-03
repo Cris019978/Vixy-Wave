@@ -27,12 +27,20 @@ class OkHttpDownloader(
         val builder = okhttp3.Request.Builder()
             .url(url)
             .header("User-Agent", DEFAULT_USER_AGENT)
+            .header("Accept-Language", "es-ES,es;q=0.9,en;q=0.8")
 
+        var hasCookie = false
         for ((key, values) in headers) {
+            if (key.equals("Cookie", ignoreCase = true)) {
+                hasCookie = true
+            }
             builder.removeHeader(key)
             for (value in values) {
                 builder.addHeader(key, value)
             }
+        }
+        if (!hasCookie && url.contains("youtube.com", ignoreCase = true)) {
+            builder.header("Cookie", "CONSENT=YES+cb.20210328-17-p0.en+FX+678")
         }
 
         when (httpMethod.uppercase()) {

@@ -33,13 +33,18 @@ object CacheManager {
     private var simpleCache: SimpleCache? = null
 
     @Volatile
-    private var uriResolver: ((Uri) -> Uri)? = null
+    private var uriResolver: ((Uri) -> ResolvedUriResult)? = null
+
+    data class ResolvedUriResult(
+        val uri: Uri,
+        val userAgent: String? = null
+    )
 
     /**
      * Registers a decoupled URI resolver (injected from VixyApp) so playback/
      * has zero direct dependency on YouTube or any specific remote extractor.
      */
-    fun registerUriResolver(resolver: (Uri) -> Uri) {
+    fun registerUriResolver(resolver: (Uri) -> ResolvedUriResult) {
         uriResolver = resolver
     }
 
@@ -74,11 +79,15 @@ object CacheManager {
         val baseFactory = DefaultDataSource.Factory(appContext, httpFactory)
 
         val resolvingFactory = ResolvingDataSource.Factory(baseFactory) { dataSpec ->
-            val resolvedUri = uriResolver?.invoke(dataSpec.uri) ?: dataSpec.uri
-            if (resolvedUri == dataSpec.uri) {
+            val resolved = uriResolver?.invoke(dataSpec.uri)
+            if (resolved == null || resolved.uri == dataSpec.uri) {
                 dataSpec
             } else {
-                dataSpec.withUri(resolvedUri)
+                val builder = dataSpec.buildUpon().setUri(resolved.uri)
+                if (!resolved.userAgent.isNullOrBlank()) {
+                    builder.setHttpRequestHeaders(mapOf("User-Agent" to resolved.userAgent))
+                }
+                builder.build()
             }
         }
 

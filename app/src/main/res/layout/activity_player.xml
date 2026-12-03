@@ -56,6 +56,7 @@
                     android:orientation="vertical">
 
                     <TextView
+                        android:id="@+id/tvHomeTitle"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:fontFamily="@font/space_grotesk"
@@ -139,18 +140,24 @@
                     app:tint="@color/vixy_text_primary" />
             </LinearLayout>
 
-            <!-- HOME SCROLLABLE FEED -->
-            <androidx.core.widget.NestedScrollView
-                android:id="@+id/homeScrollView"
+            <!-- 4-TAB HOME CONTAINER (Explorar / Mi Biblioteca / Ajustes / Buscar) -->
+            <FrameLayout
+                android:id="@+id/homePagesContainer"
                 android:layout_width="0dp"
                 android:layout_height="0dp"
                 android:layout_marginTop="12dp"
-                android:clipToPadding="false"
-                android:paddingBottom="112dp"
                 app:layout_constraintBottom_toBottomOf="parent"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toBottomOf="@id/homeTopBar">
+
+                <!-- TAB 0: EXPLORAR -->
+                <androidx.core.widget.NestedScrollView
+                    android:id="@+id/homeScrollView"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:clipToPadding="false"
+                    android:paddingBottom="188dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -387,7 +394,447 @@
                         tools:listitem="@layout/item_recommended_square_card"
                         tools:spanCount="2" />
                 </LinearLayout>
-            </androidx.core.widget.NestedScrollView>
+                </androidx.core.widget.NestedScrollView>
+
+                <!-- TAB 1: MI BIBLIOTECA -->
+                <androidx.core.widget.NestedScrollView
+                    android:id="@+id/libraryViewContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:clipToPadding="false"
+                    android:paddingBottom="188dp"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:paddingHorizontal="20dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/library_subtitle"
+                            android:textColor="@color/vixy_text_secondary"
+                            android:textSize="12.5sp" />
+
+                        <HorizontalScrollView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:scrollbars="none">
+
+                            <com.google.android.material.chip.ChipGroup
+                                android:id="@+id/chipGroupLibraryFilter"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                app:chipSpacingHorizontal="8dp"
+                                app:selectionRequired="true"
+                                app:singleLine="true"
+                                app:singleSelection="true">
+
+                                <com.google.android.material.chip.Chip
+                                    android:id="@+id/chipLibAll"
+                                    style="@style/Widget.Vixy.SoftFilterChip"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:checked="true"
+                                    android:text="@string/library_filter_all" />
+
+                                <com.google.android.material.chip.Chip
+                                    android:id="@+id/chipLibLocal"
+                                    style="@style/Widget.Vixy.SoftFilterChip"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="@string/library_filter_local" />
+
+                                <com.google.android.material.chip.Chip
+                                    android:id="@+id/chipLibOffline"
+                                    style="@style/Widget.Vixy.SoftFilterChip"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="@string/library_filter_offline" />
+                            </com.google.android.material.chip.ChipGroup>
+                        </HorizontalScrollView>
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnLibraryScanLocal"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:fontFamily="@font/jetbrains_mono"
+                            android:minHeight="48dp"
+                            android:text="@string/action_scan_local_button"
+                            android:textColor="@color/vixy_text_primary"
+                            android:textSize="11sp"
+                            app:cornerRadius="16dp"
+                            app:strokeColor="@color/vixy_soft_border" />
+
+                        <TextView
+                            android:id="@+id/tvLibraryEmpty"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="16dp"
+                            android:background="@drawable/bg_soft_card"
+                            android:lineSpacingExtra="3dp"
+                            android:padding="18dp"
+                            android:text="@string/library_empty"
+                            android:textColor="@color/vixy_text_secondary"
+                            android:textSize="13sp"
+                            android:visibility="gone" />
+
+                        <androidx.recyclerview.widget.RecyclerView
+                            android:id="@+id/rvLibraryTracks"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="12dp"
+                            android:clipToPadding="false"
+                            android:nestedScrollingEnabled="false"
+                            tools:listitem="@layout/item_queue_track" />
+                    </LinearLayout>
+                </androidx.core.widget.NestedScrollView>
+
+                <!-- TAB 2: AJUSTES -->
+                <androidx.core.widget.NestedScrollView
+                    android:id="@+id/settingsViewContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:clipToPadding="false"
+                    android:paddingBottom="188dp"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:paddingHorizontal="20dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/settings_subtitle"
+                            android:textColor="@color/vixy_text_secondary"
+                            android:textSize="12.5sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="16dp"
+                            android:background="@drawable/bg_soft_card"
+                            android:orientation="vertical"
+                            android:padding="16dp">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:fontFamily="@font/jetbrains_mono"
+                                android:letterSpacing="0.10"
+                                android:text="@string/theme_accent_label"
+                                android:textColor="@color/vixy_text_secondary"
+                                android:textSize="10.5sp" />
+
+                            <com.google.android.material.chip.ChipGroup
+                                android:id="@+id/chipGroupInlineAccent"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                app:selectionRequired="true"
+                                app:singleSelection="true">
+
+                                <com.google.android.material.chip.Chip
+                                    android:id="@+id/chipInlineAccentRed"
+                                    style="@style/Widget.Vixy.SoftFilterChip"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="Signal Red" />
+
+                                <com.google.android.material.chip.Chip
+                                    android:id="@+id/chipInlineAccentAmber"
+                                    style="@style/Widget.Vixy.SoftFilterChip"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="Amber Pulse" />
+
+                                <com.google.android.material.chip.Chip
+                                    android:id="@+id/chipInlineAccentLime"
+                                    style="@style/Widget.Vixy.SoftFilterChip"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="Acid Lime" />
+
+                                <com.google.android.material.chip.Chip
+                                    android:id="@+id/chipInlineAccentCyan"
+                                    style="@style/Widget.Vixy.SoftFilterChip"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="Ice Cyan" />
+
+                                <com.google.android.material.chip.Chip
+                                    android:id="@+id/chipInlineAccentMono"
+                                    style="@style/Widget.Vixy.SoftFilterChip"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="Mono White" />
+                            </com.google.android.material.chip.ChipGroup>
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="18dp"
+                                android:fontFamily="@font/jetbrains_mono"
+                                android:letterSpacing="0.10"
+                                android:text="@string/theme_surface_label"
+                                android:textColor="@color/vixy_text_secondary"
+                                android:textSize="10.5sp" />
+
+                            <com.google.android.material.chip.ChipGroup
+                                android:id="@+id/chipGroupInlineSurface"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                app:selectionRequired="true"
+                                app:singleSelection="true">
+
+                                <com.google.android.material.chip.Chip
+                                    android:id="@+id/chipInlineSurfaceOled"
+                                    style="@style/Widget.Vixy.SoftFilterChip"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="@string/surface_oled_black" />
+
+                                <com.google.android.material.chip.Chip
+                                    android:id="@+id/chipInlineSurfaceCarbon"
+                                    style="@style/Widget.Vixy.SoftFilterChip"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="@string/surface_carbon_graphite" />
+                            </com.google.android.material.chip.ChipGroup>
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="18dp"
+                                android:fontFamily="@font/jetbrains_mono"
+                                android:letterSpacing="0.10"
+                                android:text="@string/theme_progress_label"
+                                android:textColor="@color/vixy_text_secondary"
+                                android:textSize="10.5sp" />
+
+                            <com.google.android.material.chip.ChipGroup
+                                android:id="@+id/chipGroupInlineProgressStyle"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="10dp"
+                                app:selectionRequired="true"
+                                app:singleSelection="true">
+
+                                <com.google.android.material.chip.Chip
+                                    android:id="@+id/chipInlineStyleLine"
+                                    style="@style/Widget.Vixy.SoftFilterChip"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="@string/style_minimal_line" />
+
+                                <com.google.android.material.chip.Chip
+                                    android:id="@+id/chipInlineStyleDots"
+                                    style="@style/Widget.Vixy.SoftFilterChip"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="@string/style_segmented_dots" />
+
+                                <com.google.android.material.chip.Chip
+                                    android:id="@+id/chipInlineStyleWave"
+                                    style="@style/Widget.Vixy.SoftFilterChip"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="@string/style_organic_wave" />
+                            </com.google.android.material.chip.ChipGroup>
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="14dp"
+                            android:background="@drawable/bg_soft_card"
+                            android:orientation="vertical"
+                            android:padding="16dp">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:fontFamily="@font/jetbrains_mono"
+                                android:letterSpacing="0.10"
+                                android:text="@string/settings_storage_label"
+                                android:textColor="@color/vixy_text_secondary"
+                                android:textSize="10.5sp" />
+
+                            <TextView
+                                android:id="@+id/tvCacheUsage"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:textColor="@color/vixy_text_primary"
+                                android:textSize="13.5sp"
+                                tools:text="Caché offline usada: 0.0 MB" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnInlineScanLocal"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="14dp"
+                                android:fontFamily="@font/jetbrains_mono"
+                                android:minHeight="48dp"
+                                android:text="@string/action_scan_local_button"
+                                android:textColor="@color/vixy_text_primary"
+                                android:textSize="11sp"
+                                app:cornerRadius="14dp"
+                                app:strokeColor="@color/vixy_soft_border" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnInlineClearCache"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:fontFamily="@font/jetbrains_mono"
+                                android:minHeight="48dp"
+                                android:text="@string/cache_clear"
+                                android:textColor="@color/vixy_text_secondary"
+                                android:textSize="11sp"
+                                app:cornerRadius="14dp"
+                                app:strokeColor="@color/vixy_soft_border" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </androidx.core.widget.NestedScrollView>
+
+                <!-- TAB 3: BUSCAR -->
+                <LinearLayout
+                    android:id="@+id/searchViewContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="20dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/search_tab_subtitle"
+                        android:textColor="@color/vixy_text_secondary"
+                        android:textSize="12.5sp" />
+
+                    <com.google.android.material.textfield.TextInputLayout
+                        android:id="@+id/inlineSearchInputLayout"
+                        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        app:boxBackgroundColor="@color/vixy_soft_card_surface"
+                        app:boxCornerRadiusBottomEnd="18dp"
+                        app:boxCornerRadiusBottomStart="18dp"
+                        app:boxCornerRadiusTopEnd="18dp"
+                        app:boxCornerRadiusTopStart="18dp"
+                        app:boxStrokeColor="@color/vixy_soft_border"
+                        app:endIconMode="clear_text"
+                        app:startIconDrawable="@drawable/ic_search"
+                        app:startIconTint="@color/vixy_text_secondary">
+
+                        <com.google.android.material.textfield.TextInputEditText
+                            android:id="@+id/etInlineSearchQuery"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:hint="@string/search_hint"
+                            android:imeOptions="actionSearch"
+                            android:inputType="text"
+                            android:maxLines="1"
+                            android:textColor="@color/vixy_text_primary"
+                            android:textColorHint="@color/vixy_text_muted"
+                            android:textSize="14sp" />
+                    </com.google.android.material.textfield.TextInputLayout>
+
+                    <FrameLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_marginTop="12dp"
+                        android:layout_weight="1">
+
+                        <androidx.recyclerview.widget.RecyclerView
+                            android:id="@+id/rvInlineSearchResults"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:clipToPadding="false"
+                            android:paddingBottom="188dp"
+                            tools:listitem="@layout/item_search_result" />
+
+                        <LinearLayout
+                            android:id="@+id/inlineSearchLoadingContainer"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:gravity="center"
+                            android:orientation="vertical"
+                            android:paddingBottom="120dp"
+                            android:visibility="gone">
+
+                            <com.example.ui.views.MorphingLoaderView
+                                android:id="@+id/inlineSearchMorphingLoader"
+                                android:layout_width="60dp"
+                                android:layout_height="60dp"
+                                app:vixyAccentColor="@color/veyra_accent_signal_red"
+                                app:vixyLobeCount="7"
+                                app:vixyStrokeWidth="2.5dp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/inlineSearchStatusContainer"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_gravity="top"
+                            android:layout_marginTop="12dp"
+                            android:background="@drawable/bg_soft_card"
+                            android:gravity="center"
+                            android:orientation="vertical"
+                            android:padding="22dp"
+                            android:visibility="visible">
+
+                            <TextView
+                                android:id="@+id/tvInlineSearchStatusMessage"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:gravity="center"
+                                android:text="@string/search_idle_prompt"
+                                android:textColor="@color/vixy_text_secondary"
+                                android:textSize="13sp" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnInlineSearchRetry"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="12dp"
+                                android:fontFamily="@font/jetbrains_mono"
+                                android:minHeight="48dp"
+                                android:text="@string/search_retry"
+                                android:textSize="11sp"
+                                android:visibility="gone"
+                                app:strokeColor="@color/vixy_soft_border" />
+                        </LinearLayout>
+                    </FrameLayout>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnInlineSearchLoadMore"
+                        style="@style/Widget.Material3.Button.TonalButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="100dp"
+                        android:fontFamily="@font/jetbrains_mono"
+                        android:minHeight="48dp"
+                        android:text="@string/search_load_more"
+                        android:textSize="11sp"
+                        android:visibility="gone" />
+                </LinearLayout>
+            </FrameLayout>
 
             <!-- DOCKED SOFT ROUNDED SHRUNK MINI-PLAYER BAR -->
             <LinearLayout
@@ -395,15 +842,15 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_marginHorizontal="16dp"
-                android:layout_marginBottom="14dp"
+                android:layout_marginBottom="10dp"
                 android:background="@drawable/bg_soft_mini_player"
                 android:clickable="true"
                 android:contentDescription="@string/action_expand_player"
-                android:elevation="10dp"
+                android:elevation="12dp"
                 android:focusable="true"
                 android:foreground="?attr/selectableItemBackground"
                 android:orientation="vertical"
-                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintBottom_toTopOf="@id/floatingNavBar"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent">
 
@@ -504,6 +951,20 @@
                     android:progressBackgroundTint="@color/vixy_track_inactive"
                     android:progressTint="@color/veyra_accent_signal_red" />
             </LinearLayout>
+
+            <!-- FLOATING FROSTED-GLASS PILL BOTTOM NAVIGATION BAR -->
+            <com.example.ui.views.FloatingNavBarView
+                android:id="@+id/floatingNavBar"
+                android:layout_width="0dp"
+                android:layout_height="68dp"
+                android:layout_marginHorizontal="16dp"
+                android:layout_marginBottom="10dp"
+                android:elevation="16dp"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:vixyNavAccentColor="@color/veyra_accent_signal_red"
+                app:vixyNavSelectedTab="0" />
         </androidx.constraintlayout.widget.ConstraintLayout>
     </androidx.constraintlayout.widget.ConstraintLayout>
 

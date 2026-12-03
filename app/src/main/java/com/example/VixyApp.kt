@@ -37,9 +37,13 @@ class VixyApp : Application() {
         CacheManager.registerUriResolver { uri ->
             val raw = uri.toString()
             if (YoutubeOpenSourceProvider.isVixyYoutubeUri(raw)) {
-                youtubeProvider.resolveUriBlocking(raw).toUri()
+                val resolved = youtubeProvider.resolveStreamBlocking(raw)
+                CacheManager.ResolvedUriResult(
+                    uri = resolved.streamUrl.toUri(),
+                    userAgent = resolved.requiredUserAgent
+                )
             } else {
-                uri
+                CacheManager.ResolvedUriResult(uri = uri)
             }
         }
 
