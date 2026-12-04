@@ -24,6 +24,7 @@
         <attr name="uiverseVisualStyle" format="enum">
             <enum name="solid_compact" value="0" />
             <enum name="outlined_glass_ring" value="1" />
+            <enum name="solid_alabaster_circle" value="2" />
         </attr>
     </declare-styleable>
 

@@ -1,6 +1,7 @@
 package com.example.theme
 
 import android.content.Context
+import android.graphics.Color
 import androidx.annotation.ColorInt
 import androidx.annotation.ColorRes
 import androidx.core.content.ContextCompat
@@ -8,19 +9,18 @@ import com.example.R
 
 /**
  * Veyra Team visual customization system for Vixy.
- * Pairs a pure OLED black / high-contrast dark foundation with configurable
- * industrial signal accents and selectable custom progress indicators.
+ * Anchored on Obsidian (#0A0908), Burgundy (#49111C), and Alabaster (#F2F4F3).
  */
 enum class VeyraAccent(
     val id: String,
     val label: String,
     @ColorRes val colorRes: Int
 ) {
-    SIGNAL_RED("signal_red", "Signal Red", R.color.veyra_accent_signal_red),
-    AMBER_PULSE("amber_pulse", "Amber Pulse", R.color.veyra_accent_amber_pulse),
-    ACID_LIME("acid_lime", "Acid Lime", R.color.veyra_accent_acid_lime),
-    ICE_CYAN("ice_cyan", "Ice Cyan", R.color.veyra_accent_ice_cyan),
-    MONO_WHITE("mono_white", "Mono White", R.color.veyra_accent_mono_white);
+    SIGNAL_RED("signal_red", "Burdeos", R.color.veyra_accent_signal_red),
+    AMBER_PULSE("amber_pulse", "Ámbar", R.color.veyra_accent_amber_pulse),
+    ACID_LIME("acid_lime", "Lima", R.color.veyra_accent_acid_lime),
+    ICE_CYAN("ice_cyan", "Cian", R.color.veyra_accent_ice_cyan),
+    MONO_WHITE("mono_white", "Alabastro", R.color.veyra_accent_mono_white);
 
     companion object {
         fun fromId(id: String?): VeyraAccent =
@@ -42,14 +42,14 @@ enum class VeyraSurfaceMode(
     }
 }
 
-enum class ProgressVisualStyle(val id: String) {
-    MINIMAL_LINE("minimal_line"),
-    DOT_MATRIX("dot_matrix"),
-    ORGANIC_WAVE("organic_wave");
+enum class ProgressVisualStyle(val id: String, val labelEs: String) {
+    MINIMAL_LINE("minimal_line", "Línea"),
+    DOT_MATRIX("dot_matrix", "Puntos"),
+    ORGANIC_WAVE("organic_wave", "Onda");
 
     companion object {
         fun fromId(id: String?): ProgressVisualStyle =
-            entries.firstOrNull { it.id == id } ?: MINIMAL_LINE
+            entries.firstOrNull { it.id == id } ?: ORGANIC_WAVE
     }
 }
 
@@ -76,7 +76,7 @@ enum class ArtworkDisplayStyle(val id: String) {
 data class VeyraThemeState(
     val accent: VeyraAccent = VeyraAccent.SIGNAL_RED,
     val surfaceMode: VeyraSurfaceMode = VeyraSurfaceMode.OLED_BLACK,
-    val progressStyle: ProgressVisualStyle = ProgressVisualStyle.MINIMAL_LINE,
+    val progressStyle: ProgressVisualStyle = ProgressVisualStyle.ORGANIC_WAVE,
     val displayMode: VeyraDisplayMode = VeyraDisplayMode.NORMAL,
     val artworkStyle: ArtworkDisplayStyle = ArtworkDisplayStyle.PHOTO_AMBIENT
 )
@@ -88,6 +88,7 @@ data class VeyraResolvedColors(
     @ColorInt val textPrimary: Int,
     @ColorInt val textSecondary: Int,
     @ColorInt val accent: Int,
+    @ColorInt val deepAccent: Int,
     @ColorInt val onAccent: Int,
     @ColorInt val trackInactive: Int,
     @ColorInt val trackBuffer: Int
@@ -96,6 +97,15 @@ data class VeyraResolvedColors(
 object VeyraThemeResolver {
     fun resolve(context: Context, state: VeyraThemeState): VeyraResolvedColors {
         val accentColor = ContextCompat.getColor(context, state.accent.colorRes)
+        val deepAccent = if (state.accent == VeyraAccent.SIGNAL_RED) {
+            ContextCompat.getColor(context, R.color.vixy_burgundy_deep)
+        } else {
+            Color.rgb(
+                (Color.red(accentColor) * 0.45f).toInt().coerceIn(0, 255),
+                (Color.green(accentColor) * 0.45f).toInt().coerceIn(0, 255),
+                (Color.blue(accentColor) * 0.45f).toInt().coerceIn(0, 255)
+            )
+        }
         val pureBlack = ContextCompat.getColor(context, R.color.vixy_pure_black)
         return VeyraResolvedColors(
             background = ContextCompat.getColor(context, state.surfaceMode.backgroundRes),
@@ -104,6 +114,7 @@ object VeyraThemeResolver {
             textPrimary = ContextCompat.getColor(context, R.color.vixy_text_primary),
             textSecondary = ContextCompat.getColor(context, R.color.vixy_text_secondary),
             accent = accentColor,
+            deepAccent = deepAccent,
             onAccent = pureBlack,
             trackInactive = ContextCompat.getColor(context, R.color.vixy_track_inactive),
             trackBuffer = ContextCompat.getColor(context, R.color.vixy_track_buffer)

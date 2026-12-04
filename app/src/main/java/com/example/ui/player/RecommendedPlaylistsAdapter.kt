@@ -15,10 +15,11 @@ import com.example.data.model.RecommendedPlaylist
 import com.example.databinding.ItemRecommendedSquareCardBinding
 
 /**
- * Displays system-recommended playlists ordered in an adaptive grid of
- * 1:1 rounded-square cards with soft scrims, track-count badges, and play/enqueue actions.
+ * Displays recommended playlists in an adaptive horizontal card carousel.
+ * Tapping the card opens the Playlist/Collection Detail view; tapping Play starts playback directly.
  */
 class RecommendedPlaylistsAdapter(
+    private val onOpenPlaylist: (RecommendedPlaylist) -> Unit,
     private val onPlayPlaylist: (RecommendedPlaylist) -> Unit,
     private val onEnqueuePlaylist: (RecommendedPlaylist) -> Unit
 ) : ListAdapter<RecommendedPlaylist, RecommendedPlaylistsAdapter.PlaylistSquareViewHolder>(
@@ -26,7 +27,7 @@ class RecommendedPlaylistsAdapter(
 ) {
 
     @ColorInt
-    private var accentColor: Int = 0xFFFF2D20.toInt()
+    private var accentColor: Int = 0xFFA32D44.toInt()
 
     fun setAccentColor(@ColorInt accent: Int) {
         if (accentColor != accent) {
@@ -64,7 +65,8 @@ class RecommendedPlaylistsAdapter(
                 error(R.drawable.artwork_vixy_placeholder_1796229770135)
             }
 
-            binding.root.setOnClickListener { onPlayPlaylist(playlist) }
+            binding.root.setOnClickListener { onOpenPlaylist(playlist) }
+            binding.ivPlaylistPlayCircle.setOnClickListener { onPlayPlaylist(playlist) }
             binding.btnPlaylistQueue.setOnClickListener { onEnqueuePlaylist(playlist) }
         }
     }

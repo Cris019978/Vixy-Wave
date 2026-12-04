@@ -44,6 +44,16 @@ enum class QueueFilter {
     REMOTE_FREE
 }
 
+data class CollectionDetailState(
+    val title: String,
+    val subtitle: String,
+    val badge: String,
+    val artworkUri: String? = null,
+    val tracks: List<Track> = emptyList(),
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null
+)
+
 data class PlayerUiState(
     val allTracks: List<Track> = emptyList(),
     val filteredTracks: List<Track> = emptyList(),
@@ -85,6 +95,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val recommendationsState: StateFlow<RemoteLoadState<List<RecommendedPlaylist>>> =
         _recommendationsState.asStateFlow()
 
+    private val _collectionDetail = MutableStateFlow<CollectionDetailState?>(null)
+    val collectionDetail: StateFlow<CollectionDetailState?> = _collectionDetail.asStateFlow()
+
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
@@ -92,6 +105,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var searchJob: Job? = null
     private var resolveJob: Job? = null
     private var recommendationJob: Job? = null
+    private var collectionDetailJob: Job? = null
     private var lastSearchQuery: String = ""
     private var lastRecordedPlayTrackId: String? = null
 
@@ -486,6 +500,109 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun openRecommendedPlaylist(playlist: RecommendedPlaylist) {
+        collectionDetailJob?.cancel()
+        _collectionDetail.value = CollectionDetailState(
+            title = playlist.title,
+            subtitle = playlist.subtitle,
+            badge = playlist.badge,
+            artworkUri = playlist.artworkUri,
+            tracks = playlist.tracks,
+            isLoading = false
+        )
+    }
+
+    fun openRemoteCollection(collection: RemoteMusicCollection) {
+        collectionDetailJob?.cancel()
+        _collectionDetail.value = CollectionDetailState(
+            title = collection.title,
+            subtitle = collection.subtitle,
+            badge = collection.kind.labelEs,
+            artworkUri = collection.artworkUri,
+            tracks = emptyList(),
+            isLoading = true
+        )
+        collectionDetailJob = viewModelScope.launch {
+            val result = trackRepository.fetchCollectionTracks(collection)
+            result.onSuccess { tracks ->
+                _collectionDetail.value = CollectionDetailState(
+                    title = collection.title,
+                    subtitle = collection.subtitle,
+                    badge = "${collection.kind.labelEs} · ${tracks.size} pistas",
+                    artworkUri = collection.artworkUri ?: tracks.firstOrNull()?.artworkUri,
+                    tracks = tracks,
+                    isLoading = false
+                )
+            }.onFailure { err ->
+                _collectionDetail.value = _collectionDetail.value?.copy(
+                    isLoading = false,
+                    errorMessage = err.localizedMessage ?: "No se encontraron pistas."
+                )
+            }
+        }
+    }
+
+    fun closeCollectionDetail() {
+        collectionDetailJob?.cancel()
+        _collectionDetail.value = null
+    }
+
+    fun playCollectionDetailAt(startIndex: Int = 0) {
+        val detail = _collectionDetail.value ?: return
+        val tracks = detail.tracks
+        if (tracks.isEmpty()) return
+        val clamped = startIndex.coerceIn(0, tracks.lastIndex)
+        val reordered = if (clamped == 0) tracks else tracks.drop(clamped) + tracks.take(clamped)
+
+        resolveJob?.cancel()
+        resolveJob = viewModelScope.launch {
+            isResolvingStream.value = true
+            try {
+                val firstTrack = reordered.first()
+                val preparedFirst = trackRepository.prepareTrackForPlayback(firstTrack)
+                preparedFirst.onSuccess { readyFirst ->
+                    val rest = reordered.drop(1)
+                    rest.forEach { t ->
+                        if (t.sourceType == AudioSourceType.REMOTE_FREE) {
+                            trackRepository.saveRemoteTrackToLibrary(t)
+                        }
+                    }
+                    val fullQueue = listOf(readyFirst) + rest
+                    playbackController.setQueueAndPlay(
+                        tracks = fullQueue,
+                        startIndex = 0,
+                        startPositionMs = 0L,
+                        autoPlay = true
+                    )
+                    if (lastRecordedPlayTrackId == readyFirst.id) {
+                        lastRecordedPlayTrackId = null
+                    }
+                }.onFailure { err ->
+                    _events.tryEmit(err.localizedMessage ?: "No se pudo reproducir la pista.")
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } finally {
+                isResolvingStream.value = false
+            }
+        }
+    }
+
+    fun enqueueCollectionDetail() {
+        val detail = _collectionDetail.value ?: return
+        val tracks = detail.tracks
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            tracks.forEach { t ->
+                if (t.sourceType == AudioSourceType.REMOTE_FREE) {
+                    trackRepository.saveRemoteTrackToLibrary(t)
+                }
+                playbackController.enqueueTrack(t)
+            }
+            _events.tryEmit("Añadida a la cola: ${detail.title} (${tracks.size} pistas)")
+        }
+    }
+
     fun enqueueCollection(collection: RemoteMusicCollection) {
         viewModelScope.launch {
             val result = trackRepository.fetchCollectionTracks(collection)
@@ -673,6 +790,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         searchJob?.cancel()
         resolveJob?.cancel()
         recommendationJob?.cancel()
+        collectionDetailJob?.cancel()
         playbackController.disconnect()
         super.onCleared()
     }

@@ -8,7 +8,6 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -24,21 +23,21 @@ import androidx.annotation.ColorInt
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Floating frosted-glass pill navigation bar for Vixy (Veyra Team).
+ * Floating Obsidian capsule navigation bar with expanding jelly pill for the active tab.
  *
- * Features 4 minimalist white line-art tabs with clean typography:
- *  0 -> Explorar (Compass)
- *  1 -> Mi Biblioteca (Unified Folder + Download Arrow)
- *  2 -> Ajustes (Gear)
- *  3 -> Buscar (Magnifying Glass)
+ * Tab order (Settings swapped to the far right beside Search):
+ *  0 -> Explorar (Home / Explore)
+ *  1 -> Biblioteca (Library Grid)
+ *  2 -> Buscar (Magnifying Glass)
+ *  3 -> Ajustes (Gear — far right)
  *
- * Renders a smooth, fluid morphing light aura that glides and organically stretches
- * across tabs via ValueAnimator on Canvas.
+ * Unselected tabs collapse to clean alabaster outline icons; ONLY the active tab expands
+ * horizontally inside a rounded burgundy pill showing [Icon + Label] with an elastic
+ * jelly stretch-and-settle animation when gliding between tabs.
  */
 class FloatingNavBarView @JvmOverloads constructor(
     context: Context,
@@ -46,63 +45,55 @@ class FloatingNavBarView @JvmOverloads constructor(
     defStyleAttr: Int = 0
 ) : View(context, attrs, defStyleAttr) {
 
-    data class NavTabItem(
-        val label: String
-    )
+    data class NavTabItem(val label: String)
 
     private val tabs = listOf(
         NavTabItem(context.getString(R.string.nav_explore)),
-        NavTabItem(context.getString(R.string.nav_library)),
-        NavTabItem(context.getString(R.string.nav_settings)),
-        NavTabItem(context.getString(R.string.nav_search))
+        NavTabItem(context.getString(R.string.nav_library_short)),
+        NavTabItem(context.getString(R.string.nav_search)),
+        NavTabItem(context.getString(R.string.nav_settings))
     )
 
     private var selectedIndex = 0
-    private var animatedTabPosition = 0f
-    private var morphStretchFactor = 0f
+    private val tabFocusWeights = FloatArray(tabs.size) { if (it == 0) 1f else 0f }
+    private val startFocusSnapshot = FloatArray(tabs.size)
+    private val slotLefts = FloatArray(tabs.size)
+    private val slotRights = FloatArray(tabs.size)
+
+    private var pillLeftX = 0f
+    private var pillRightX = 0f
+    private var jellyStretchFactor = 0f
     private var tabAnimator: ValueAnimator? = null
     private var onTabSelectedListener: ((Int) -> Unit)? = null
 
     @ColorInt
-    private var accentColor: Int = 0xFF4D88FF.toInt()
+    private var accentColor: Int = 0xFF49111C.toInt()
 
     private val density = resources.displayMetrics.density
-    private val pillRect = RectF()
-    private val innerHighlightRect = RectF()
-    private val auraRect = RectF()
+    private val outerRect = RectF()
+    private val activePillRect = RectF()
     private val iconPath = Path()
-    private val arrowPath = Path()
+    private val detailPath = Path()
 
-    private val baseGlassPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val barBackgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
+        color = 0xFA0E0C0C.toInt()
     }
 
-    private val blueAmbientGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
-
-    private val glassBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val barBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 1.15f * density
+        strokeWidth = 1.1f * density
+        color = 0x24F2F4F3
     }
 
-    private val topEdgeHighlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 0.85f * density
-        color = 0x24FFFFFF
-    }
-
-    private val morphAuraGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val activePillFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
 
-    private val morphAuraCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
-
-    private val morphAuraRimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val activePillBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 0.9f * density
+        strokeWidth = 1.0f * density
+        color = 0x36F2F4F3
     }
 
     private val iconStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -116,10 +107,10 @@ class FloatingNavBarView @JvmOverloads constructor(
     }
 
     private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textAlign = Paint.Align.CENTER
+        textAlign = Paint.Align.LEFT
         textSize = TypedValue.applyDimension(
             TypedValue.COMPLEX_UNIT_SP,
-            10.5f,
+            12.5f,
             resources.displayMetrics
         )
         typeface = runCatching {
@@ -127,8 +118,8 @@ class FloatingNavBarView @JvmOverloads constructor(
         }.getOrNull() ?: Typeface.DEFAULT_BOLD
     }
 
-    private var lastGradientWidth = 0
-    private var lastGradientHeight = 0
+    private val fluidNavInterpolator = PathInterpolator(0.22f, 1f, 0.36f, 1f)
+    private val jellyInterpolator = OvershootInterpolator(1.15f)
 
     init {
         isClickable = true
@@ -147,7 +138,9 @@ class FloatingNavBarView @JvmOverloads constructor(
             accentColor = ta.getColor(R.styleable.FloatingNavBarView_vixyNavAccentColor, accentColor)
             selectedIndex = ta.getInt(R.styleable.FloatingNavBarView_vixyNavSelectedTab, 0)
                 .coerceIn(0, tabs.lastIndex)
-            animatedTabPosition = selectedIndex.toFloat()
+            for (i in tabs.indices) {
+                tabFocusWeights[i] = if (i == selectedIndex) 1f else 0f
+            }
             ta.recycle()
         }
     }
@@ -174,8 +167,11 @@ class FloatingNavBarView @JvmOverloads constructor(
             animateToTab(clamped)
         } else {
             tabAnimator?.cancel()
-            animatedTabPosition = clamped.toFloat()
-            morphStretchFactor = 0f
+            for (i in tabs.indices) {
+                tabFocusWeights[i] = if (i == clamped) 1f else 0f
+            }
+            jellyStretchFactor = 0f
+            recomputeSlotGeometry()
             invalidate()
         }
 
@@ -184,28 +180,25 @@ class FloatingNavBarView @JvmOverloads constructor(
         }
     }
 
-    private val fluidNavInterpolator = PathInterpolator(0.22f, 1f, 0.36f, 1f)
-    private val bounceNavInterpolator = OvershootInterpolator(0.85f)
-
     private fun animateToTab(targetIndex: Int) {
         tabAnimator?.cancel()
-        val startPos = animatedTabPosition
-        val endPos = targetIndex.toFloat()
-        if (startPos == endPos) {
-            morphStretchFactor = 0f
-            invalidate()
-            return
-        }
+        System.arraycopy(tabFocusWeights, 0, startFocusSnapshot, 0, tabs.size)
 
         tabAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 360L
-            interpolator = bounceNavInterpolator
+            duration = 420L
+            interpolator = jellyInterpolator
             addUpdateListener { anim ->
-                val t = anim.animatedValue as Float
-                animatedTabPosition = startPos + (endPos - startPos) * t
-                val linearProgress = anim.animatedFraction
-                // Organic liquid stretch peaking mid-flight
-                morphStretchFactor = sin(linearProgress * PI).toFloat()
+                val springT = anim.animatedValue as Float
+                val linear = anim.animatedFraction
+                for (i in tabs.indices) {
+                    val endVal = if (i == targetIndex) 1f else 0f
+                    tabFocusWeights[i] =
+                        (startFocusSnapshot[i] + (endVal - startFocusSnapshot[i]) * springT)
+                            .coerceIn(0f, 1.15f)
+                }
+                // Subtle jelly squash-and-stretch impulse peaking mid-glide
+                jellyStretchFactor = sin(linear * PI).toFloat()
+                recomputeSlotGeometry()
                 invalidate()
             }
             start()
@@ -214,42 +207,55 @@ class FloatingNavBarView @JvmOverloads constructor(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        updateStaticShaders(w, h)
+        val inset = 1.2f * density
+        outerRect.set(inset, inset, w - inset, h - inset)
+        recomputeSlotGeometry()
     }
 
-    private fun updateStaticShaders(w: Int, h: Int) {
-        if (w <= 0 || h <= 0) return
-        if (lastGradientWidth == w && lastGradientHeight == h) return
-        lastGradientWidth = w
-        lastGradientHeight = h
+    private fun recomputeSlotGeometry() {
+        if (width <= 0) return
+        val horizontalPad = 8f * density
+        val usableWidth = (width - horizontalPad * 2f).coerceAtLeast(1f)
 
-        val inset = 1.5f * density
-        pillRect.set(inset, inset, w - inset, h - inset)
-        innerHighlightRect.set(inset + 2f * density, inset + 1.2f * density, w - inset - 2f * density, h - inset - 1.2f * density)
+        val collapsedWeight = 1.0f
+        val expandedExtra = 1.48f
+        var totalWeight = 0f
+        val weights = FloatArray(tabs.size)
+        for (i in tabs.indices) {
+            val w = collapsedWeight + expandedExtra * tabFocusWeights[i].coerceAtLeast(0f)
+            weights[i] = w
+            totalWeight += w
+        }
 
-        baseGlassPaint.shader = LinearGradient(
-            0f,
-            pillRect.top,
-            0f,
-            pillRect.bottom,
-            intArrayOf(0xF21D2434.toInt(), 0xF5111521.toInt()),
-            null,
-            Shader.TileMode.CLAMP
-        )
+        var cursorX = horizontalPad
+        var weightedLeft = 0f
+        var weightedRight = 0f
+        var weightSum = 0f
 
-        glassBorderPaint.shader = LinearGradient(
-            0f,
-            pillRect.top,
-            0f,
-            pillRect.bottom,
-            intArrayOf(0x66FFFFFF, 0x28FFFFFF, 0x18FFFFFF),
-            floatArrayOf(0f, 0.55f, 1f),
-            Shader.TileMode.CLAMP
-        )
+        for (i in tabs.indices) {
+            val slotW = (weights[i] / totalWeight.coerceAtLeast(0.1f)) * usableWidth
+            slotLefts[i] = cursorX
+            slotRights[i] = cursorX + slotW
+            val focus = tabFocusWeights[i].coerceAtLeast(0f)
+            if (focus > 0f) {
+                weightedLeft += slotLefts[i] * focus
+                weightedRight += slotRights[i] * focus
+                weightSum += focus
+            }
+            cursorX += slotW
+        }
+
+        if (weightSum > 0f) {
+            pillLeftX = weightedLeft / weightSum
+            pillRightX = weightedRight / weightSum
+        } else {
+            pillLeftX = slotLefts[selectedIndex]
+            pillRightX = slotRights[selectedIndex]
+        }
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val desiredHeight = (68f * density).toInt()
+        val desiredHeight = (64f * density).toInt()
         val resolvedHeight = resolveSize(desiredHeight, heightMeasureSpec)
         val resolvedWidth = MeasureSpec.getSize(widthMeasureSpec)
         setMeasuredDimension(resolvedWidth, resolvedHeight)
@@ -262,8 +268,8 @@ class FloatingNavBarView @JvmOverloads constructor(
             MotionEvent.ACTION_DOWN -> {
                 animate().cancel()
                 animate()
-                    .scaleX(0.97f)
-                    .scaleY(0.97f)
+                    .scaleX(0.975f)
+                    .scaleY(0.975f)
                     .setDuration(110L)
                     .setInterpolator(fluidNavInterpolator)
                     .start()
@@ -275,7 +281,7 @@ class FloatingNavBarView @JvmOverloads constructor(
                     .scaleX(1f)
                     .scaleY(1f)
                     .setDuration(180L)
-                    .setInterpolator(bounceNavInterpolator)
+                    .setInterpolator(jellyInterpolator)
                     .start()
                 return true
             }
@@ -284,16 +290,20 @@ class FloatingNavBarView @JvmOverloads constructor(
                 animate()
                     .scaleX(1f)
                     .scaleY(1f)
-                    .setDuration(220L)
-                    .setInterpolator(bounceNavInterpolator)
+                    .setDuration(240L)
+                    .setInterpolator(jellyInterpolator)
                     .start()
 
-                val horizontalPad = 8f * density
-                val usableWidth = (width - horizontalPad * 2f).coerceAtLeast(1f)
-                val tabWidth = usableWidth / tabs.size
-                val tappedIndex = ((event.x - horizontalPad) / tabWidth)
-                    .toInt()
-                    .coerceIn(0, tabs.lastIndex)
+                val touchX = event.x
+                var tappedIndex = selectedIndex
+                for (i in tabs.indices) {
+                    if (touchX >= slotLefts[i] && touchX <= slotRights[i]) {
+                        tappedIndex = i
+                        break
+                    }
+                }
+                if (touchX < slotLefts[0]) tappedIndex = 0
+                if (touchX > slotRights[tabs.lastIndex]) tappedIndex = tabs.lastIndex
 
                 playSoundEffect(SoundEffectConstants.CLICK)
                 if (tappedIndex != selectedIndex) {
@@ -317,203 +327,151 @@ class FloatingNavBarView @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (width <= 0 || height <= 0) return
-        updateStaticShaders(width, height)
+        if (slotRights.lastOrNull() == 0f) recomputeSlotGeometry()
 
-        val cornerRadius = pillRect.height() / 2f
+        val outerRadius = outerRect.height() / 2f
 
-        // 1. Frosted dark glass pill body + top inner luminescence
-        canvas.drawRoundRect(pillRect, cornerRadius, cornerRadius, baseGlassPaint)
+        // 1. Solid Obsidian pill container + subtle Alabaster border
+        canvas.drawRoundRect(outerRect, outerRadius, outerRadius, barBackgroundPaint)
+        canvas.drawRoundRect(outerRect, outerRadius, outerRadius, barBorderPaint)
 
-        // Subtle atmospheric blue-tinted radial light anchored at the active tab
-        val horizontalPad = 8f * density
-        val usableWidth = (width - horizontalPad * 2f).coerceAtLeast(1f)
-        val tabWidth = usableWidth / tabs.size
-        val activeCenterX = horizontalPad + (animatedTabPosition + 0.5f) * tabWidth
+        // 2. Jelly gliding inner pill behind active tab
+        val vInset = 7f * density + (2.4f * density * jellyStretchFactor)
+        val extraStretchX = 6f * density * jellyStretchFactor
+        activePillRect.set(
+            (pillLeftX - extraStretchX + 3f * density).coerceAtLeast(outerRect.left + 5f * density),
+            vInset,
+            (pillRightX + extraStretchX - 3f * density).coerceAtMost(outerRect.right - 5f * density),
+            height - vInset
+        )
+        val pillRadius = activePillRect.height() / 2f
+
+        val pillTopColor = blendColor(0xFF28191C.toInt(), accentColor, 0.35f)
+        val pillBotColor = blendColor(0xFF191113.toInt(), accentColor, 0.25f)
+        activePillFillPaint.shader = LinearGradient(
+            0f,
+            activePillRect.top,
+            0f,
+            activePillRect.bottom,
+            intArrayOf(pillTopColor, pillBotColor),
+            null,
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRoundRect(activePillRect, pillRadius, pillRadius, activePillFillPaint)
+        canvas.drawRoundRect(activePillRect, pillRadius, pillRadius, activePillBorderPaint)
+
+        // 3. Draw 4 tabs: inactive = centered outline icon only; active = [Icon + Label] inside pill
         val centerY = height * 0.5f
-
-        val diffusedBlue = blendWithCoolBlue(accentColor)
-        blueAmbientGlowPaint.shader = RadialGradient(
-            activeCenterX,
-            centerY,
-            tabWidth * 1.15f,
-            intArrayOf(withAlpha(diffusedBlue, 76), withAlpha(diffusedBlue, 22), Color.TRANSPARENT),
-            floatArrayOf(0f, 0.55f, 1f),
-            Shader.TileMode.CLAMP
-        )
-        canvas.save()
-        iconPath.reset()
-        iconPath.addRoundRect(pillRect, cornerRadius, cornerRadius, Path.Direction.CW)
-        canvas.clipPath(iconPath)
-        canvas.drawRect(pillRect, blueAmbientGlowPaint)
-
-        // 2. Soft morphing light aura pill behind selected icon
-        val auraHalfWidth = (tabWidth * 0.44f) * (1f + 0.16f * morphStretchFactor)
-        val auraHalfHeight = (pillRect.height() * 0.41f) * (1f - 0.06f * morphStretchFactor)
-        auraRect.set(
-            activeCenterX - auraHalfWidth,
-            centerY - auraHalfHeight,
-            activeCenterX + auraHalfWidth,
-            centerY + auraHalfHeight
-        )
-        val auraRadius = auraRect.height() / 2f
-
-        morphAuraGlowPaint.shader = RadialGradient(
-            activeCenterX,
-            centerY - 2f * density,
-            auraHalfWidth * 1.1f,
-            intArrayOf(0x38FFFFFF, 0x16B8D4FF, Color.TRANSPARENT),
-            floatArrayOf(0f, 0.6f, 1f),
-            Shader.TileMode.CLAMP
-        )
-        canvas.drawCircle(activeCenterX, centerY, auraHalfWidth * 1.1f, morphAuraGlowPaint)
-
-        morphAuraCorePaint.shader = LinearGradient(
-            0f,
-            auraRect.top,
-            0f,
-            auraRect.bottom,
-            intArrayOf(0x2EFFFFFF, 0x16FFFFFF),
-            null,
-            Shader.TileMode.CLAMP
-        )
-        canvas.drawRoundRect(auraRect, auraRadius, auraRadius, morphAuraCorePaint)
-
-        morphAuraRimPaint.shader = LinearGradient(
-            0f,
-            auraRect.top,
-            0f,
-            auraRect.bottom,
-            intArrayOf(0x52FFFFFF, 0x14FFFFFF),
-            null,
-            Shader.TileMode.CLAMP
-        )
-        canvas.drawRoundRect(auraRect, auraRadius, auraRadius, morphAuraRimPaint)
-        canvas.restore()
-
-        // Specular outer glass rim
-        canvas.drawRoundRect(pillRect, cornerRadius, cornerRadius, glassBorderPaint)
-        canvas.drawRoundRect(innerHighlightRect, cornerRadius - 1f, cornerRadius - 1f, topEdgeHighlightPaint)
-
-        // 3. Draw 4 minimalist white line-art icons + labels
-        val iconCenterY = height * 0.38f
-        val labelBaselineY = height * 0.78f
+        val fontMetrics = labelPaint.fontMetrics
+        val labelBaselineOffset = -(fontMetrics.ascent + fontMetrics.descent) * 0.5f
 
         for (i in tabs.indices) {
-            val tabCenterX = horizontalPad + (i + 0.5f) * tabWidth
-            val dist = abs(animatedTabPosition - i.toFloat()).coerceIn(0f, 1f)
-            val focus = 1f - dist // 1.0 when selected, 0.0 when unselected
+            val slotLeft = slotLefts[i]
+            val slotRight = slotRights[i]
+            val slotWidth = slotRight - slotLeft
+            val focus = tabFocusWeights[i].coerceIn(0f, 1f)
 
-            val iconAlpha = (132 + (123 * focus)).toInt().coerceIn(0, 255)
-            val labelAlpha = (142 + (113 * focus)).toInt().coerceIn(0, 255)
-            val iconScale = 1f + 0.14f * focus
+            val label = tabs[i].label
+            val textWidth = labelPaint.measureText(label)
+            val iconSize = 18.5f * density
+            val gap = 7.5f * density
 
-            // Luminous circular radial halo behind active tab icon
-            if (focus > 0.04f) {
-                val iconGlowRadius = 21f * density
-                morphAuraGlowPaint.shader = RadialGradient(
-                    tabCenterX,
-                    iconCenterY,
-                    iconGlowRadius,
-                    intArrayOf(
-                        withAlpha(diffusedBlue, (92 * focus).toInt()),
-                        withAlpha(Color.WHITE, (54 * focus).toInt()),
-                        Color.TRANSPARENT
-                    ),
-                    floatArrayOf(0f, 0.52f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-                canvas.drawCircle(tabCenterX, iconCenterY, iconGlowRadius, morphAuraGlowPaint)
-            }
+            // Center shifts smoothly from exact slot center (when collapsed) to icon+label pair center (when expanded)
+            val collapsedIconCenterX = slotLeft + slotWidth * 0.5f
+            val totalPairWidth = iconSize + gap + textWidth
+            val expandedIconCenterX = slotLeft + (slotWidth - totalPairWidth) * 0.5f + iconSize * 0.5f
+            val iconCenterX = collapsedIconCenterX + (expandedIconCenterX - collapsedIconCenterX) * focus
+            val iconScale = 1f + 0.08f * focus
 
-            iconStrokePaint.color = withAlpha(Color.WHITE, iconAlpha)
-            iconStrokePaint.strokeWidth = (1.55f + 0.30f * focus) * density
-            iconFillPaint.color = withAlpha(Color.WHITE, iconAlpha)
+            val iconAlpha = (165 + (90 * focus)).toInt().coerceIn(0, 255)
+            val alabaster = 0xFFF2F4F3.toInt()
+            iconStrokePaint.color = withAlpha(alabaster, iconAlpha)
+            iconStrokePaint.strokeWidth = (1.65f + 0.3f * focus) * density
+            iconFillPaint.color = withAlpha(alabaster, iconAlpha)
 
             canvas.save()
-            canvas.translate(tabCenterX, iconCenterY)
+            canvas.translate(iconCenterX, centerY)
             canvas.scale(iconScale, iconScale)
-            drawTabIcon(canvas, i)
+            drawTabIcon(canvas, i, filled = focus > 0.6f)
             canvas.restore()
 
-            labelPaint.color = withAlpha(Color.WHITE, labelAlpha)
-            canvas.drawText(tabs[i].label, tabCenterX, labelBaselineY, labelPaint)
+            if (focus > 0.28f) {
+                val textAlpha = (((focus - 0.28f) / 0.72f).coerceIn(0f, 1f) * 255f).toInt()
+                labelPaint.color = withAlpha(alabaster, textAlpha)
+                val textStartX = iconCenterX + iconSize * 0.5f + gap
+                canvas.save()
+                canvas.clipRect(slotLeft + 4f * density, 0f, slotRight - 4f * density, height.toFloat())
+                canvas.drawText(label, textStartX, centerY + labelBaselineOffset, labelPaint)
+                canvas.restore()
+            }
         }
     }
 
-    private fun drawTabIcon(canvas: Canvas, index: Int) {
-        val r = 9.2f * density
+    private fun drawTabIcon(canvas: Canvas, index: Int, filled: Boolean) {
+        val r = 8.4f * density
         when (index) {
             0 -> {
-                // Explorar: Compass circle + tilted diamond needle
-                canvas.drawCircle(0f, 0f, r, iconStrokePaint)
-                val needleTip = r * 0.56f
-                val needleSide = r * 0.22f
-                val angle = -Math.PI / 4.0 // 45 deg NE-SW
-                val cosA = cos(angle).toFloat()
-                val sinA = sin(angle).toFloat()
-
-                val tipX = needleTip * cosA
-                val tipY = needleTip * sinA
-                val tailX = -tipX
-                val tailY = -tipY
-                val leftX = -needleSide * sinA
-                val leftY = needleSide * cosA
-                val rightX = -leftX
-                val rightY = -leftY
-
+                // Explorar: Modern Home / Discovery Silhouette
+                val w = r * 0.96f
+                val roofTop = -r * 0.92f
+                val eaveY = -r * 0.14f
+                val bottomY = r * 0.90f
                 iconPath.reset()
-                iconPath.moveTo(tipX, tipY)
-                iconPath.lineTo(leftX, leftY)
-                iconPath.lineTo(tailX, tailY)
-                iconPath.lineTo(rightX, rightY)
+                iconPath.moveTo(0f, roofTop)
+                iconPath.lineTo(w, eaveY)
+                iconPath.lineTo(w * 0.80f, eaveY)
+                iconPath.lineTo(w * 0.80f, bottomY)
+                iconPath.lineTo(w * 0.24f, bottomY)
+                iconPath.lineTo(w * 0.24f, r * 0.26f)
+                iconPath.lineTo(-w * 0.24f, r * 0.26f)
+                iconPath.lineTo(-w * 0.24f, bottomY)
+                iconPath.lineTo(-w * 0.80f, bottomY)
+                iconPath.lineTo(-w * 0.80f, eaveY)
+                iconPath.lineTo(-w, eaveY)
                 iconPath.close()
-                canvas.drawPath(iconPath, iconStrokePaint)
-                canvas.drawCircle(0f, 0f, 1.3f * density, iconFillPaint)
+                canvas.drawPath(iconPath, if (filled) iconFillPaint else iconStrokePaint)
             }
 
             1 -> {
-                // Mi Biblioteca: Unified Folder + Download Arrow
-                val left = -r * 1.05f
-                val right = r * 1.05f
-                val top = -r * 0.82f
-                val bottom = r * 0.85f
-                val tabDrop = r * 0.28f
+                // Biblioteca: 2x2 Rounded Category Grid (matching Image 2 aesthetic)
+                val boxSize = r * 0.76f
+                val gap = r * 0.24f
+                val corner = 2.4f * density
+                val paint = if (filled) iconFillPaint else iconStrokePaint
 
-                iconPath.reset()
-                iconPath.moveTo(left + 2f * density, top)
-                iconPath.lineTo(-r * 0.25f, top)
-                iconPath.lineTo(-r * 0.02f, top + tabDrop)
-                iconPath.lineTo(right - 2f * density, top + tabDrop)
-                iconPath.quadTo(right, top + tabDrop, right, top + tabDrop + 2f * density)
-                iconPath.lineTo(right, bottom - 2.2f * density)
-                iconPath.quadTo(right, bottom, right - 2.2f * density, bottom)
-                iconPath.lineTo(left + 2.2f * density, bottom)
-                iconPath.quadTo(left, bottom, left, bottom - 2.2f * density)
-                iconPath.lineTo(left, top + 2f * density)
-                iconPath.quadTo(left, top, left + 2f * density, top)
-                canvas.drawPath(iconPath, iconStrokePaint)
-
-                // Downward download arrow fused inside folder body
-                val arrowTop = -r * 0.16f
-                val arrowTip = r * 0.48f
-                val wing = r * 0.28f
-                arrowPath.reset()
-                arrowPath.moveTo(0f, arrowTop)
-                arrowPath.lineTo(0f, arrowTip)
-                arrowPath.moveTo(-wing, arrowTip - wing)
-                arrowPath.lineTo(0f, arrowTip)
-                arrowPath.lineTo(wing, arrowTip - wing)
-                canvas.drawPath(arrowPath, iconStrokePaint)
+                val offsets = arrayOf(
+                    -gap * 0.5f - boxSize to -gap * 0.5f - boxSize,
+                    gap * 0.5f to -gap * 0.5f - boxSize,
+                    -gap * 0.5f - boxSize to gap * 0.5f,
+                    gap * 0.5f to gap * 0.5f
+                )
+                for ((lx, ty) in offsets) {
+                    canvas.drawRoundRect(lx, ty, lx + boxSize, ty + boxSize, corner, corner, paint)
+                }
             }
 
             2 -> {
-                // Ajustes: Minimalist 8-tooth precision gear outline
-                val innerCircle = r * 0.34f
-                canvas.drawCircle(0f, 0f, innerCircle, iconStrokePaint)
+                // Buscar: Crisp Magnifying Glass (moved left of Settings!)
+                val lensCenter = -r * 0.14f
+                val lensRadius = r * 0.64f
+                canvas.drawCircle(lensCenter, lensCenter, lensRadius, iconStrokePaint)
 
+                val offset = lensRadius * 0.72f
+                canvas.drawLine(
+                    lensCenter + offset,
+                    lensCenter + offset,
+                    r * 0.88f,
+                    r * 0.88f,
+                    iconStrokePaint
+                )
+            }
+
+            else -> {
+                // Ajustes: Precision 8-tooth Gear on the far right (matching Image 2 & Image 4!)
+                val innerCircle = r * 0.34f
                 val teeth = 8
-                val outerR = r * 0.98f
-                val valleyR = r * 0.72f
+                val outerR = r * 0.96f
+                val valleyR = r * 0.70f
                 iconPath.reset()
                 val steps = teeth * 4
                 for (s in 0 until steps) {
@@ -525,32 +483,24 @@ class FloatingNavBarView @JvmOverloads constructor(
                     if (s == 0) iconPath.moveTo(px, py) else iconPath.lineTo(px, py)
                 }
                 iconPath.close()
-                canvas.drawPath(iconPath, iconStrokePaint)
-            }
-
-            else -> {
-                // Buscar: Crisp Magnifying Glass
-                val lensCenter = -r * 0.16f
-                val lensRadius = r * 0.66f
-                canvas.drawCircle(lensCenter, lensCenter, lensRadius, iconStrokePaint)
-
-                val offset = lensRadius * 0.72f
-                canvas.drawLine(
-                    lensCenter + offset,
-                    lensCenter + offset,
-                    r * 0.92f,
-                    r * 0.92f,
-                    iconStrokePaint
-                )
+                if (filled) {
+                    detailPath.reset()
+                    detailPath.addCircle(0f, 0f, innerCircle, Path.Direction.CCW)
+                    iconPath.op(detailPath, Path.Op.DIFFERENCE)
+                    canvas.drawPath(iconPath, iconFillPaint)
+                } else {
+                    canvas.drawPath(iconPath, iconStrokePaint)
+                    canvas.drawCircle(0f, 0f, innerCircle, iconStrokePaint)
+                }
             }
         }
     }
 
-    private fun blendWithCoolBlue(@ColorInt color: Int): Int {
-        val coolBlue = 0xFF4D88FF.toInt()
-        val r = ((Color.red(color) * 0.35f) + (Color.red(coolBlue) * 0.65f)).toInt().coerceIn(0, 255)
-        val g = ((Color.green(color) * 0.35f) + (Color.green(coolBlue) * 0.65f)).toInt().coerceIn(0, 255)
-        val b = ((Color.blue(color) * 0.35f) + (Color.blue(coolBlue) * 0.65f)).toInt().coerceIn(0, 255)
+    private fun blendColor(@ColorInt base: Int, @ColorInt tint: Int, ratio: Float): Int {
+        val inv = 1f - ratio
+        val r = (Color.red(base) * inv + Color.red(tint) * ratio).toInt().coerceIn(0, 255)
+        val g = (Color.green(base) * inv + Color.green(tint) * ratio).toInt().coerceIn(0, 255)
+        val b = (Color.blue(base) * inv + Color.blue(tint) * ratio).toInt().coerceIn(0, 255)
         return Color.rgb(r, g, b)
     }
 

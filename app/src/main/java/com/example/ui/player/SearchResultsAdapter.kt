@@ -17,7 +17,7 @@ import com.example.theme.VeyraTimeFormatter
 class SearchResultsAdapter(
     private val onPlayTrackClicked: (Track) -> Unit,
     private val onAddTrackToQueueClicked: (Track) -> Unit,
-    private val onPlayCollectionClicked: (RemoteMusicCollection) -> Unit,
+    private val onOpenCollectionClicked: (RemoteMusicCollection) -> Unit,
     private val onAddCollectionToQueueClicked: (RemoteMusicCollection) -> Unit
 ) : ListAdapter<CatalogSearchItem, SearchResultsAdapter.SearchViewHolder>(SearchDiffCallback) {
 
@@ -64,7 +64,7 @@ class SearchResultsAdapter(
                         placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
                         error(R.drawable.artwork_vixy_placeholder_1796229770135)
                     }
-                    binding.root.setOnClickListener { onPlayCollectionClicked(collection) }
+                    binding.root.setOnClickListener { onOpenCollectionClicked(collection) }
                     binding.btnSearchAddQueue.setOnClickListener {
                         onAddCollectionToQueueClicked(collection)
                     }

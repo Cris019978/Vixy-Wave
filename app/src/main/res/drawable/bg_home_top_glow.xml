@@ -3,6 +3,8 @@
     android:shape="rectangle">
     <gradient
         android:angle="270"
-        android:endColor="#00000000"
-        android:startColor="@color/vixy_soft_glow_top" />
+        android:centerColor="#4449111C"
+        android:centerY="0.45"
+        android:endColor="#000A0908"
+        android:startColor="#BC49111C" />
 </shape>

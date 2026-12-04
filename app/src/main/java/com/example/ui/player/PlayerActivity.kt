@@ -65,8 +65,8 @@ import kotlinx.coroutines.launch
 
 /**
  * Main Activity for Vixy (Veyra Team).
- * Hosts the 4-tab Home shell (Explorar, Mi Biblioteca, Ajustes, Buscar) with a scroll-reactive
- * frosted-glass floating navigation bar, gliding Mini-Player, and ambient Full Player overlay.
+ * Hosts the 4-tab Home shell (Explorar, Biblioteca, Buscar, Ajustes) with an expanding jelly
+ * capsule navigation bar, docked Mini-Player, Collection Detail overlay, and immersive Full Player.
  */
 class PlayerActivity : AppCompatActivity() {
 
@@ -78,6 +78,7 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var recommendationsAdapter: RecommendedPlaylistsAdapter
     private lateinit var libraryAdapter: QueueAdapter
     private lateinit var inlineSearchAdapter: SearchResultsAdapter
+    private lateinit var collectionTracksAdapter: CollectionTracksAdapter
 
     private var queueAdapter: QueueAdapter? = null
     private var isScrubbingLocally = false
@@ -85,13 +86,13 @@ class PlayerActivity : AppCompatActivity() {
     private var lastLoadedArtworkKey: String? = null
     private var currentHomeTab: Int = 0
     private var currentLibraryFilter: Int = 0
-    private var isSyncingInlineThemeChips = false
+    private var isSyncingSettingsUi = false
     private var lastAppliedDisplayMode: VeyraDisplayMode? = null
     private var lastAppliedArtworkStyle: ArtworkDisplayStyle? = null
     private var isBottomNavVisible: Boolean = true
     private var scrollDeltaAccumulator: Int = 0
     @ColorInt
-    private var currentAmbientColor: Int = 0xFF1E192E.toInt()
+    private var currentAmbientColor: Int = 0xFF1B0D11.toInt()
     private var ambientColorAnimator: ValueAnimator? = null
     private val blurTransformation = SoftBlurTransformation()
 
@@ -103,10 +104,10 @@ class PlayerActivity : AppCompatActivity() {
 
     private val collapseBackCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
-            if (viewModel.uiState.value.isPlayerExpanded) {
-                viewModel.collapsePlayer()
-            } else if (currentHomeTab != 0) {
-                selectHomeTab(0, syncNavBar = true)
+            when {
+                viewModel.uiState.value.isPlayerExpanded -> viewModel.collapsePlayer()
+                viewModel.collectionDetail.value != null -> viewModel.closeCollectionDetail()
+                currentHomeTab != 0 -> selectHomeTab(0, syncNavBar = true)
             }
         }
     }
@@ -160,6 +161,11 @@ class PlayerActivity : AppCompatActivity() {
         val contentRight = binding.playerContentContainer.paddingRight
         val contentBottom = binding.playerContentContainer.paddingBottom
 
+        val colLeft = binding.collectionDetailScroll.paddingLeft
+        val colTop = binding.collectionDetailScroll.paddingTop
+        val colRight = binding.collectionDetailScroll.paddingRight
+        val colBottom = binding.collectionDetailScroll.paddingBottom
+
         ViewCompat.setOnApplyWindowInsetsListener(binding.playerRoot) { _, insets ->
             val systemBars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
@@ -180,6 +186,12 @@ class PlayerActivity : AppCompatActivity() {
                 top = contentTop + systemBars.top,
                 right = contentRight + systemBars.right,
                 bottom = contentBottom + systemBars.bottom
+            )
+            binding.collectionDetailScroll.updatePadding(
+                left = colLeft + systemBars.left,
+                top = colTop + systemBars.top,
+                right = colRight + systemBars.right,
+                bottom = colBottom + systemBars.bottom
             )
             insets
         }
@@ -213,6 +225,9 @@ class PlayerActivity : AppCompatActivity() {
         binding.rvMostPlayed.adapter = mostPlayedAdapter
 
         recommendationsAdapter = RecommendedPlaylistsAdapter(
+            onOpenPlaylist = { playlist ->
+                viewModel.openRecommendedPlaylist(playlist)
+            },
             onPlayPlaylist = { playlist ->
                 viewModel.playRecommendedPlaylist(playlist)
             },
@@ -224,12 +239,12 @@ class PlayerActivity : AppCompatActivity() {
             LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         binding.rvRecommendations.adapter = recommendationsAdapter
 
-        // Tab 1: Mi Biblioteca list
+        // Tab 1: Biblioteca list
         libraryAdapter = QueueAdapter(playHomeTrack)
         binding.rvLibraryTracks.layoutManager = LinearLayoutManager(this)
         binding.rvLibraryTracks.adapter = libraryAdapter
 
-        // Tab 3: Inline Buscar list (Songs, Albums & Playlists)
+        // Tab 2: Inline Buscar list (Songs, Albums & Playlists)
         inlineSearchAdapter = SearchResultsAdapter(
             onPlayTrackClicked = { track ->
                 viewModel.playRemoteOrRecommendedTrack(track, expandPlayerAfter = false)
@@ -237,8 +252,8 @@ class PlayerActivity : AppCompatActivity() {
             onAddTrackToQueueClicked = { track ->
                 viewModel.addSearchTrackToQueue(track)
             },
-            onPlayCollectionClicked = { collection ->
-                viewModel.playCollection(collection)
+            onOpenCollectionClicked = { collection ->
+                viewModel.openRemoteCollection(collection)
             },
             onAddCollectionToQueueClicked = { collection ->
                 viewModel.enqueueCollection(collection)
@@ -246,19 +261,42 @@ class PlayerActivity : AppCompatActivity() {
         )
         binding.rvInlineSearchResults.layoutManager = LinearLayoutManager(this)
         binding.rvInlineSearchResults.adapter = inlineSearchAdapter
+
+        // Layer 1.5: Playlist / Album Detail Track List
+        collectionTracksAdapter = CollectionTracksAdapter(
+            onPlayTrackAt = { index ->
+                viewModel.playCollectionDetailAt(index)
+            },
+            onEnqueueTrack = { track ->
+                viewModel.addSearchTrackToQueue(track)
+            }
+        )
+        binding.rvCollectionTracks.layoutManager = LinearLayoutManager(this)
+        binding.rvCollectionTracks.adapter = collectionTracksAdapter
     }
 
     private fun setupControls() {
-        // Floating frosted-glass pill navigation bar (scroll-reactive in Home)
+        // Floating expanding jelly pill navigation bar: 0=Explorar, 1=Biblioteca, 2=Buscar, 3=Ajustes
         binding.floatingNavBar.setOnTabSelectedListener { tabIndex ->
             selectHomeTab(tabIndex, syncNavBar = false, animateTransition = true)
         }
         selectHomeTab(0, syncNavBar = true, animateTransition = false)
         setupScrollResponsiveDock()
 
-        // Home header & actions (tab switching strictly via FloatingNavBarView)
+        // Home header & actions
         binding.btnHomeGrantAudioPermission.setOnClickListener { requestOrScanLocalAudio() }
         binding.btnHomeQueue.setOnClickListener { showQueueBottomSheet() }
+        binding.btnHomeSettingsShortcut.setOnClickListener {
+            selectHomeTab(3, syncNavBar = true)
+        }
+        binding.homeSearchPill.setOnClickListener {
+            selectHomeTab(2, syncNavBar = true)
+            binding.etInlineSearchQuery.requestFocus()
+        }
+        binding.tvHomeSeeAllPlaylists.setOnClickListener {
+            selectHomeTab(2, syncNavBar = true)
+            binding.chipSearchPlaylists.isChecked = true
+        }
         binding.btnRefreshRecommendations.setOnClickListener { viewModel.refreshRecommendations() }
         binding.btnRecRetry.setOnClickListener { viewModel.refreshRecommendations() }
 
@@ -273,7 +311,13 @@ class PlayerActivity : AppCompatActivity() {
             viewModel.selectRecommendationTopic(topic)
         }
 
-        // Tab 1: Mi Biblioteca controls
+        // Collection Detail Overlay controls
+        binding.btnCollectionBack.setOnClickListener { viewModel.closeCollectionDetail() }
+        binding.btnCollectionMore.setOnClickListener { viewModel.enqueueCollectionDetail() }
+        binding.btnCollectionEnqueueAll.setOnClickListener { viewModel.enqueueCollectionDetail() }
+        binding.btnCollectionPlayAll.setOnClickListener { viewModel.playCollectionDetailAt(0) }
+
+        // Tab 1: Biblioteca controls
         binding.btnLibraryScanLocal.setOnClickListener { requestOrScanLocalAudio() }
         binding.chipGroupLibraryFilter.setOnCheckedStateChangeListener { _, checkedIds ->
             currentLibraryFilter = when (checkedIds.firstOrNull()) {
@@ -285,46 +329,36 @@ class PlayerActivity : AppCompatActivity() {
             renderLibraryTab(viewModel.uiState.value)
         }
 
-        // Tab 2: Ajustes controls
-        binding.chipGroupInlineAccent.setOnCheckedStateChangeListener { _, checkedIds ->
-            if (isSyncingInlineThemeChips) return@setOnCheckedStateChangeListener
-            when (checkedIds.firstOrNull()) {
-                R.id.chipInlineAccentRed -> viewModel.setAccent(VeyraAccent.SIGNAL_RED)
-                R.id.chipInlineAccentAmber -> viewModel.setAccent(VeyraAccent.AMBER_PULSE)
-                R.id.chipInlineAccentLime -> viewModel.setAccent(VeyraAccent.ACID_LIME)
-                R.id.chipInlineAccentCyan -> viewModel.setAccent(VeyraAccent.ICE_CYAN)
-                R.id.chipInlineAccentMono -> viewModel.setAccent(VeyraAccent.MONO_WHITE)
+        // Tab 3: Ajustes visual cards & grouped rows
+        binding.cardPreviewObsidian.setOnClickListener {
+            viewModel.setSurfaceMode(VeyraSurfaceMode.OLED_BLACK)
+            viewModel.setDisplayMode(VeyraDisplayMode.NORMAL)
+        }
+        binding.cardPreviewCarbon.setOnClickListener {
+            viewModel.setSurfaceMode(VeyraSurfaceMode.CARBON_CONTRAST)
+            viewModel.setDisplayMode(VeyraDisplayMode.NORMAL)
+        }
+        binding.cardPreviewFullscreen.setOnClickListener {
+            viewModel.setDisplayMode(VeyraDisplayMode.FULLSCREEN)
+        }
+        binding.cardPreviewArtAmbient.setOnClickListener {
+            viewModel.setArtworkStyle(ArtworkDisplayStyle.PHOTO_AMBIENT)
+        }
+        binding.cardPreviewArt75Fade.setOnClickListener {
+            viewModel.setArtworkStyle(ArtworkDisplayStyle.EXPANDED_75_FADE)
+        }
+        binding.rowSettingFullscreen.setOnClickListener {
+            binding.switchFullscreenMode.toggle()
+        }
+        binding.switchFullscreenMode.setOnCheckedChangeListener { _, isChecked ->
+            if (!isSyncingSettingsUi) {
+                viewModel.setDisplayMode(
+                    if (isChecked) VeyraDisplayMode.FULLSCREEN else VeyraDisplayMode.NORMAL
+                )
             }
         }
-        binding.chipGroupInlineSurface.setOnCheckedStateChangeListener { _, checkedIds ->
-            if (isSyncingInlineThemeChips) return@setOnCheckedStateChangeListener
-            when (checkedIds.firstOrNull()) {
-                R.id.chipInlineSurfaceOled -> viewModel.setSurfaceMode(VeyraSurfaceMode.OLED_BLACK)
-                R.id.chipInlineSurfaceCarbon -> viewModel.setSurfaceMode(VeyraSurfaceMode.CARBON_CONTRAST)
-            }
-        }
-        binding.chipGroupInlineProgressStyle.setOnCheckedStateChangeListener { _, checkedIds ->
-            if (isSyncingInlineThemeChips) return@setOnCheckedStateChangeListener
-            when (checkedIds.firstOrNull()) {
-                R.id.chipInlineStyleLine -> viewModel.setProgressStyle(ProgressVisualStyle.MINIMAL_LINE)
-                R.id.chipInlineStyleDots -> viewModel.setProgressStyle(ProgressVisualStyle.DOT_MATRIX)
-                R.id.chipInlineStyleWave -> viewModel.setProgressStyle(ProgressVisualStyle.ORGANIC_WAVE)
-            }
-        }
-        binding.chipGroupInlineDisplayMode.setOnCheckedStateChangeListener { _, checkedIds ->
-            if (isSyncingInlineThemeChips) return@setOnCheckedStateChangeListener
-            when (checkedIds.firstOrNull()) {
-                R.id.chipInlineDisplayNormal -> viewModel.setDisplayMode(VeyraDisplayMode.NORMAL)
-                R.id.chipInlineDisplayFullscreen -> viewModel.setDisplayMode(VeyraDisplayMode.FULLSCREEN)
-            }
-        }
-        binding.chipGroupInlineArtworkStyle.setOnCheckedStateChangeListener { _, checkedIds ->
-            if (isSyncingInlineThemeChips) return@setOnCheckedStateChangeListener
-            when (checkedIds.firstOrNull()) {
-                R.id.chipInlineArtworkPhoto -> viewModel.setArtworkStyle(ArtworkDisplayStyle.PHOTO_AMBIENT)
-                R.id.chipInlineArtwork75Fade -> viewModel.setArtworkStyle(ArtworkDisplayStyle.EXPANDED_75_FADE)
-            }
-        }
+        binding.rowSettingProgressStyle.setOnClickListener { showProgressStyleMenu(it) }
+        binding.rowSettingAccent.setOnClickListener { showAccentPickerMenu(it) }
         binding.btnInlineScanLocal.setOnClickListener { requestOrScanLocalAudio() }
         binding.btnInlineClearCache.setOnClickListener {
             viewModel.clearAudioCache()
@@ -542,7 +576,7 @@ class PlayerActivity : AppCompatActivity() {
                     val artist = currentTrack?.artist.orEmpty()
                     if (artist.isNotBlank()) {
                         viewModel.collapsePlayer()
-                        selectHomeTab(3, syncNavBar = true)
+                        selectHomeTab(2, syncNavBar = true)
                         binding.etInlineSearchQuery.setText(artist)
                         viewModel.submitSearchImmediate(artist)
                     }
@@ -568,6 +602,34 @@ class PlayerActivity : AppCompatActivity() {
         popup.show()
     }
 
+    private fun showProgressStyleMenu(anchor: View) {
+        val popup = PopupMenu(this, anchor)
+        ProgressVisualStyle.entries.forEachIndexed { idx, style ->
+            popup.menu.add(0, idx, idx, style.labelEs)
+        }
+        popup.setOnMenuItemClickListener { item ->
+            ProgressVisualStyle.entries.getOrNull(item.itemId)?.let { chosen ->
+                viewModel.setProgressStyle(chosen)
+            }
+            true
+        }
+        popup.show()
+    }
+
+    private fun showAccentPickerMenu(anchor: View) {
+        val popup = PopupMenu(this, anchor)
+        VeyraAccent.entries.forEachIndexed { idx, accent ->
+            popup.menu.add(0, idx, idx, accent.label)
+        }
+        popup.setOnMenuItemClickListener { item ->
+            VeyraAccent.entries.getOrNull(item.itemId)?.let { chosen ->
+                viewModel.setAccent(chosen)
+            }
+            true
+        }
+        popup.show()
+    }
+
     private fun selectHomeTab(
         index: Int,
         syncNavBar: Boolean,
@@ -581,13 +643,15 @@ class PlayerActivity : AppCompatActivity() {
         if (syncNavBar) {
             binding.floatingNavBar.setSelectedTab(clamped, animate = animateTransition, notifyListener = false)
         }
-        collapseBackCallback.isEnabled = viewModel.uiState.value.isPlayerExpanded || clamped != 0
+        collapseBackCallback.isEnabled =
+            viewModel.uiState.value.isPlayerExpanded || viewModel.collectionDetail.value != null || clamped != 0
 
+        // Order matches FloatingNavBarView: 0=Explorar, 1=Biblioteca, 2=Buscar, 3=Ajustes
         val tabViews = listOf(
             binding.homeScrollView,
             binding.libraryViewContainer,
-            binding.settingsViewContainer,
-            binding.searchViewContainer
+            binding.searchViewContainer,
+            binding.settingsViewContainer
         )
         val shiftPx = 14f * resources.displayMetrics.density
 
@@ -650,12 +714,13 @@ class PlayerActivity : AppCompatActivity() {
 
         binding.tvHomeTitle.text = when (clamped) {
             1 -> getString(R.string.library_title)
-            2 -> getString(R.string.settings_title)
-            3 -> getString(R.string.search_tab_title)
-            else -> getString(R.string.home_greeting_title)
+            2 -> getString(R.string.search_tab_title)
+            3 -> getString(R.string.settings_title)
+            else -> getString(R.string.home_greeting_two_line)
         }
+        binding.homeStatusBadge.visibility = if (clamped == 0) View.VISIBLE else View.GONE
 
-        if (clamped == 2) {
+        if (clamped == 3) {
             updateCacheUsageLabel()
         }
     }
@@ -702,6 +767,11 @@ class PlayerActivity : AppCompatActivity() {
                     }
                 }
                 launch {
+                    viewModel.collectionDetail.collect { detail ->
+                        renderCollectionDetail(detail)
+                    }
+                }
+                launch {
                     viewModel.events.collect { message ->
                         Snackbar.make(binding.root, message, Snackbar.LENGTH_SHORT).show()
                     }
@@ -716,6 +786,7 @@ class PlayerActivity : AppCompatActivity() {
         // Apply Veyra theme tokens across Home + Mini-Player + Full Player
         binding.playerRoot.setBackgroundColor(palette.background)
         binding.fullPlayerOverlay.setBackgroundColor(palette.background)
+        binding.collectionDetailOverlay.setBackgroundColor(palette.background)
         binding.homeStatusDot.backgroundTintList = ColorStateList.valueOf(palette.accent)
         binding.statusDot.backgroundTintList = ColorStateList.valueOf(palette.accent)
         binding.btnHomeGrantAudioPermission.setTextColor(palette.accent)
@@ -726,20 +797,22 @@ class PlayerActivity : AppCompatActivity() {
         binding.miniMorphingLoader.setAccentColor(palette.accent)
         binding.recMorphingLoader.setAccentColor(palette.accent)
         binding.inlineSearchMorphingLoader.setAccentColor(palette.accent)
+        binding.collectionMorphingLoader.setAccentColor(palette.accent)
         binding.btnInlineSearchRetry.setTextColor(palette.accent)
-        binding.floatingNavBar.setAccentColor(palette.accent)
+        binding.floatingNavBar.setAccentColor(palette.deepAccent)
         binding.remainingTimeProgressView.setVisualStyle(state.theme.progressStyle)
         binding.remainingTimeProgressView.setColors(
             accent = palette.accent,
-            inactiveTrack = 0x45FFFFFF,
-            bufferTrack = 0x73FFFFFF
+            inactiveTrack = 0x4AF2F4F3,
+            bufferTrack = 0x73F2F4F3
         )
         mostPlayedAdapter.setAccentColor(palette.accent)
         quickDialAdapter.setAccentColor(palette.accent)
         recommendationsAdapter.setAccentColor(palette.accent)
+        collectionTracksAdapter.updateSelection(state.currentTrack?.id, palette.accent)
 
-        // Sync inline settings chips, display mode, artwork style & library tab
-        syncInlineThemeChips(state)
+        // Sync settings visual cards, display mode, artwork style & library tab
+        syncSettingsAppearanceCards(state, palette.accent)
         applyDisplayMode(state.theme.displayMode)
         applyArtworkDisplayStyle(state.theme.artworkStyle)
         renderLibraryTab(state)
@@ -831,6 +904,11 @@ class PlayerActivity : AppCompatActivity() {
             if (lastLoadedArtworkKey != artKey) {
                 lastLoadedArtworkKey = artKey
                 val artUri = track.parsedArtworkUri()
+                binding.ivCenterArtwork.load(artUri) {
+                    crossfade(240)
+                    placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
+                    error(R.drawable.artwork_vixy_placeholder_1796229770135)
+                }
                 binding.ivAlbumArtwork.load(artUri) {
                     crossfade(240)
                     allowHardware(false)
@@ -842,7 +920,7 @@ class PlayerActivity : AppCompatActivity() {
                             applyDynamicAmbientColor(ambient)
                         },
                         onError = { _, _ ->
-                            applyDynamicAmbientColor(0xFF141824.toInt())
+                            applyDynamicAmbientColor(0xFF1B0D11.toInt())
                         }
                     )
                 }
@@ -870,11 +948,12 @@ class PlayerActivity : AppCompatActivity() {
             binding.btnPlayerFavorite.imageTintList = ColorStateList.valueOf(0x66FFFFFF)
             if (lastLoadedArtworkKey != "__empty__") {
                 lastLoadedArtworkKey = "__empty__"
+                binding.ivCenterArtwork.setImageResource(R.drawable.artwork_vixy_placeholder_1796229770135)
                 binding.ivAlbumArtwork.setImageResource(R.drawable.artwork_vixy_placeholder_1796229770135)
                 binding.ivPlayerBlurredBg.load(R.drawable.artwork_vixy_placeholder_1796229770135) {
                     transformations(blurTransformation)
                 }
-                applyDynamicAmbientColor(0xFF141824.toInt())
+                applyDynamicAmbientColor(0xFF1B0D11.toInt())
             }
         }
 
@@ -933,44 +1012,123 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun syncInlineThemeChips(state: PlayerUiState) {
-        isSyncingInlineThemeChips = true
-        when (state.theme.accent) {
-            VeyraAccent.SIGNAL_RED -> binding.chipInlineAccentRed.isChecked = true
-            VeyraAccent.AMBER_PULSE -> binding.chipInlineAccentAmber.isChecked = true
-            VeyraAccent.ACID_LIME -> binding.chipInlineAccentLime.isChecked = true
-            VeyraAccent.ICE_CYAN -> binding.chipInlineAccentCyan.isChecked = true
-            VeyraAccent.MONO_WHITE -> binding.chipInlineAccentMono.isChecked = true
-        }
-        when (state.theme.surfaceMode) {
-            VeyraSurfaceMode.OLED_BLACK -> binding.chipInlineSurfaceOled.isChecked = true
-            VeyraSurfaceMode.CARBON_CONTRAST -> binding.chipInlineSurfaceCarbon.isChecked = true
-        }
-        when (state.theme.progressStyle) {
-            ProgressVisualStyle.MINIMAL_LINE -> binding.chipInlineStyleLine.isChecked = true
-            ProgressVisualStyle.DOT_MATRIX -> binding.chipInlineStyleDots.isChecked = true
-            ProgressVisualStyle.ORGANIC_WAVE -> binding.chipInlineStyleWave.isChecked = true
-        }
-        when (state.theme.displayMode) {
-            VeyraDisplayMode.NORMAL -> binding.chipInlineDisplayNormal.isChecked = true
-            VeyraDisplayMode.FULLSCREEN -> binding.chipInlineDisplayFullscreen.isChecked = true
-        }
-        when (state.theme.artworkStyle) {
-            ArtworkDisplayStyle.PHOTO_AMBIENT -> binding.chipInlineArtworkPhoto.isChecked = true
-            ArtworkDisplayStyle.EXPANDED_75_FADE -> binding.chipInlineArtwork75Fade.isChecked = true
-        }
-        isSyncingInlineThemeChips = false
+    private fun syncSettingsAppearanceCards(state: PlayerUiState, @ColorInt accentColor: Int) {
+        isSyncingSettingsUi = true
+
+        val isFullscreen = state.theme.displayMode == VeyraDisplayMode.FULLSCREEN
+        val isObsidian = !isFullscreen && state.theme.surfaceMode == VeyraSurfaceMode.OLED_BLACK
+        val isCarbon = !isFullscreen && state.theme.surfaceMode == VeyraSurfaceMode.CARBON_CONTRAST
+
+        binding.framePreviewObsidian.setBackgroundResource(
+            if (isObsidian) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
+        )
+        binding.framePreviewCarbon.setBackgroundResource(
+            if (isCarbon) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
+        )
+        binding.framePreviewFullscreen.setBackgroundResource(
+            if (isFullscreen) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
+        )
+
+        val accentTint = ColorStateList.valueOf(accentColor)
+        binding.ivCheckObsidian.visibility = if (isObsidian) View.VISIBLE else View.GONE
+        binding.ivCheckObsidian.backgroundTintList = accentTint
+        binding.ivCheckCarbon.visibility = if (isCarbon) View.VISIBLE else View.GONE
+        binding.ivCheckCarbon.backgroundTintList = accentTint
+        binding.ivCheckFullscreen.visibility = if (isFullscreen) View.VISIBLE else View.GONE
+        binding.ivCheckFullscreen.backgroundTintList = accentTint
+
+        val isAmbientArt = state.theme.artworkStyle == ArtworkDisplayStyle.PHOTO_AMBIENT
+        binding.framePreviewArtAmbient.setBackgroundResource(
+            if (isAmbientArt) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
+        )
+        binding.framePreviewArt75Fade.setBackgroundResource(
+            if (!isAmbientArt) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
+        )
+        binding.ivCheckArtAmbient.visibility = if (isAmbientArt) View.VISIBLE else View.GONE
+        binding.ivCheckArtAmbient.backgroundTintList = accentTint
+        binding.ivCheckArt75.visibility = if (!isAmbientArt) View.VISIBLE else View.GONE
+        binding.ivCheckArt75.backgroundTintList = accentTint
+
+        binding.switchFullscreenMode.isChecked = isFullscreen
+        binding.switchFullscreenMode.trackTintList = ColorStateList.valueOf(
+            if (isFullscreen) accentColor else 0x38F2F4F3
+        )
+        binding.tvSettingProgressValue.text = state.theme.progressStyle.labelEs
+        binding.tvSettingAccentValue.text = state.theme.accent.label
+        binding.viewSettingAccentDot.backgroundTintList = accentTint
+
+        isSyncingSettingsUi = false
     }
 
     private fun applyArtworkDisplayStyle(style: ArtworkDisplayStyle) {
         if (lastAppliedArtworkStyle == style) return
         lastAppliedArtworkStyle = style
-        val lp = binding.artworkStage.layoutParams as? ConstraintLayout.LayoutParams ?: return
-        lp.matchConstraintPercentHeight = when (style) {
-            ArtworkDisplayStyle.PHOTO_AMBIENT -> 0.56f
-            ArtworkDisplayStyle.EXPANDED_75_FADE -> 0.75f
+        when (style) {
+            ArtworkDisplayStyle.PHOTO_AMBIENT -> {
+                binding.cardCenterArtwork.visibility = View.VISIBLE
+                binding.artworkStage.visibility = View.GONE
+            }
+            ArtworkDisplayStyle.EXPANDED_75_FADE -> {
+                binding.cardCenterArtwork.visibility = View.GONE
+                binding.artworkStage.visibility = View.VISIBLE
+                val lp = binding.artworkStage.layoutParams as? ConstraintLayout.LayoutParams
+                if (lp != null) {
+                    lp.matchConstraintPercentHeight = 0.75f
+                    binding.artworkStage.layoutParams = lp
+                }
+            }
         }
-        binding.artworkStage.layoutParams = lp
+    }
+
+    private fun renderCollectionDetail(detail: CollectionDetailState?) {
+        collapseBackCallback.isEnabled =
+            viewModel.uiState.value.isPlayerExpanded || detail != null || currentHomeTab != 0
+
+        val overlay = binding.collectionDetailOverlay
+        if (detail == null) {
+            if (overlay.visibility == View.VISIBLE) {
+                overlay.visibility = View.GONE
+                binding.collectionMorphingLoader.setLoading(false)
+            }
+            return
+        }
+
+        if (overlay.visibility != View.VISIBLE) {
+            overlay.alpha = 0f
+            overlay.visibility = View.VISIBLE
+            overlay.animate()
+                .alpha(1f)
+                .setDuration(220L)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        }
+
+        binding.tvCollectionTitle.text = detail.title
+        binding.tvCollectionSubtitle.text = listOf(detail.badge, detail.subtitle)
+            .filter { it.isNotBlank() }
+            .joinToString(" · ")
+
+        binding.ivCollectionHeroArt.load(detail.artworkUri) {
+            crossfade(220)
+            placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
+            error(R.drawable.artwork_vixy_placeholder_1796229770135)
+        }
+
+        binding.collectionLoadingContainer.visibility = if (detail.isLoading) View.VISIBLE else View.GONE
+        binding.collectionMorphingLoader.setLoading(detail.isLoading)
+
+        if (!detail.isLoading && !detail.errorMessage.isNullOrBlank()) {
+            binding.tvCollectionError.visibility = View.VISIBLE
+            binding.tvCollectionError.text = detail.errorMessage
+            binding.rvCollectionTracks.visibility = View.GONE
+        } else if (!detail.isLoading) {
+            binding.tvCollectionError.visibility = View.GONE
+            binding.rvCollectionTracks.visibility = View.VISIBLE
+            collectionTracksAdapter.submitList(detail.tracks)
+        } else {
+            binding.tvCollectionError.visibility = View.GONE
+            binding.rvCollectionTracks.visibility = View.GONE
+        }
     }
 
     private fun applyDynamicAmbientColor(@ColorInt targetBaseColor: Int) {
@@ -1097,7 +1255,8 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun applyPlayerExpansionState(expanded: Boolean) {
-        collapseBackCallback.isEnabled = expanded || currentHomeTab != 0
+        collapseBackCallback.isEnabled =
+            expanded || viewModel.collectionDetail.value != null || currentHomeTab != 0
         if (renderedExpandedState == expanded) return
 
         val isInitialRender = renderedExpandedState == null

@@ -1,33 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Veyra Team Industrial High-Contrast Dark Palette -->
-    <color name="vixy_pure_black">#000000</color>
-    <color name="vixy_carbon_surface">#0B0B0E</color>
-    <color name="vixy_elevated_surface">#141419</color>
-    <color name="vixy_hairline_border">#24242C</color>
+    <!-- Vixy Obsidian & Burgundy Palette (#0A0908 · #49111C · #F2F4F3) -->
+    <color name="vixy_pure_black">#0A0908</color>
+    <color name="vixy_carbon_surface">#141112</color>
+    <color name="vixy_elevated_surface">#1C1617</color>
+    <color name="vixy_hairline_border">#282022</color>
 
-    <color name="vixy_text_primary">#F5F5F7</color>
-    <color name="vixy_text_secondary">#9898A2</color>
-    <color name="vixy_text_muted">#5C5C66</color>
+    <color name="vixy_burgundy_deep">#49111C</color>
+    <color name="vixy_burgundy_mid">#681928</color>
+    <color name="vixy_burgundy_bright">#A32D44</color>
 
-    <!-- Configurable Veyra Accents -->
-    <color name="veyra_accent_signal_red">#FF2D20</color>
+    <color name="vixy_text_primary">#F2F4F3</color>
+    <color name="vixy_text_secondary">#B5B0AE</color>
+    <color name="vixy_text_muted">#787270</color>
+
+    <!-- Configurable Veyra Accents (Default: Burgundy) -->
+    <color name="veyra_accent_signal_red">#A32D44</color>
     <color name="veyra_accent_amber_pulse">#FFB000</color>
     <color name="veyra_accent_acid_lime">#C6FF00</color>
     <color name="veyra_accent_ice_cyan">#00E5FF</color>
-    <color name="veyra_accent_mono_white">#F5F5F7</color>
+    <color name="veyra_accent_mono_white">#F2F4F3</color>
 
-    <color name="vixy_track_inactive">#2A2A34</color>
-    <color name="vixy_track_buffer">#4D4D5C</color>
+    <color name="vixy_track_inactive">#302729</color>
+    <color name="vixy_track_buffer">#573E44</color>
 
-    <!-- Soft Home Surface & Square Card Tokens -->
-    <color name="vixy_soft_card_surface">#13131A</color>
-    <color name="vixy_soft_card_elevated">#1A1A23</color>
-    <color name="vixy_soft_pill_fill">#20202B</color>
-    <color name="vixy_soft_border">#18FFFFFF</color>
-    <color name="vixy_soft_chip_unchecked">#14141C</color>
-    <color name="vixy_soft_chip_checked">#262635</color>
-    <color name="vixy_soft_glow_top">#241C1E2B</color>
-    <color name="vixy_scrim_mid">#5209090D</color>
-    <color name="vixy_scrim_bottom">#EB08080C</color>
+    <!-- Soft Surface & Card Tokens -->
+    <color name="vixy_soft_card_surface">#151213</color>
+    <color name="vixy_soft_card_elevated">#1E181A</color>
+    <color name="vixy_soft_pill_fill">#28181C</color>
+    <color name="vixy_soft_border">#1EF2F4F3</color>
+    <color name="vixy_soft_chip_unchecked">#171314</color>
+    <color name="vixy_soft_chip_checked">#49111C</color>
+    <color name="vixy_soft_glow_top">#A849111C</color>
+    <color name="vixy_scrim_mid">#580A0908</color>
+    <color name="vixy_scrim_bottom">#F20A0908</color>
 </resources>

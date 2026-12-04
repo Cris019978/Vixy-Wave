@@ -7,9 +7,12 @@ import com.example.data.model.RemoteSearchFilter
 import com.example.data.model.ResolvedAudioStream
 import com.example.data.model.Track
 import com.example.data.source.YoutubeOpenSourceProvider
+import com.example.data.source.innertube.AudioStreamResolver
+import com.example.data.source.innertube.InnerTubeStreamResolver
 import com.example.data.source.innertube.YouTubeMusicInnerTubeClient
 import com.example.playback.PlaybackStateSnapshot
 import com.example.theme.ArtworkDisplayStyle
+import com.example.theme.ProgressVisualStyle
 import com.example.theme.VeyraDisplayMode
 import com.example.theme.VeyraThemeState
 import com.example.theme.VeyraTimeFormatter
@@ -525,5 +528,45 @@ class ExampleUnitTest {
         val catalog = provider.parseMusicSearchCatalog(searchMissingThumb, "abrazame")
         assertEquals(1, catalog.songs.size)
         assertEquals("https://i.ytimg.com/vi/vidFallBack1/hqdefault.jpg", catalog.songs.first().artworkUri)
+    }
+
+    @Test
+    fun `innertube catalog client delegates playback streams to decoupled AudioStreamResolver`() {
+        var invokedWithExcluded: Set<String>? = null
+        val stubResolver = object : AudioStreamResolver {
+            override fun resolveStream(
+                videoId: String,
+                trackId: String,
+                excludedUrls: Set<String>
+            ): ResolvedAudioStream {
+                invokedWithExcluded = excludedUrls
+                return ResolvedAudioStream(
+                    trackId = trackId,
+                    streamUrl = "https://stream.example.com/$videoId.webm",
+                    codec = "OPUS",
+                    bitrateKbps = 136,
+                    sampleRateHz = 48000
+                )
+            }
+        }
+        val catalogClient = YouTubeMusicInnerTubeClient(streamResolver = stubResolver)
+        val resolved = catalogClient.resolveAudioStream(
+            videoId = "abc123",
+            trackId = "yt_abc123",
+            excludedUrls = setOf("https://blocked.example.com/old.m4a")
+        )
+        assertEquals("https://stream.example.com/abc123.webm", resolved.streamUrl)
+        assertEquals(setOf("https://blocked.example.com/old.m4a"), invokedWithExcluded)
+    }
+
+    @Test
+    fun `stream resolver configures multi-profile fallback with native mobile header isolation`() {
+        val clients = InnerTubeStreamResolver.PLAYER_CLIENTS
+        assertTrue(clients.size >= 4)
+        assertEquals("ANDROID_VR", clients.first().clientName)
+        assertTrue(clients.first().isNativeMobile)
+        assertTrue(clients.any { it.clientName == "IOS" && it.isNativeMobile })
+        assertTrue(clients.any { it.clientName == "TVHTML5" && !it.isNativeMobile })
+        assertEquals(ProgressVisualStyle.ORGANIC_WAVE, VeyraThemeState().progressStyle)
     }
 }

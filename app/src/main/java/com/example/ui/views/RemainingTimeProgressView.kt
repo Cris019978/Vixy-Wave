@@ -4,8 +4,8 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
@@ -16,15 +16,17 @@ import androidx.core.content.withStyledAttributes
 import com.example.R
 import com.example.theme.ProgressVisualStyle
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
  * Interactive native Custom View showing track progress, buffered cache progress,
  * and remaining track fraction across multiple Veyra Team visual styles:
- * - MINIMAL_LINE: Precision Nothing-inspired hairline + animated scrubber thumb
+ * - ORGANIC_WAVE (default): Symmetric acoustic bar waveform (matching Screen 3) + precision scrubber track
+ * - MINIMAL_LINE: Precision clean hairline + animated scrubber thumb
  * - DOT_MATRIX: Discrete LED dot-matrix acoustic bar
- * - ORGANIC_WAVE: Material You fluid waveform for played portion + flat remaining line
  */
 class RemainingTimeProgressView @JvmOverloads constructor(
     context: Context,
@@ -42,7 +44,7 @@ class RemainingTimeProgressView @JvmOverloads constructor(
     private var accentColor: Int = ContextCompat.getColor(context, R.color.veyra_accent_signal_red)
     private var inactiveTrackColor: Int = ContextCompat.getColor(context, R.color.vixy_track_inactive)
     private var bufferTrackColor: Int = ContextCompat.getColor(context, R.color.vixy_track_buffer)
-    private var visualStyle: ProgressVisualStyle = ProgressVisualStyle.MINIMAL_LINE
+    private var visualStyle: ProgressVisualStyle = ProgressVisualStyle.ORGANIC_WAVE
 
     private var durationMs: Long = 0L
     private var positionMs: Long = 0L
@@ -59,19 +61,25 @@ class RemainingTimeProgressView @JvmOverloads constructor(
     private val inactivePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
-        strokeWidth = 3f * density
+        strokeWidth = 2.6f * density
     }
 
     private val bufferPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
-        strokeWidth = 3f * density
+        strokeWidth = 2.6f * density
     }
 
     private val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
-        strokeWidth = 3.5f * density
+        strokeWidth = 3.2f * density
+    }
+
+    private val waveBarPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeWidth = 2.4f * density
     }
 
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -82,10 +90,8 @@ class RemainingTimeProgressView @JvmOverloads constructor(
         style = Paint.Style.FILL
     }
 
-    private val wavePath = Path()
-
     private val waveAnimator = ValueAnimator.ofFloat(0f, (2.0 * PI).toFloat()).apply {
-        duration = 1800L
+        duration = 2000L
         repeatCount = ValueAnimator.INFINITE
         repeatMode = ValueAnimator.RESTART
         interpolator = LinearInterpolator()
@@ -102,11 +108,11 @@ class RemainingTimeProgressView @JvmOverloads constructor(
             accentColor = getColor(R.styleable.RemainingTimeProgressView_vixyProgressAccentColor, accentColor)
             inactiveTrackColor = getColor(R.styleable.RemainingTimeProgressView_vixyProgressTrackColor, inactiveTrackColor)
             bufferTrackColor = getColor(R.styleable.RemainingTimeProgressView_vixyProgressBufferColor, bufferTrackColor)
-            val styleIdx = getInt(R.styleable.RemainingTimeProgressView_vixyProgressStyle, 0)
+            val styleIdx = getInt(R.styleable.RemainingTimeProgressView_vixyProgressStyle, 2)
             visualStyle = when (styleIdx) {
+                0 -> ProgressVisualStyle.MINIMAL_LINE
                 1 -> ProgressVisualStyle.DOT_MATRIX
-                2 -> ProgressVisualStyle.ORGANIC_WAVE
-                else -> ProgressVisualStyle.MINIMAL_LINE
+                else -> ProgressVisualStyle.ORGANIC_WAVE
             }
         }
         applyColors()
@@ -157,8 +163,8 @@ class RemainingTimeProgressView @JvmOverloads constructor(
     private fun applyColors() {
         inactivePaint.color = inactiveTrackColor
         bufferPaint.color = bufferTrackColor
-        activePaint.color = accentColor
-        thumbPaint.color = accentColor
+        activePaint.color = 0xFFF2F4F3.toInt()
+        thumbPaint.color = 0xFFF2F4F3.toInt()
     }
 
     private fun syncWaveAnimator() {
@@ -183,7 +189,7 @@ class RemainingTimeProgressView @JvmOverloads constructor(
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val minHeightPx = (48f * density).roundToInt()
+        val minHeightPx = (56f * density).roundToInt()
         val desiredHeight = resolveSize(minHeightPx, heightMeasureSpec)
         val desiredWidth = MeasureSpec.getSize(widthMeasureSpec)
         setMeasuredDimension(desiredWidth, desiredHeight.coerceAtLeast(minHeightPx))
@@ -249,7 +255,6 @@ class RemainingTimeProgressView @JvmOverloads constructor(
         val startX = paddingLeft + 10f * density
         val endX = (width - paddingRight - 10f * density).coerceAtLeast(startX + 1f)
         val trackWidth = endX - startX
-        val cy = height * 0.5f
 
         val progressFraction = if (isDragging) {
             dragFraction
@@ -268,15 +273,71 @@ class RemainingTimeProgressView @JvmOverloads constructor(
         val activeX = startX + trackWidth * progressFraction
         val bufferX = startX + trackWidth * bufferFraction
 
-        when (visualStyle) {
-            ProgressVisualStyle.MINIMAL_LINE -> drawMinimalLine(canvas, startX, endX, cy, activeX, bufferX)
-            ProgressVisualStyle.DOT_MATRIX -> drawDotMatrix(canvas, startX, endX, cy, activeX, bufferX)
-            ProgressVisualStyle.ORGANIC_WAVE -> drawOrganicWave(canvas, startX, endX, cy, activeX, bufferX)
+        val scrubberCy = if (visualStyle == ProgressVisualStyle.ORGANIC_WAVE) {
+            height * 0.80f
+        } else {
+            height * 0.50f
         }
 
-        // Precision scrubber handle
-        val thumbRadius = (5.5f * density) * thumbScale
-        canvas.drawCircle(activeX, cy, thumbRadius, thumbPaint)
+        when (visualStyle) {
+            ProgressVisualStyle.MINIMAL_LINE -> {
+                activePaint.color = accentColor
+                thumbPaint.color = accentColor
+                drawMinimalLine(canvas, startX, endX, scrubberCy, activeX, bufferX)
+            }
+            ProgressVisualStyle.DOT_MATRIX -> {
+                thumbPaint.color = accentColor
+                drawDotMatrix(canvas, startX, endX, scrubberCy, activeX, bufferX)
+            }
+            ProgressVisualStyle.ORGANIC_WAVE -> {
+                activePaint.color = 0xFFF2F4F3.toInt()
+                thumbPaint.color = 0xFFF2F4F3.toInt()
+                drawSymmetricWaveformBars(canvas, startX, endX, activeX)
+                drawMinimalLine(canvas, startX, endX, scrubberCy, activeX, bufferX)
+            }
+        }
+
+        val thumbRadius = (4.8f * density) * thumbScale
+        canvas.drawCircle(activeX, scrubberCy, thumbRadius, thumbPaint)
+    }
+
+    private fun drawSymmetricWaveformBars(
+        canvas: Canvas,
+        startX: Float,
+        endX: Float,
+        activeX: Float
+    ) {
+        val waveCenterY = height * 0.34f
+        val maxHalfHeight = (height * 0.27f).coerceAtLeast(10f * density)
+        val barSpacing = 5.2f * density
+        val totalBars = ((endX - startX) / barSpacing).toInt().coerceAtLeast(12)
+        val playedWarm = 0xFFD65A6E.toInt()
+        val unplayedDim = 0x4CF2F4F3
+
+        for (i in 0 until totalBars) {
+            val bx = startX + i * barSpacing + barSpacing * 0.5f
+            if (bx > endX) break
+            val norm = i.toFloat() / totalBars.toFloat()
+            // Multi-harmonic acoustic envelope matching Screen 3 waveform silhouette
+            val baseEnv = (0.28f +
+                0.36f * abs(sin(norm * 19f + 0.5f)) +
+                0.24f * abs(cos(norm * 33f + 1.3f)) +
+                0.18f * abs(sin(norm * 53f))).coerceIn(0.16f, 1.0f)
+            val motion = if (isPlaying) {
+                (0.84f + 0.24f * sin(wavePhase * 2f + i * 0.65f))
+            } else {
+                1.0f
+            }
+            val barHalfH = (maxHalfHeight * baseEnv * motion).coerceAtLeast(2.2f * density)
+
+            val isPlayed = bx <= activeX
+            waveBarPaint.color = if (isPlayed) {
+                blendColors(accentColor, playedWarm, norm)
+            } else {
+                unplayedDim
+            }
+            canvas.drawLine(bx, waveCenterY - barHalfH, bx, waveCenterY + barHalfH, waveBarPaint)
+        }
     }
 
     private fun drawMinimalLine(
@@ -287,9 +348,9 @@ class RemainingTimeProgressView @JvmOverloads constructor(
         activeX: Float,
         bufferX: Float
     ) {
-        inactivePaint.strokeWidth = 2.5f * density
-        bufferPaint.strokeWidth = 2.5f * density
-        activePaint.strokeWidth = 3.5f * density
+        inactivePaint.strokeWidth = 2.2f * density
+        bufferPaint.strokeWidth = 2.2f * density
+        activePaint.strokeWidth = 3.0f * density
 
         canvas.drawLine(startX, cy, endX, cy, inactivePaint)
         if (bufferX > activeX) {
@@ -322,40 +383,14 @@ class RemainingTimeProgressView @JvmOverloads constructor(
         }
     }
 
-    private fun drawOrganicWave(
-        canvas: Canvas,
-        startX: Float,
-        endX: Float,
-        cy: Float,
-        activeX: Float,
-        bufferX: Float
-    ) {
-        inactivePaint.strokeWidth = 2f * density
-        bufferPaint.strokeWidth = 2f * density
-        activePaint.strokeWidth = 3f * density
-
-        // Flat remaining track
-        if (endX > activeX) {
-            canvas.drawLine(activeX, cy, endX, cy, inactivePaint)
-        }
-        if (bufferX > activeX) {
-            canvas.drawLine(activeX, cy, bufferX, cy, bufferPaint)
-        }
-
-        // Organic sinusoidal wave for played portion
-        if (activeX > startX + 2f) {
-            wavePath.reset()
-            val amplitude = 4.5f * density
-            val wavelength = 24f * density
-            val step = 3f * density
-            var x = startX
-            wavePath.moveTo(x, cy + amplitude * sin((x / wavelength) * (2f * PI.toFloat()) - wavePhase))
-            while (x < activeX) {
-                x = (x + step).coerceAtMost(activeX)
-                val y = cy + amplitude * sin((x / wavelength) * (2f * PI.toFloat()) - wavePhase)
-                wavePath.lineTo(x, y)
-            }
-            canvas.drawPath(wavePath, activePaint)
-        }
+    private fun blendColors(@ColorInt a: Int, @ColorInt b: Int, t: Float): Int {
+        val k = t.coerceIn(0f, 1f)
+        val inv = 1f - k
+        return Color.argb(
+            245,
+            (Color.red(a) * inv + Color.red(b) * k).toInt().coerceIn(0, 255),
+            (Color.green(a) * inv + Color.green(b) * k).toInt().coerceIn(0, 255),
+            (Color.blue(a) * inv + Color.blue(b) * k).toInt().coerceIn(0, 255)
+        )
     }
 }
