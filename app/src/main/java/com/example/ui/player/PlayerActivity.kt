@@ -2,6 +2,7 @@ package com.example.ui.player
 
 import android.Manifest
 import android.animation.ValueAnimator
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.RenderEffect
@@ -11,11 +12,13 @@ import android.os.Build
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
+import android.text.format.Formatter
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.PathInterpolator
 import android.view.inputmethod.EditorInfo
-import android.text.format.Formatter
+import android.widget.SeekBar
+import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -45,8 +48,11 @@ import com.example.data.model.RemoteSearchFilter
 import com.example.data.model.SearchResultPage
 import com.example.data.model.Track
 import com.example.data.repository.RecommendationTopic
+import com.example.data.source.YoutubeOpenSourceProvider
 import com.example.databinding.ActivityPlayerBinding
+import com.example.databinding.BottomSheetAudioEffectsBinding
 import com.example.databinding.BottomSheetQueueBinding
+import com.example.databinding.BottomSheetTrackOptionsBinding
 import com.example.playback.CacheManager
 import com.example.theme.ArtworkDisplayStyle
 import com.example.theme.ProgressVisualStyle
@@ -55,11 +61,13 @@ import com.example.theme.VeyraDisplayMode
 import com.example.theme.VeyraSurfaceMode
 import com.example.theme.VeyraThemeResolver
 import com.example.theme.VeyraTimeFormatter
+import com.example.ui.views.ArtworkAmbientPalette
 import com.example.ui.views.ArtworkColorExtractor
 import com.example.ui.views.RemainingTimeProgressView
 import com.example.ui.views.SoftBlurTransformation
 import com.example.ui.views.TopDragHandleLayout
 import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.launch
 
@@ -81,20 +89,24 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var collectionTracksAdapter: CollectionTracksAdapter
 
     private var queueAdapter: QueueAdapter? = null
+    private var activeQueueSheetSubtitle: TextView? = null
+    private var queueOriginalIndices: List<Int> = emptyList()
     private var isScrubbingLocally = false
     private var renderedExpandedState: Boolean? = null
     private var lastLoadedArtworkKey: String? = null
+    private var lastLoadedNextArtworkKey: String? = null
     private var currentHomeTab: Int = 0
     private var currentLibraryFilter: Int = 0
     private var librarySortMode: Int = 0 // 0=Fecha añadida, 1=Más escuchadas, 2=Título A-Z
     private var isLibraryGridVisible: Boolean = true
+    private var isLyricsVisible: Boolean = false
+    private var lastLyricsTrackId: String? = null
     private var isSyncingSettingsUi = false
     private var lastAppliedDisplayMode: VeyraDisplayMode? = null
     private var lastAppliedArtworkStyle: ArtworkDisplayStyle? = null
     private var isBottomNavVisible: Boolean = true
     private var scrollDeltaAccumulator: Int = 0
-    @ColorInt
-    private var currentAmbientColor: Int = 0xFF1B0D11.toInt()
+    private var currentAmbientPalette: ArtworkAmbientPalette = ArtworkColorExtractor.DEFAULT_PALETTE
     private var ambientColorAnimator: ValueAnimator? = null
     private val blurTransformation = SoftBlurTransformation()
 
@@ -107,6 +119,7 @@ class PlayerActivity : AppCompatActivity() {
     private val collapseBackCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             when {
+                isLyricsVisible -> setLyricsOverlayVisible(false)
                 viewModel.uiState.value.isPlayerExpanded -> viewModel.collapsePlayer()
                 viewModel.collectionDetail.value != null -> viewModel.closeCollectionDetail()
                 currentHomeTab != 0 -> selectHomeTab(0, syncNavBar = true)
@@ -123,7 +136,7 @@ class PlayerActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, collapseBackCallback)
 
         applyEdgeToEdgeInsets()
-        applyAmbientGradientDrawable(currentAmbientColor)
+        applyAmbientGradientDrawable(currentAmbientPalette)
         setupBlurredBackdrop()
         setupHomeLists()
         setupControls()
@@ -505,10 +518,13 @@ class PlayerActivity : AppCompatActivity() {
             }
         })
         binding.btnGrantAudioPermission.setOnClickListener { requestOrScanLocalAudio() }
-        binding.btnOpenQueue.setOnClickListener { showQueueBottomSheet() }
         binding.btnBottomQueue.setOnClickListener { showQueueBottomSheet() }
+        binding.btnNextTrackPill.setOnClickListener { showQueueBottomSheet() }
         binding.btnPlayerFavorite.setOnClickListener { viewModel.toggleFavoriteCurrentTrack() }
-        binding.btnPlayerMore.setOnClickListener { showPlayerMoreMenu(it) }
+        binding.btnPlayerMore.setOnClickListener { showTrackOptionsSheet() }
+        binding.btnLyricsToggle.setOnClickListener { setLyricsOverlayVisible(!isLyricsVisible) }
+        binding.btnCloseLyrics.setOnClickListener { setLyricsOverlayVisible(false) }
+        binding.btnAudioEffects.setOnClickListener { showAudioEffectsSheet() }
 
         // Full player transport
         binding.btnPlayPause.setOnClickListener { viewModel.togglePlayPause() }
@@ -615,44 +631,62 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun showPlayerMoreMenu(anchor: View) {
-        val currentTrack = viewModel.uiState.value.currentTrack
-        val popup = PopupMenu(this, anchor)
-        if (currentTrack != null && currentTrack.artist.isNotBlank()) {
-            popup.menu.add(0, 1, 0, getString(R.string.player_option_search_artist))
+    private fun setLyricsOverlayVisible(visible: Boolean) {
+        if (isLyricsVisible == visible) return
+        isLyricsVisible = visible
+
+        binding.headerDefaultGroup.visibility = if (visible) View.GONE else View.VISIBLE
+        binding.headerLyricsMiniTrack.visibility = if (visible) View.VISIBLE else View.GONE
+        binding.playerLyricsContainer.visibility = if (visible) View.VISIBLE else View.GONE
+        binding.metadataSection.visibility = if (visible) View.GONE else View.VISIBLE
+
+        syncArtworkVisibilityForMode(viewModel.uiState.value.theme.artworkStyle)
+
+        val state = viewModel.uiState.value
+        val palette = VeyraThemeResolver.resolve(this, state.theme)
+        binding.btnLyricsToggle.imageTintList = ColorStateList.valueOf(
+            if (visible) palette.accent else Color.WHITE
+        )
+
+        if (visible) {
+            lastLyricsTrackId = state.currentTrack?.id
+            viewModel.loadLyricsForCurrentTrack()
         }
-        popup.menu.add(0, 2, 1, getString(R.string.player_option_open_queue))
-        popup.menu.add(0, 3, 2, getString(R.string.player_option_display_mode))
-        popup.setOnMenuItemClickListener { item ->
-            when (item.itemId) {
-                1 -> {
-                    val artist = currentTrack?.artist.orEmpty()
-                    if (artist.isNotBlank()) {
-                        viewModel.collapsePlayer()
-                        selectHomeTab(2, syncNavBar = true)
-                        binding.etInlineSearchQuery.setText(artist)
-                        viewModel.submitSearchImmediate(artist)
-                    }
-                    true
-                }
-                2 -> {
-                    showQueueBottomSheet()
-                    true
-                }
-                3 -> {
-                    val currentMode = viewModel.uiState.value.theme.displayMode
-                    val nextMode = if (currentMode == VeyraDisplayMode.FULLSCREEN) {
-                        VeyraDisplayMode.NORMAL
-                    } else {
-                        VeyraDisplayMode.FULLSCREEN
-                    }
-                    viewModel.setDisplayMode(nextMode)
-                    true
-                }
-                else -> false
+    }
+
+    private fun renderLyricsState(lyricsState: LyricsLoadState) {
+        when (lyricsState) {
+            LyricsLoadState.Idle -> {
+                binding.lyricsMorphingLoader.visibility = View.GONE
+                binding.lyricsMorphingLoader.setLoading(false)
+                binding.lyricsScrollView.visibility = View.GONE
+                binding.tvLyricsEmpty.visibility = View.GONE
+            }
+            LyricsLoadState.Loading -> {
+                binding.lyricsMorphingLoader.visibility = View.VISIBLE
+                binding.lyricsMorphingLoader.setLoading(true)
+                binding.lyricsScrollView.visibility = View.GONE
+                binding.tvLyricsEmpty.visibility = View.GONE
+            }
+            is LyricsLoadState.Loaded -> {
+                binding.lyricsMorphingLoader.visibility = View.GONE
+                binding.lyricsMorphingLoader.setLoading(false)
+                binding.tvLyricsEmpty.visibility = View.GONE
+                binding.lyricsScrollView.visibility = View.VISIBLE
+                val bodyText = lyricsState.lyrics.plainLyrics
+                    ?.takeIf { it.isNotBlank() }
+                    ?: lyricsState.lyrics.syncedLines.joinToString("\n\n") { it.text }
+                binding.tvLyricsBody.text = bodyText
+                binding.lyricsScrollView.scrollTo(0, 0)
+            }
+            is LyricsLoadState.Empty -> {
+                binding.lyricsMorphingLoader.visibility = View.GONE
+                binding.lyricsMorphingLoader.setLoading(false)
+                binding.lyricsScrollView.visibility = View.GONE
+                binding.tvLyricsEmpty.visibility = View.VISIBLE
+                binding.tvLyricsEmpty.text = lyricsState.reason
             }
         }
-        popup.show()
     }
 
     private fun showProgressStyleMenu(anchor: View) {
@@ -825,6 +859,11 @@ class PlayerActivity : AppCompatActivity() {
                     }
                 }
                 launch {
+                    viewModel.lyricsState.collect { lyrics ->
+                        renderLyricsState(lyrics)
+                    }
+                }
+                launch {
                     viewModel.events.collect { message ->
                         Snackbar.make(binding.root, message, Snackbar.LENGTH_SHORT).show()
                     }
@@ -853,6 +892,7 @@ class PlayerActivity : AppCompatActivity() {
         binding.recMorphingLoader.setAccentColor(palette.accent)
         binding.inlineSearchMorphingLoader.setAccentColor(palette.accent)
         binding.collectionMorphingLoader.setAccentColor(palette.accent)
+        binding.lyricsMorphingLoader.setAccentColor(palette.accent)
         binding.btnInlineSearchRetry.setTextColor(palette.accent)
         binding.floatingNavBar.setAccentColor(palette.deepAccent)
         binding.remainingTimeProgressView.setVisualStyle(state.theme.progressStyle)
@@ -932,10 +972,41 @@ class PlayerActivity : AppCompatActivity() {
         val positionMs = state.playback.positionMs.coerceAtMost(durationMs.coerceAtLeast(0L))
         val remainingStr = VeyraTimeFormatter.formatRemaining(positionMs, durationMs)
 
+        // Header queue count badge + Next track pill
+        val queueSize = state.activeQueueTracks.size.coerceAtLeast(if (track != null) 1 else 0)
+        binding.tvHeaderQueueCount.text = queueSize.toString()
+        binding.tvHeaderQueueCount.visibility = if (queueSize > 0) View.VISIBLE else View.GONE
+
+        val nextUp = state.nextTrack
+        binding.tvNextTrackLabel.text = if (nextUp != null) {
+            getString(R.string.player_next_prefix, nextUp.title)
+        } else {
+            getString(R.string.player_next_end)
+        }
+        val nextArtKey = nextUp?.artworkUri ?: "__empty_next__"
+        if (lastLoadedNextArtworkKey != nextArtKey) {
+            lastLoadedNextArtworkKey = nextArtKey
+            binding.ivNextThumb.load(nextUp?.parsedArtworkUri()) {
+                crossfade(160)
+                placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
+                error(R.drawable.artwork_vixy_placeholder_1796229770135)
+            }
+        }
+
+        binding.btnLyricsToggle.imageTintList = ColorStateList.valueOf(
+            if (isLyricsVisible) palette.accent else Color.WHITE
+        )
+        val hasAudioFxBoost = state.playback.playbackSpeed != 1.0f || state.playback.eqPresetIndex != 0
+        binding.btnAudioEffects.imageTintList = ColorStateList.valueOf(
+            if (hasAudioFxBoost) palette.accent else Color.WHITE
+        )
+
         if (track != null) {
             binding.miniPlayerBar.visibility = View.VISIBLE
             binding.tvTrackTitle.text = track.title
             binding.tvTrackArtist.text = track.artist
+            binding.tvLyricsHeaderTitle.text = track.title
+            binding.tvLyricsHeaderArtist.text = track.artist
             binding.tvTechnicalMeta.text = track.technicalOriginLabel()
             binding.tvTechnicalRate.text = track.technicalQualityLabel()
             binding.tvPlayingFromLabel.text = when {
@@ -952,8 +1023,18 @@ class PlayerActivity : AppCompatActivity() {
                 if (track.isFavorite) palette.accent else Color.WHITE
             )
 
+            val isAvailableOffline = track.sourceType == AudioSourceType.LOCAL || track.isCachedOffline
+            binding.ivCachedStatus.imageTintList = ColorStateList.valueOf(
+                if (isAvailableOffline) palette.accent else 0x7AF2F4F3
+            )
+
             binding.tvMiniTitle.text = track.title
             binding.tvMiniSubtitle.text = "${track.artist} · $remainingStr"
+
+            if (isLyricsVisible && lastLyricsTrackId != track.id) {
+                lastLyricsTrackId = track.id
+                viewModel.loadLyricsForCurrentTrack()
+            }
 
             val artKey = track.artworkUri ?: "__placeholder__"
             if (lastLoadedArtworkKey != artKey) {
@@ -964,6 +1045,11 @@ class PlayerActivity : AppCompatActivity() {
                     placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
                     error(R.drawable.artwork_vixy_placeholder_1796229770135)
                 }
+                binding.ivLyricsHeaderArt.load(artUri) {
+                    crossfade(180)
+                    placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
+                    error(R.drawable.artwork_vixy_placeholder_1796229770135)
+                }
                 binding.ivAlbumArtwork.load(artUri) {
                     crossfade(240)
                     allowHardware(false)
@@ -971,11 +1057,11 @@ class PlayerActivity : AppCompatActivity() {
                     error(R.drawable.artwork_vixy_placeholder_1796229770135)
                     listener(
                         onSuccess = { _, result ->
-                            val ambient = ArtworkColorExtractor.extractAmbientBase(result.drawable)
-                            applyDynamicAmbientColor(ambient)
+                            val extracted = ArtworkColorExtractor.extractAmbientPalette(result.drawable)
+                            applyDynamicAmbientPalette(extracted)
                         },
                         onError = { _, _ ->
-                            applyDynamicAmbientColor(0xFF1B0D11.toInt())
+                            applyDynamicAmbientPalette(ArtworkColorExtractor.DEFAULT_PALETTE)
                         }
                     )
                 }
@@ -995,20 +1081,24 @@ class PlayerActivity : AppCompatActivity() {
             binding.miniPlayerBar.visibility = View.GONE
             binding.tvTrackTitle.text = getString(R.string.empty_track_title)
             binding.tvTrackArtist.text = getString(R.string.empty_track_artist)
+            binding.tvLyricsHeaderTitle.text = getString(R.string.empty_track_title)
+            binding.tvLyricsHeaderArtist.text = ""
             binding.tvTechnicalMeta.text = getString(R.string.empty_tech_specs)
             binding.tvTechnicalRate.text = ""
             binding.tvPlayingFromLabel.text = getString(R.string.player_playing_from_local)
             binding.btnPlayerFavorite.isEnabled = false
             binding.btnPlayerFavorite.setImageResource(R.drawable.ic_star_outline)
             binding.btnPlayerFavorite.imageTintList = ColorStateList.valueOf(0x66FFFFFF)
+            binding.ivCachedStatus.imageTintList = ColorStateList.valueOf(0x55FFFFFF)
             if (lastLoadedArtworkKey != "__empty__") {
                 lastLoadedArtworkKey = "__empty__"
                 binding.ivCenterArtwork.setImageResource(R.drawable.artwork_vixy_placeholder_1796229770135)
                 binding.ivAlbumArtwork.setImageResource(R.drawable.artwork_vixy_placeholder_1796229770135)
+                binding.ivLyricsHeaderArt.setImageResource(R.drawable.artwork_vixy_placeholder_1796229770135)
                 binding.ivPlayerBlurredBg.load(R.drawable.artwork_vixy_placeholder_1796229770135) {
                     transformations(blurTransformation)
                 }
-                applyDynamicAmbientColor(0xFF1B0D11.toInt())
+                applyDynamicAmbientPalette(ArtworkColorExtractor.DEFAULT_PALETTE)
             }
         }
 
@@ -1060,10 +1150,13 @@ class PlayerActivity : AppCompatActivity() {
             binding.tvRemainingTime.text = remainingStr
         }
 
-        // Sync open queue sheet
+        // Sync open queue sheet with live active queue ordered current -> upcoming
         queueAdapter?.let { adapter ->
-            adapter.submitList(state.filteredTracks)
+            val ordered = buildOrderedQueueDisplay(state)
+            queueOriginalIndices = ordered.map { it.index }
+            adapter.submitList(ordered.map { it.value })
             adapter.updateSelection(track?.id, palette.accent)
+            activeQueueSheetSubtitle?.text = buildQueueSubtitle(state, ordered.size)
         }
     }
 
@@ -1118,14 +1211,22 @@ class PlayerActivity : AppCompatActivity() {
     private fun applyArtworkDisplayStyle(style: ArtworkDisplayStyle) {
         if (lastAppliedArtworkStyle == style) return
         lastAppliedArtworkStyle = style
+        syncArtworkVisibilityForMode(style)
+    }
+
+    private fun syncArtworkVisibilityForMode(style: ArtworkDisplayStyle) {
         when (style) {
             ArtworkDisplayStyle.PHOTO_AMBIENT -> {
-                binding.cardCenterArtwork.visibility = View.VISIBLE
+                binding.cardCenterArtwork.visibility = if (isLyricsVisible) View.GONE else View.VISIBLE
                 binding.artworkStage.visibility = View.GONE
+                binding.viewPlayerBlurScrim.visibility = View.VISIBLE
             }
             ArtworkDisplayStyle.EXPANDED_75_FADE -> {
                 binding.cardCenterArtwork.visibility = View.GONE
                 binding.artworkStage.visibility = View.VISIBLE
+                binding.artworkStage.alpha = if (isLyricsVisible) 0.14f else 1f
+                // Keep scrim gone in 75% fade mode so there is zero top fade & zero horizontal seam at 75%
+                binding.viewPlayerBlurScrim.visibility = View.GONE
                 val lp = binding.artworkStage.layoutParams as? ConstraintLayout.LayoutParams
                 if (lp != null) {
                     lp.matchConstraintPercentHeight = 0.75f
@@ -1137,7 +1238,7 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun renderCollectionDetail(detail: CollectionDetailState?) {
         collapseBackCallback.isEnabled =
-            viewModel.uiState.value.isPlayerExpanded || detail != null || currentHomeTab != 0
+            isLyricsVisible || viewModel.uiState.value.isPlayerExpanded || detail != null || currentHomeTab != 0
 
         val overlay = binding.collectionDetailOverlay
         if (detail == null) {
@@ -1186,55 +1287,78 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun applyDynamicAmbientColor(@ColorInt targetBaseColor: Int) {
-        if (currentAmbientColor == targetBaseColor) {
-            applyAmbientGradientDrawable(targetBaseColor)
+    private fun applyDynamicAmbientPalette(target: ArtworkAmbientPalette) {
+        if (currentAmbientPalette == target) {
+            applyAmbientGradientDrawable(target)
             return
         }
         ambientColorAnimator?.cancel()
-        val startColor = currentAmbientColor
-        ambientColorAnimator = ValueAnimator.ofArgb(startColor, targetBaseColor).apply {
-            duration = 420L
+        val start = currentAmbientPalette
+        ambientColorAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 460L
             interpolator = DecelerateInterpolator()
             addUpdateListener { anim ->
-                val color = anim.animatedValue as Int
-                currentAmbientColor = color
-                applyAmbientGradientDrawable(color)
+                val f = anim.animatedValue as Float
+                val interpolated = ArtworkAmbientPalette(
+                    ambientBase = lerpColor(start.ambientBase, target.ambientBase, f),
+                    ambientMid = lerpColor(start.ambientMid, target.ambientMid, f),
+                    ambientBottom = lerpColor(start.ambientBottom, target.ambientBottom, f)
+                )
+                currentAmbientPalette = interpolated
+                applyAmbientGradientDrawable(interpolated)
             }
             start()
         }
     }
 
-    private fun applyAmbientGradientDrawable(@ColorInt baseColor: Int) {
-        val r = Color.red(baseColor)
-        val g = Color.green(baseColor)
-        val b = Color.blue(baseColor)
+    @ColorInt
+    private fun lerpColor(@ColorInt start: Int, @ColorInt end: Int, fraction: Float): Int {
+        val t = fraction.coerceIn(0f, 1f)
+        val a = (Color.alpha(start) + (Color.alpha(end) - Color.alpha(start)) * t).toInt()
+        val r = (Color.red(start) + (Color.red(end) - Color.red(start)) * t).toInt()
+        val g = (Color.green(start) + (Color.green(end) - Color.green(start)) * t).toInt()
+        val b = (Color.blue(start) + (Color.blue(end) - Color.blue(start)) * t).toInt()
+        return Color.argb(a, r, g, b)
+    }
 
-        val midR = (r * 0.80f).toInt().coerceIn(0, 255)
-        val midG = (g * 0.80f).toInt().coerceIn(0, 255)
-        val midB = (b * 0.80f).toInt().coerceIn(0, 255)
-
-        val deepR = (r * 0.50f).toInt().coerceIn(0, 255)
-        val deepG = (g * 0.50f).toInt().coerceIn(0, 255)
-        val deepB = (b * 0.50f).toInt().coerceIn(0, 255)
-
-        binding.viewPlayerAmbientOverlay.background = GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(
-                Color.argb(236, r, g, b),
-                Color.argb(246, midR, midG, midB),
-                Color.argb(252, deepR, deepG, deepB)
-            )
+    private fun applyAmbientGradientDrawable(palette: ArtworkAmbientPalette) {
+        val base = Color.argb(
+            234,
+            Color.red(palette.ambientBase),
+            Color.green(palette.ambientBase),
+            Color.blue(palette.ambientBase)
+        )
+        val mid = Color.argb(
+            245,
+            Color.red(palette.ambientMid),
+            Color.green(palette.ambientMid),
+            Color.blue(palette.ambientMid)
+        )
+        val bottomOpaque = Color.argb(
+            255,
+            Color.red(palette.ambientBottom),
+            Color.green(palette.ambientBottom),
+            Color.blue(palette.ambientBottom)
         )
 
+        // Repeated bottomOpaque guarantees ambientBottom is already 100% reached before the 75% mark
+        binding.viewPlayerAmbientOverlay.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(base, mid, bottomOpaque, bottomOpaque)
+        )
+
+        // Strictly downward-only fade ending at 100% opaque ambientBottom -> zero horizontal seam at 75%
+        val bR = Color.red(palette.ambientBottom)
+        val bG = Color.green(palette.ambientBottom)
+        val bB = Color.blue(palette.ambientBottom)
         binding.ivArtworkBottomFade.background = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(
                 Color.TRANSPARENT,
                 Color.TRANSPARENT,
-                Color.argb(88, r, g, b),
-                Color.argb(200, r, g, b),
-                Color.argb(255, r, g, b)
+                Color.argb(90, bR, bG, bB),
+                Color.argb(215, bR, bG, bB),
+                bottomOpaque
             )
         )
     }
@@ -1454,24 +1578,65 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
+    private fun buildOrderedQueueDisplay(state: PlayerUiState): List<IndexedValue<Track>> {
+        val baseQueue = state.activeQueueTracks.ifEmpty { state.filteredTracks }
+        val filtered = when (state.queueFilter) {
+            QueueFilter.ALL -> baseQueue.withIndex().toList()
+            QueueFilter.LOCAL -> baseQueue.withIndex().filter { it.value.sourceType == AudioSourceType.LOCAL }
+            QueueFilter.REMOTE_FREE -> baseQueue.withIndex().filter { it.value.sourceType == AudioSourceType.REMOTE_FREE }
+        }
+        if (filtered.isEmpty()) return emptyList()
+
+        val currentId = state.currentTrack?.id
+        val startPos = filtered.indexOfFirst { it.value.id == currentId }
+        return if (startPos > 0) {
+            filtered.drop(startPos) + filtered.take(startPos)
+        } else {
+            filtered
+        }
+    }
+
+    private fun buildQueueSubtitle(state: PlayerUiState, displayedCount: Int): String {
+        val upcomingCount = (displayedCount - 1).coerceAtLeast(0)
+        return if (state.currentTrack != null && upcomingCount > 0) {
+            "$upcomingCount siguientes · $displayedCount en cola"
+        } else {
+            getString(R.string.queue_subtitle)
+        }
+    }
+
     private fun showQueueBottomSheet() {
         val dialog = BottomSheetDialog(this, R.style.Theme_Vixy_BottomSheetDialog)
         val sheetBinding = BottomSheetQueueBinding.inflate(layoutInflater)
         dialog.setContentView(sheetBinding.root)
 
+        val currentState = viewModel.uiState.value
+        val ordered = buildOrderedQueueDisplay(currentState)
+        queueOriginalIndices = ordered.map { it.index }
+
         val adapter = QueueAdapter { clickedTrack ->
             viewModel.playTrack(clickedTrack)
             dialog.dismiss()
         }
+        adapter.setOnPositionClickedListener { position, clickedTrack ->
+            val originalIndex = queueOriginalIndices.getOrNull(position)
+            if (originalIndex != null && currentState.activeQueueTracks.isNotEmpty()) {
+                viewModel.playQueueTrackAt(originalIndex)
+            } else {
+                viewModel.playTrack(clickedTrack)
+            }
+            dialog.dismiss()
+        }
         queueAdapter = adapter
+        activeQueueSheetSubtitle = sheetBinding.tvQueueSheetSubtitle
 
         sheetBinding.rvQueue.layoutManager = LinearLayoutManager(this)
         sheetBinding.rvQueue.adapter = adapter
 
-        val currentState = viewModel.uiState.value
         val palette = VeyraThemeResolver.resolve(this, currentState.theme)
-        adapter.submitList(currentState.filteredTracks)
+        adapter.submitList(ordered.map { it.value })
         adapter.updateSelection(currentState.currentTrack?.id, palette.accent)
+        sheetBinding.tvQueueSheetSubtitle.text = buildQueueSubtitle(currentState, ordered.size)
 
         when (currentState.queueFilter) {
             QueueFilter.ALL -> sheetBinding.chipFilterAll.isChecked = true
@@ -1487,7 +1652,244 @@ class PlayerActivity : AppCompatActivity() {
             }
         }
 
-        dialog.setOnDismissListener { queueAdapter = null }
+        dialog.setOnDismissListener {
+            queueAdapter = null
+            activeQueueSheetSubtitle = null
+            queueOriginalIndices = emptyList()
+        }
+        dialog.show()
+    }
+
+    private fun showTrackOptionsSheet() {
+        val state = viewModel.uiState.value
+        val track = state.currentTrack ?: return
+        val palette = VeyraThemeResolver.resolve(this, state.theme)
+        val dialog = BottomSheetDialog(this, R.style.Theme_Vixy_BottomSheetDialog)
+        val sheet = BottomSheetTrackOptionsBinding.inflate(layoutInflater)
+        dialog.setContentView(sheet.root)
+
+        sheet.ivOptArtwork.load(track.parsedArtworkUri()) {
+            crossfade(160)
+            placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
+            error(R.drawable.artwork_vixy_placeholder_1796229770135)
+        }
+        sheet.tvOptTitle.text = track.title
+        sheet.tvOptArtist.text = track.artist
+        sheet.tvOptArtistSub.text = track.artist
+        sheet.tvOptQualityBadge.text = track.codec.uppercase().ifBlank { "AUDIO" }
+
+        fun syncFavoriteIcon(isFav: Boolean) {
+            sheet.btnOptFavorite.setImageResource(
+                if (isFav) R.drawable.ic_star_filled else R.drawable.ic_star_outline
+            )
+            sheet.btnOptFavorite.imageTintList = ColorStateList.valueOf(
+                if (isFav) palette.accent else Color.WHITE
+            )
+        }
+        syncFavoriteIcon(track.isFavorite)
+
+        val cacheBytes = CacheManager.getCacheSizeBytes(this)
+        val cacheFormatted = Formatter.formatShortFileSize(this, cacheBytes)
+        sheet.tvOptCacheSub.text = when {
+            track.sourceType == AudioSourceType.LOCAL -> "Archivo local · Disponible offline"
+            track.isCachedOffline -> "Guardado en caché · $cacheFormatted usados"
+            else -> "Streaming online · $cacheFormatted caché total"
+        }
+
+        val timerMin = viewModel.sleepTimerMinutes.value
+        sheet.tvOptSleepSub.text = if (timerMin != null && timerMin > 0) {
+            getString(R.string.sleep_timer_active_fmt, timerMin)
+        } else {
+            getString(R.string.player_option_sleep_timer_off)
+        }
+
+        sheet.tvOptDisplaySub.text = if (state.theme.displayMode == VeyraDisplayMode.FULLSCREEN) {
+            getString(R.string.display_mode_fullscreen)
+        } else {
+            getString(R.string.display_mode_normal)
+        }
+
+        sheet.btnOptFavorite.setOnClickListener {
+            viewModel.toggleFavoriteCurrentTrack()
+            syncFavoriteIcon(!track.isFavorite)
+            dialog.dismiss()
+        }
+
+        sheet.btnOptAddQueue.setOnClickListener {
+            viewModel.addSearchTrackToQueue(track)
+            dialog.dismiss()
+        }
+
+        sheet.btnOptShare.setOnClickListener {
+            val watchUrl = YoutubeOpenSourceProvider.extractVideoId(track.uri)?.let { vid ->
+                "https://music.youtube.com/watch?v=$vid"
+            }
+            val shareText = buildString {
+                append("${track.title} — ${track.artist}")
+                if (!watchUrl.isNullOrBlank()) {
+                    append("\n$watchUrl")
+                }
+            }
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, track.title)
+                putExtra(Intent.EXTRA_TEXT, shareText)
+            }
+            startActivity(Intent.createChooser(shareIntent, getString(R.string.player_option_share)))
+            dialog.dismiss()
+        }
+
+        sheet.rowOptStartWave.setOnClickListener {
+            viewModel.startSimilarWave()
+            dialog.dismiss()
+        }
+
+        sheet.rowOptGoArtist.setOnClickListener {
+            dialog.dismiss()
+            if (track.artist.isNotBlank()) {
+                setLyricsOverlayVisible(false)
+                viewModel.collapsePlayer()
+                selectHomeTab(2, syncNavBar = true)
+                binding.etInlineSearchQuery.setText(track.artist)
+                viewModel.submitSearchImmediate(track.artist)
+            }
+        }
+
+        sheet.rowOptCacheStatus.setOnClickListener {
+            dialog.dismiss()
+            Snackbar.make(binding.root, sheet.tvOptCacheSub.text, Snackbar.LENGTH_SHORT).show()
+        }
+
+        sheet.rowOptSleepTimer.setOnClickListener {
+            dialog.dismiss()
+            showSleepTimerDialog()
+        }
+
+        sheet.rowOptLyrics.setOnClickListener {
+            dialog.dismiss()
+            setLyricsOverlayVisible(true)
+        }
+
+        sheet.rowOptDisplayMode.setOnClickListener {
+            val nextMode = if (state.theme.displayMode == VeyraDisplayMode.FULLSCREEN) {
+                VeyraDisplayMode.NORMAL
+            } else {
+                VeyraDisplayMode.FULLSCREEN
+            }
+            viewModel.setDisplayMode(nextMode)
+            dialog.dismiss()
+        }
+
+        dialog.show()
+    }
+
+    private fun showSleepTimerDialog() {
+        val options = arrayOf("Desactivado", "15 minutos", "30 minutos", "45 minutos", "60 minutos")
+        val values = intArrayOf(0, 15, 30, 45, 60)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.sleep_timer_dialog_title)
+            .setItems(options) { _, which ->
+                val minutes = values[which]
+                viewModel.setSleepTimerMinutes(if (minutes <= 0) null else minutes)
+            }
+            .show()
+    }
+
+    private fun showAudioEffectsSheet() {
+        val state = viewModel.uiState.value
+        val palette = VeyraThemeResolver.resolve(this, state.theme)
+        val dialog = BottomSheetDialog(this, R.style.Theme_Vixy_BottomSheetDialog)
+        val sheet = BottomSheetAudioEffectsBinding.inflate(layoutInflater)
+        dialog.setContentView(sheet.root)
+
+        fun selectTab(isSpeedTab: Boolean) {
+            sheet.panelSpeed.visibility = if (isSpeedTab) View.VISIBLE else View.GONE
+            sheet.panelEqualizer.visibility = if (isSpeedTab) View.GONE else View.VISIBLE
+            if (isSpeedTab) {
+                sheet.tabSpeed.setBackgroundResource(R.drawable.bg_alabaster_pill)
+                sheet.tabSpeed.setTextColor(getColor(R.color.vixy_pure_black))
+                sheet.tabEqualizer.background = null
+                sheet.tabEqualizer.setTextColor(getColor(R.color.vixy_text_secondary))
+            } else {
+                sheet.tabEqualizer.setBackgroundResource(R.drawable.bg_alabaster_pill)
+                sheet.tabEqualizer.setTextColor(getColor(R.color.vixy_pure_black))
+                sheet.tabSpeed.background = null
+                sheet.tabSpeed.setTextColor(getColor(R.color.vixy_text_secondary))
+            }
+        }
+        selectTab(isSpeedTab = true)
+        sheet.tabSpeed.setOnClickListener { selectTab(isSpeedTab = true) }
+        sheet.tabEqualizer.setOnClickListener { selectTab(isSpeedTab = false) }
+
+        val presetButtons = listOf(
+            sheet.btnSpeed075 to 0.75f,
+            sheet.btnSpeed100 to 1.0f,
+            sheet.btnSpeed125 to 1.25f,
+            sheet.btnSpeed150 to 1.5f,
+            sheet.btnSpeed200 to 2.0f
+        )
+
+        var isProgrammaticSeek = false
+        fun renderSpeedUi(speed: Float) {
+            val formatted = String.format(java.util.Locale.US, "%.2f×", speed).replace(".00×", ".0×")
+            sheet.tvSpeedValue.text = formatted
+            presetButtons.forEach { (btn, target) ->
+                val selected = kotlin.math.abs(speed - target) < 0.03f
+                if (selected) {
+                    btn.setBackgroundResource(R.drawable.bg_alabaster_pill)
+                    btn.setTextColor(getColor(R.color.vixy_pure_black))
+                } else {
+                    btn.background = null
+                    btn.setTextColor(getColor(R.color.vixy_text_secondary))
+                }
+            }
+            val progressVal = ((speed - 0.50f) * 100f).toInt().coerceIn(0, 150)
+            isProgrammaticSeek = true
+            sheet.seekFineSpeed.progress = progressVal
+            isProgrammaticSeek = false
+        }
+
+        renderSpeedUi(state.playback.playbackSpeed)
+        presetButtons.forEach { (btn, target) ->
+            btn.setOnClickListener {
+                renderSpeedUi(target)
+                viewModel.setPlaybackSpeed(target)
+            }
+        }
+
+        sheet.seekFineSpeed.progressTintList = ColorStateList.valueOf(palette.accent)
+        sheet.seekFineSpeed.thumbTintList = ColorStateList.valueOf(Color.WHITE)
+        sheet.seekFineSpeed.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser || isProgrammaticSeek) return
+                val snapped = ((0.50f + progress / 100f) * 20f).toInt() / 20f
+                renderSpeedUi(snapped)
+                viewModel.setPlaybackSpeed(snapped)
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+        })
+
+        // Equalizer preset chips
+        val eqChipId = when (state.playback.eqPresetIndex) {
+            1 -> R.id.chipEqBass
+            2 -> R.id.chipEqVocal
+            3 -> R.id.chipEqElectronic
+            4 -> R.id.chipEqRock
+            else -> R.id.chipEqFlat
+        }
+        sheet.chipGroupEqPresets.check(eqChipId)
+        sheet.chipGroupEqPresets.setOnCheckedStateChangeListener { _, checkedIds ->
+            val presetIdx = when (checkedIds.firstOrNull()) {
+                R.id.chipEqBass -> 1
+                R.id.chipEqVocal -> 2
+                R.id.chipEqElectronic -> 3
+                R.id.chipEqRock -> 4
+                else -> 0
+            }
+            viewModel.setEqualizerPreset(presetIdx)
+        }
+
         dialog.show()
     }
 

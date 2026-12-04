@@ -166,4 +166,38 @@
     <string name="library_track_count_fmt">%1$d pistas</string>
     <string name="cd_library_search">Buscar en biblioteca y catálogo</string>
     <string name="cd_library_layout_toggle">Alternar vista de cuadrícula o lista</string>
+
+    <!-- Video-Inspired Player, Queue, Track Options, Speed/EQ & Lyrics -->
+    <string name="queue_up_next_title">A continuación</string>
+    <string name="player_next_prefix">Siguiente: %1$s</string>
+    <string name="player_next_end">Fin de la cola</string>
+    <string name="cd_lyrics_toggle">Mostrar u ocultar letras</string>
+    <string name="cd_audio_effects">Velocidad y ecualizador</string>
+    <string name="cd_track_cached">Pista disponible offline</string>
+    <string name="lyrics_loading">Buscando letra…</string>
+    <string name="lyrics_empty_hint">No se encontró letra disponible para esta pista.</string>
+    <string name="lyrics_close">Cerrar letras</string>
+
+    <!-- Track Options Sheet (No Devices) -->
+    <string name="player_option_share">Compartir</string>
+    <string name="player_option_start_wave">Iniciar mix similar</string>
+    <string name="player_option_start_wave_sub">Añade canciones relacionadas a tu cola</string>
+    <string name="player_option_go_artist">Ir al artista</string>
+    <string name="player_option_cache_info">Estado offline y caché</string>
+    <string name="player_option_sleep_timer">Temporizador de apagado</string>
+    <string name="player_option_sleep_timer_off">Desactivado</string>
+    <string name="sleep_timer_active_fmt">Se detendrá en %1$d min</string>
+    <string name="sleep_timer_dialog_title">Temporizador de apagado</string>
+    <string name="player_option_lyrics">Letras</string>
+    <string name="player_option_lyrics_sub">Ver letra sincronizada o completa</string>
+
+    <!-- Audio Effects (Speed & Equalizer) Sheet -->
+    <string name="audio_tab_speed">Velocidad</string>
+    <string name="audio_tab_equalizer">Ecualizador</string>
+    <string name="audio_eq_subtitle">Perfil de ecualización en tiempo real</string>
+    <string name="eq_preset_normal">Normal</string>
+    <string name="eq_preset_bass">Bass Boost</string>
+    <string name="eq_preset_vocal">Vocal</string>
+    <string name="eq_preset_electronic">Electrónica</string>
+    <string name="eq_preset_rock">Rock</string>
 </resources>

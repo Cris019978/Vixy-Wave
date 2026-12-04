@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -9,17 +10,27 @@
     android:minHeight="64dp"
     android:orientation="horizontal"
     android:paddingHorizontal="12dp"
-    android:paddingVertical="10dp">
+    android:paddingVertical="9dp">
 
     <View
         android:id="@+id/activeIndicatorBar"
         android:layout_width="3.5dp"
         android:layout_height="30dp"
-        android:layout_marginEnd="12dp"
+        android:layout_marginEnd="10dp"
         android:background="@drawable/bg_hairline_pill"
         android:backgroundTint="@color/veyra_accent_signal_red"
         android:visibility="invisible"
         tools:visibility="visible" />
+
+    <com.google.android.material.imageview.ShapeableImageView
+        android:id="@+id/ivItemArtwork"
+        android:layout_width="44dp"
+        android:layout_height="44dp"
+        android:layout_marginEnd="12dp"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop"
+        android:src="@drawable/artwork_vixy_placeholder_1796229770135"
+        app:shapeAppearanceOverlay="@style/ShapeAppearance.Vixy.SoftThumb" />
 
     <LinearLayout
         android:layout_width="0dp"
@@ -35,9 +46,9 @@
             android:fontFamily="@font/space_grotesk"
             android:maxLines="1"
             android:textColor="@color/vixy_text_primary"
-            android:textSize="15sp"
+            android:textSize="14.5sp"
             android:textStyle="bold"
-            tools:text="Nocturne Telemetry I" />
+            tools:text="Cool For The Summer - Slowed" />
 
         <TextView
             android:id="@+id/tvItemSubtitle"
@@ -48,7 +59,7 @@
             android:maxLines="1"
             android:textColor="@color/vixy_text_secondary"
             android:textSize="12sp"
-            tools:text="SoundHelix Collective · Open Synthesis" />
+            tools:text="Enmity, LXMINAL" />
     </LinearLayout>
 
     <TextView
@@ -58,21 +69,21 @@
         android:layout_marginStart="8dp"
         android:background="@drawable/bg_hairline_pill"
         android:fontFamily="@font/jetbrains_mono"
-        android:paddingHorizontal="8dp"
+        android:paddingHorizontal="7dp"
         android:paddingVertical="3dp"
         android:textColor="@color/vixy_text_secondary"
         android:textSize="9sp"
-        tools:text="STREAM" />
+        tools:text="CACHED" />
 
     <TextView
         android:id="@+id/tvItemDuration"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="10dp"
+        android:layout_marginStart="8dp"
         android:fontFamily="@font/jetbrains_mono"
         android:fontFeatureSettings="tnum"
         android:textColor="@color/vixy_text_secondary"
-        android:textSize="11sp"
-        tools:text="06:12" />
+        android:textSize="11.5sp"
+        tools:text="03:52" />
 
 </LinearLayout>

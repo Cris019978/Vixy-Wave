@@ -1,0 +1,235 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@color/vixy_carbon_surface"
+    android:orientation="vertical"
+    android:paddingHorizontal="20dp"
+    android:paddingTop="14dp"
+    android:paddingBottom="28dp">
+
+    <!-- Drag handle -->
+    <View
+        android:layout_width="36dp"
+        android:layout_height="4dp"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginBottom="18dp"
+        android:background="@drawable/bg_hairline_pill"
+        android:backgroundTint="@color/vixy_hairline_border" />
+
+    <!-- Segmented Switch Pill: Speed | Equalizer (matching video 00:16) -->
+    <LinearLayout
+        android:layout_width="240dp"
+        android:layout_height="44dp"
+        android:layout_gravity="center_horizontal"
+        android:background="@drawable/bg_soft_card"
+        android:orientation="horizontal"
+        android:padding="4dp">
+
+        <TextView
+            android:id="@+id/tabSpeed"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="@drawable/bg_alabaster_pill"
+            android:clickable="true"
+            android:focusable="true"
+            android:fontFamily="@font/space_grotesk"
+            android:gravity="center"
+            android:text="@string/audio_tab_speed"
+            android:textColor="@color/vixy_pure_black"
+            android:textSize="13.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tabEqualizer"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:clickable="true"
+            android:focusable="true"
+            android:fontFamily="@font/space_grotesk"
+            android:gravity="center"
+            android:text="@string/audio_tab_equalizer"
+            android:textColor="@color/vixy_text_secondary"
+            android:textSize="13.5sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- SPEED PANEL -->
+    <LinearLayout
+        android:id="@+id/panelSpeed"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="24dp"
+        android:gravity="center_horizontal"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/tvSpeedValue"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/space_grotesk"
+            android:textColor="@color/vixy_text_primary"
+            android:textSize="38sp"
+            android:textStyle="bold"
+            tools:text="1.0×" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:background="@drawable/bg_soft_card"
+            android:gravity="center"
+            android:orientation="horizontal"
+            android:padding="6dp">
+
+            <TextView
+                android:id="@+id/btnSpeed075"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFamily="@font/jetbrains_mono"
+                android:gravity="center"
+                android:text="0.75×"
+                android:textColor="@color/vixy_text_secondary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnSpeed100"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_alabaster_pill"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFamily="@font/jetbrains_mono"
+                android:gravity="center"
+                android:text="1×"
+                android:textColor="@color/vixy_pure_black"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnSpeed125"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFamily="@font/jetbrains_mono"
+                android:gravity="center"
+                android:text="1.25×"
+                android:textColor="@color/vixy_text_secondary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnSpeed150"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFamily="@font/jetbrains_mono"
+                android:gravity="center"
+                android:text="1.5×"
+                android:textColor="@color/vixy_text_secondary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnSpeed200"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_weight="1"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFamily="@font/jetbrains_mono"
+                android:gravity="center"
+                android:text="2×"
+                android:textColor="@color/vixy_text_secondary"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <SeekBar
+            android:id="@+id/seekFineSpeed"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:max="150"
+            android:progress="50" />
+    </LinearLayout>
+
+    <!-- EQUALIZER PANEL -->
+    <LinearLayout
+        android:id="@+id/panelEqualizer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="24dp"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/space_grotesk"
+            android:text="@string/audio_eq_subtitle"
+            android:textColor="@color/vixy_text_secondary"
+            android:textSize="13sp" />
+
+        <com.google.android.material.chip.ChipGroup
+            android:id="@+id/chipGroupEqPresets"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            app:chipSpacingHorizontal="8dp"
+            app:chipSpacingVertical="8dp"
+            app:selectionRequired="true"
+            app:singleSelection="true">
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipEqFlat"
+                style="@style/Widget.Vixy.SoftFilterChip"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="@string/eq_preset_normal" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipEqBass"
+                style="@style/Widget.Vixy.SoftFilterChip"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/eq_preset_bass" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipEqVocal"
+                style="@style/Widget.Vixy.SoftFilterChip"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/eq_preset_vocal" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipEqElectronic"
+                style="@style/Widget.Vixy.SoftFilterChip"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/eq_preset_electronic" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipEqRock"
+                style="@style/Widget.Vixy.SoftFilterChip"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/eq_preset_rock" />
+        </com.google.android.material.chip.ChipGroup>
+    </LinearLayout>
+
+</LinearLayout>

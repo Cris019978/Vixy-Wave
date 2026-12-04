@@ -12,12 +12,14 @@ import com.example.data.source.innertube.InnerTubeStreamResolver
 import com.example.data.source.innertube.YouTubeMusicInnerTubeClient
 import com.example.data.source.newpipe.NewPipeCatalogClient
 import com.example.data.source.newpipe.NewPipeStreamResolver
+import com.example.data.repository.LyricsRepository
 import com.example.playback.PlaybackStateSnapshot
 import com.example.theme.ArtworkDisplayStyle
 import com.example.theme.ProgressVisualStyle
 import com.example.theme.VeyraDisplayMode
 import com.example.theme.VeyraThemeState
 import com.example.theme.VeyraTimeFormatter
+import com.example.ui.player.PlayerUiState
 import com.example.ui.player.PlayerViewModel
 import com.example.ui.views.FloatingNavBarView
 import org.junit.Assert.assertEquals
@@ -633,5 +635,41 @@ class ExampleUnitTest {
         assertEquals("npVid99", resolvedId)
         assertEquals("OPUS", picked.codec)
         assertEquals(30_000L, FloatingNavBarView.IDLE_COLLAPSE_TIMEOUT_MS)
+    }
+
+    @Test
+    fun `lyrics parser and ui state upcoming track resolve accurately`() {
+        assertEquals("Cool For The Summer", LyricsRepository.cleanQueryPart("Cool For The Summer (Slowed)"))
+        assertEquals("Enmity", LyricsRepository.cleanQueryPart("Enmity - Topic"))
+
+        val parsed = LyricsRepository.parseLrcLines(
+            """
+            [00:12.50]Tell me what you want
+            [00:16.200]What you like, it's okay
+            """.trimIndent()
+        )
+        assertEquals(2, parsed.size)
+        assertEquals(12_500L, parsed[0].timeMs)
+        assertEquals("Tell me what you want", parsed[0].text)
+        assertEquals(16_200L, parsed[1].timeMs)
+
+        val t1 = Track("1", "Uno", "A", "Alb", 1000L, "u1", sourceType = AudioSourceType.LOCAL)
+        val t2 = Track("2", "Dos", "A", "Alb", 1000L, "u2", sourceType = AudioSourceType.LOCAL)
+        val t3 = Track("3", "Tres", "A", "Alb", 1000L, "u3", sourceType = AudioSourceType.LOCAL)
+
+        val stateMid = PlayerUiState(
+            activeQueueTracks = listOf(t1, t2, t3),
+            currentQueueIndex = 0,
+            currentTrack = t1
+        )
+        assertEquals(t2, stateMid.nextTrack)
+
+        val stateLastRepeat = PlayerUiState(
+            activeQueueTracks = listOf(t1, t2, t3),
+            currentQueueIndex = 2,
+            currentTrack = t3,
+            playback = PlaybackStateSnapshot(repeatMode = androidx.media3.common.Player.REPEAT_MODE_ALL)
+        )
+        assertEquals(t1, stateLastRepeat.nextTrack)
     }
 }

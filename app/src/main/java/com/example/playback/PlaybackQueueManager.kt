@@ -22,6 +22,10 @@ object PlaybackQueueManager {
     private const val EXTRA_BITRATE = "vixy_bitrate"
     private const val EXTRA_SAMPLE_RATE = "vixy_sample_rate"
     private const val EXTRA_PROVIDER_ID = "vixy_provider_id"
+    private const val EXTRA_DURATION_MS = "vixy_duration_ms"
+    private const val EXTRA_URI_STRING = "vixy_uri_string"
+    private const val EXTRA_IS_CACHED = "vixy_is_cached"
+    private const val EXTRA_IS_FAVORITE = "vixy_is_favorite"
 
     fun toMediaItem(track: Track): MediaItem {
         val extras = Bundle().apply {
@@ -30,6 +34,10 @@ object PlaybackQueueManager {
             track.bitrateKbps?.let { putInt(EXTRA_BITRATE, it) }
             track.sampleRateHz?.let { putInt(EXTRA_SAMPLE_RATE, it) }
             putString(EXTRA_PROVIDER_ID, track.providerId)
+            putLong(EXTRA_DURATION_MS, track.durationMs)
+            putString(EXTRA_URI_STRING, track.uri)
+            putBoolean(EXTRA_IS_CACHED, track.isCachedOffline)
+            putBoolean(EXTRA_IS_FAVORITE, track.isFavorite)
         }
 
         val metadata = MediaMetadata.Builder()
@@ -49,6 +57,40 @@ object PlaybackQueueManager {
     }
 
     fun toMediaItems(tracks: List<Track>): List<MediaItem> = tracks.map(::toMediaItem)
+
+    fun toTrack(mediaItem: MediaItem?): Track? {
+        mediaItem ?: return null
+        val id = mediaItem.mediaId.ifBlank { return null }
+        val md = mediaItem.mediaMetadata
+        val extras = md.extras
+        val sourceRaw = extras?.getString(EXTRA_SOURCE_TYPE).orEmpty()
+        val sourceType = runCatching { AudioSourceType.valueOf(sourceRaw) }
+            .getOrDefault(AudioSourceType.REMOTE_FREE)
+        val uriString = extras?.getString(EXTRA_URI_STRING)
+            ?: mediaItem.localConfiguration?.uri?.toString()
+            ?: ""
+        if (uriString.isBlank()) return null
+
+        val bitrate = extras?.takeIf { it.containsKey(EXTRA_BITRATE) }?.getInt(EXTRA_BITRATE)
+        val sampleRate = extras?.takeIf { it.containsKey(EXTRA_SAMPLE_RATE) }?.getInt(EXTRA_SAMPLE_RATE)
+
+        return Track(
+            id = id,
+            title = md.title?.toString().orEmpty().ifBlank { "Sin título" },
+            artist = md.artist?.toString().orEmpty().ifBlank { "Artista desconocido" },
+            album = md.albumTitle?.toString().orEmpty().ifBlank { "Vixy" },
+            durationMs = extras?.getLong(EXTRA_DURATION_MS, 0L) ?: 0L,
+            uri = uriString,
+            artworkUri = md.artworkUri?.toString(),
+            sourceType = sourceType,
+            codec = extras?.getString(EXTRA_CODEC) ?: "AUDIO",
+            bitrateKbps = bitrate,
+            sampleRateHz = sampleRate,
+            providerId = extras?.getString(EXTRA_PROVIDER_ID) ?: "local",
+            isCachedOffline = extras?.getBoolean(EXTRA_IS_CACHED, false) ?: false,
+            isFavorite = extras?.getBoolean(EXTRA_IS_FAVORITE, false) ?: false
+        )
+    }
 
     fun extractSourceType(mediaItem: MediaItem?): AudioSourceType {
         val raw = mediaItem?.mediaMetadata?.extras?.getString(EXTRA_SOURCE_TYPE)

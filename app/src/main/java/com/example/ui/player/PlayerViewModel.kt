@@ -11,7 +11,9 @@ import com.example.data.model.RemoteMusicCollection
 import com.example.data.model.RemoteSearchFilter
 import com.example.data.model.SearchResultPage
 import com.example.data.model.Track
+import com.example.data.repository.LyricsRepository
 import com.example.data.repository.RecommendationTopic
+import com.example.data.repository.TrackLyrics
 import com.example.playback.CacheManager
 import com.example.playback.PlaybackController
 import com.example.playback.PlaybackStateSnapshot
@@ -54,9 +56,18 @@ data class CollectionDetailState(
     val errorMessage: String? = null
 )
 
+sealed interface LyricsLoadState {
+    data object Idle : LyricsLoadState
+    data object Loading : LyricsLoadState
+    data class Loaded(val lyrics: TrackLyrics) : LyricsLoadState
+    data class Empty(val reason: String) : LyricsLoadState
+}
+
 data class PlayerUiState(
     val allTracks: List<Track> = emptyList(),
     val filteredTracks: List<Track> = emptyList(),
+    val activeQueueTracks: List<Track> = emptyList(),
+    val currentQueueIndex: Int = -1,
     val mostPlayedTracks: List<Track> = emptyList(),
     val currentTrack: Track? = null,
     val playback: PlaybackStateSnapshot = PlaybackStateSnapshot(),
@@ -70,6 +81,21 @@ data class PlayerUiState(
 ) {
     val showMorphingLoader: Boolean
         get() = isScanningLibrary || isResolvingStream || playback.isBuffering
+
+    val nextTrack: Track?
+        get() {
+            if (activeQueueTracks.size <= 1) return null
+            val idx = currentQueueIndex.takeIf { it in activeQueueTracks.indices }
+                ?: activeQueueTracks.indexOfFirst { it.id == currentTrack?.id }
+            if (idx < 0) return activeQueueTracks.getOrNull(1)
+            return if (idx + 1 < activeQueueTracks.size) {
+                activeQueueTracks[idx + 1]
+            } else if (playback.repeatMode == androidx.media3.common.Player.REPEAT_MODE_ALL) {
+                activeQueueTracks.firstOrNull()
+            } else {
+                null
+            }
+        }
 }
 
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
@@ -77,6 +103,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val app = application as VixyApp
     private val trackRepository = app.trackRepository
     private val themePrefs = app.themePreferencesRepository
+    private val lyricsRepository = LyricsRepository()
     private val playbackController = PlaybackController(application, viewModelScope)
 
     private val queueFilter = MutableStateFlow(QueueFilter.ALL)
@@ -98,6 +125,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _collectionDetail = MutableStateFlow<CollectionDetailState?>(null)
     val collectionDetail: StateFlow<CollectionDetailState?> = _collectionDetail.asStateFlow()
 
+    private val _lyricsState = MutableStateFlow<LyricsLoadState>(LyricsLoadState.Idle)
+    val lyricsState: StateFlow<LyricsLoadState> = _lyricsState.asStateFlow()
+
+    private val _sleepTimerMinutes = MutableStateFlow<Int?>(null)
+    val sleepTimerMinutes: StateFlow<Int?> = _sleepTimerMinutes.asStateFlow()
+
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
@@ -106,6 +139,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var resolveJob: Job? = null
     private var recommendationJob: Job? = null
     private var collectionDetailJob: Job? = null
+    private var lyricsJob: Job? = null
+    private var sleepTimerJob: Job? = null
     private var lastSearchQuery: String = ""
     private var lastRecordedPlayTrackId: String? = null
 
@@ -134,15 +169,29 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val expanded = values[8] as Boolean
         val topic = values[9] as RecommendationTopic
 
+        val tracksById = tracks.associateBy { it.id }
         val filtered = when (filter) {
             QueueFilter.ALL -> tracks
             QueueFilter.LOCAL -> tracks.filter { it.sourceType == AudioSourceType.LOCAL }
             QueueFilter.REMOTE_FREE -> tracks.filter { it.sourceType == AudioSourceType.REMOTE_FREE }
         }
 
-        val currentTrack = tracks.firstOrNull { it.id == playback.currentMediaId }
+        val hydratedLiveQueue = playback.queueTracks.map { item ->
+            tracksById[item.id] ?: item
+        }
+        val activeQueue = if (hydratedLiveQueue.isNotEmpty()) hydratedLiveQueue else filtered
+
+        val currentTrack = tracksById[playback.currentMediaId]
+            ?: hydratedLiveQueue.getOrNull(playback.currentIndex)
+            ?: hydratedLiveQueue.firstOrNull { it.id == playback.currentMediaId }
             ?: filtered.firstOrNull()
             ?: tracks.firstOrNull()
+
+        val resolvedIdx = if (playback.currentIndex in activeQueue.indices) {
+            playback.currentIndex
+        } else {
+            activeQueue.indexOfFirst { it.id == currentTrack?.id }
+        }
 
         if (!initialQueueSeeded && playback.isConnected && tracks.isNotEmpty() &&
             playbackController.currentQueueCount() == 0
@@ -154,6 +203,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         PlayerUiState(
             allTracks = tracks,
             filteredTracks = filtered,
+            activeQueueTracks = activeQueue,
+            currentQueueIndex = resolvedIdx,
             mostPlayedTracks = mostPlayed,
             currentTrack = currentTrack,
             playback = playback,
@@ -382,7 +433,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val prepared = trackRepository.prepareTrackForPlayback(track)
                 prepared.onSuccess { readyTrack ->
-                    playbackController.playImmediateTrack(readyTrack)
+                    val upcoming = collectUpcomingSeedTracks(readyTrack.id)
+                    playbackController.playTrackWithUpcoming(readyTrack, upcoming)
                     if (lastRecordedPlayTrackId == readyTrack.id) {
                         lastRecordedPlayTrackId = null
                     }
@@ -396,6 +448,147 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 throw cancel
             } finally {
                 isResolvingStream.value = false
+            }
+        }
+    }
+
+    private fun collectUpcomingSeedTracks(currentId: String): List<Track> {
+        val searchItems = (_searchState.value as? RemoteLoadState.Success)?.data?.items.orEmpty()
+        val recItems = (_recommendationsState.value as? RemoteLoadState.Success)
+            ?.data?.flatMap { it.tracks }.orEmpty()
+        val libraryItems = uiState.value.allTracks
+        val orderedPool = (searchItems + recItems + libraryItems)
+            .distinctBy { it.id }
+            .filter { it.id != currentId }
+        val idxInSearch = searchItems.indexOfFirst { it.id == currentId }
+        val ordered = if (idxInSearch >= 0 && idxInSearch + 1 < searchItems.size) {
+            val tail = searchItems.drop(idxInSearch + 1)
+            (tail + orderedPool).distinctBy { it.id }
+        } else {
+            orderedPool
+        }
+        return ordered.take(25)
+    }
+
+    fun playQueueTrackAt(index: Int) {
+        val queue = uiState.value.activeQueueTracks
+        val target = queue.getOrNull(index) ?: return
+        if (!target.isLazyResolvable() || target.isCachedOffline) {
+            playbackController.jumpToQueueIndex(index)
+            if (lastRecordedPlayTrackId == target.id) {
+                lastRecordedPlayTrackId = null
+            }
+            return
+        }
+        resolveJob?.cancel()
+        resolveJob = viewModelScope.launch {
+            isResolvingStream.value = true
+            try {
+                val prepared = trackRepository.prepareTrackForPlayback(target)
+                prepared.onSuccess { readyTrack ->
+                    playbackController.jumpToQueueIndex(index, readyTrack)
+                    if (lastRecordedPlayTrackId == readyTrack.id) {
+                        lastRecordedPlayTrackId = null
+                    }
+                }.onFailure { err ->
+                    _events.tryEmit(err.localizedMessage ?: "No se pudo reproducir la pista.")
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } finally {
+                isResolvingStream.value = false
+            }
+        }
+    }
+
+    fun startSimilarWave() {
+        val current = uiState.value.currentTrack
+        val seedQuery = current?.artist?.takeIf { it.isNotBlank() }?.let { "$it mix" }
+            ?: "electronic chill mix"
+        resolveJob?.cancel()
+        resolveJob = viewModelScope.launch {
+            isResolvingStream.value = true
+            try {
+                val searchRes = trackRepository.searchOnline(seedQuery, RemoteSearchFilter.SONGS, null)
+                val pool = when (searchRes) {
+                    is RemoteLoadState.Success -> searchRes.data.items
+                    else -> emptyList()
+                }.ifEmpty {
+                    (uiState.value.mostPlayedTracks + uiState.value.allTracks).shuffled()
+                }.filter { it.id != current?.id }
+                    .take(20)
+
+                if (pool.isEmpty()) {
+                    _events.tryEmit("No hay suficientes pistas para iniciar un mix.")
+                } else {
+                    pool.forEach { t ->
+                        if (t.sourceType == AudioSourceType.REMOTE_FREE) {
+                            trackRepository.saveRemoteTrackToLibrary(t)
+                        }
+                        playbackController.enqueueTrack(t)
+                    }
+                    _events.tryEmit("Mix similar añadido: ${pool.size} pistas siguientes")
+                }
+            } finally {
+                isResolvingStream.value = false
+            }
+        }
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        playbackController.setPlaybackSpeed(speed)
+    }
+
+    fun setEqualizerPreset(presetIndex: Int) {
+        playbackController.setEqualizerPreset(presetIndex)
+    }
+
+    fun setSleepTimerMinutes(minutes: Int?) {
+        sleepTimerJob?.cancel()
+        if (minutes == null || minutes <= 0) {
+            _sleepTimerMinutes.value = null
+            _events.tryEmit("Temporizador desactivado")
+            return
+        }
+        _sleepTimerMinutes.value = minutes
+        _events.tryEmit("La música se detendrá en $minutes min")
+        sleepTimerJob = viewModelScope.launch {
+            var remaining = minutes
+            while (remaining > 0) {
+                delay(60_000L)
+                remaining--
+                _sleepTimerMinutes.value = if (remaining > 0) remaining else null
+            }
+            if (uiState.value.playback.isPlaying) {
+                playbackController.togglePlayPause()
+            }
+            _events.tryEmit("Temporizador finalizado · Reproducción pausada")
+        }
+    }
+
+    fun loadLyricsForCurrentTrack(forceRefresh: Boolean = false) {
+        val track = uiState.value.currentTrack
+        if (track == null) {
+            _lyricsState.value = LyricsLoadState.Empty("Selecciona una canción para ver la letra.")
+            return
+        }
+        val currentLoaded = _lyricsState.value
+        if (!forceRefresh && currentLoaded is LyricsLoadState.Loaded && currentLoaded.lyrics.trackId == track.id) {
+            return
+        }
+        lyricsJob?.cancel()
+        lyricsJob = viewModelScope.launch {
+            _lyricsState.value = LyricsLoadState.Loading
+            val fetched = lyricsRepository.fetchLyrics(
+                trackId = track.id,
+                title = track.title,
+                artist = track.artist,
+                durationMs = track.durationMs
+            )
+            _lyricsState.value = if (fetched.isEmpty) {
+                LyricsLoadState.Empty("No se encontró letra disponible para \"${track.title}\".")
+            } else {
+                LyricsLoadState.Loaded(fetched)
             }
         }
     }
@@ -809,6 +1002,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         resolveJob?.cancel()
         recommendationJob?.cancel()
         collectionDetailJob?.cancel()
+        lyricsJob?.cancel()
+        sleepTimerJob?.cancel()
         playbackController.disconnect()
         super.onCleared()
     }

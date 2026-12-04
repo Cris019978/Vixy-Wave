@@ -2,10 +2,11 @@ package com.example.playback
 
 import android.content.ComponentName
 import android.content.Context
-import androidx.media3.common.MediaItem
+import android.os.Bundle
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.example.data.model.Track
 import com.google.common.util.concurrent.ListenableFuture
@@ -33,6 +34,9 @@ data class PlaybackStateSnapshot(
     val bufferedPositionMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
     val repeatMode: Int = Player.REPEAT_MODE_OFF,
+    val playbackSpeed: Float = 1.0f,
+    val eqPresetIndex: Int = 0,
+    val queueTracks: List<Track> = emptyList(),
     val errorMessage: String? = null
 )
 
@@ -149,13 +153,46 @@ class PlaybackController(
         syncFromPlayer(mediaController)
     }
 
-    fun playImmediateTrack(track: Track) {
+    /**
+     * Plays [track] immediately while ensuring upcoming tracks are queued right behind it
+     * so "Up Next / Siguientes canciones" always displays both the playing song and following tracks.
+     */
+    fun playTrackWithUpcoming(track: Track, upcomingTracks: List<Track>) {
         val mediaController = controller ?: return
-        val item = PlaybackQueueManager.toMediaItem(track)
-        val insertIndex = (mediaController.currentMediaItemIndex + 1)
-            .coerceIn(0, mediaController.mediaItemCount)
-        mediaController.addMediaItem(insertIndex, item)
-        mediaController.seekTo(insertIndex, 0L)
+        val existingIdx = (0 until mediaController.mediaItemCount).indexOfFirst { idx ->
+            mediaController.getMediaItemAt(idx).mediaId == track.id
+        }
+        if (existingIdx >= 0 && mediaController.mediaItemCount > 1 && upcomingTracks.isEmpty()) {
+            mediaController.replaceMediaItem(existingIdx, PlaybackQueueManager.toMediaItem(track))
+            mediaController.seekTo(existingIdx, 0L)
+            mediaController.prepare()
+            mediaController.play()
+            syncFromPlayer(mediaController)
+            return
+        }
+
+        val combined = if (upcomingTracks.isNotEmpty()) {
+            (listOf(track) + upcomingTracks.filter { it.id != track.id }).distinctBy { it.id }
+        } else {
+            val currentList = (0 until mediaController.mediaItemCount)
+                .mapNotNull { PlaybackQueueManager.toTrack(mediaController.getMediaItemAt(it)) }
+                .filter { it.id != track.id }
+            listOf(track) + currentList
+        }
+        setQueueAndPlay(combined, startIndex = 0, startPositionMs = 0L, autoPlay = true)
+    }
+
+    fun playImmediateTrack(track: Track) {
+        playTrackWithUpcoming(track, emptyList())
+    }
+
+    fun jumpToQueueIndex(index: Int, updatedTrack: Track? = null) {
+        val mediaController = controller ?: return
+        if (index !in 0 until mediaController.mediaItemCount) return
+        if (updatedTrack != null) {
+            mediaController.replaceMediaItem(index, PlaybackQueueManager.toMediaItem(updatedTrack))
+        }
+        mediaController.seekTo(index, 0L)
         mediaController.prepare()
         mediaController.play()
         syncFromPlayer(mediaController)
@@ -171,6 +208,7 @@ class PlaybackController(
             if (mediaController.playbackState == Player.STATE_IDLE) {
                 mediaController.prepare()
             }
+            syncFromPlayer(mediaController)
         }
     }
 
@@ -225,6 +263,26 @@ class PlaybackController(
         mediaController.repeatMode = nextMode
     }
 
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        val mediaController = controller ?: return
+        mediaController.setPlaybackSpeed(clamped)
+        _state.update { it.copy(playbackSpeed = clamped) }
+    }
+
+    fun setEqualizerPreset(presetIndex: Int) {
+        val clamped = presetIndex.coerceIn(0, 4)
+        _state.update { it.copy(eqPresetIndex = clamped) }
+        val mediaController = controller ?: return
+        val args = Bundle().apply {
+            putInt(VixyPlaybackService.ARG_PRESET_INDEX, clamped)
+        }
+        mediaController.sendCustomCommand(
+            SessionCommand(VixyPlaybackService.CMD_SET_EQ_PRESET, Bundle.EMPTY),
+            args
+        )
+    }
+
     fun currentQueueCount(): Int = controller?.mediaItemCount ?: 0
 
     private fun syncFromPlayer(player: Player) {
@@ -234,6 +292,9 @@ class PlaybackController(
         val duration = player.duration.takeIf { it > 0L } ?: 0L
         val position = player.currentPosition.coerceAtLeast(0L)
         val buffered = player.bufferedPosition.coerceAtLeast(0L)
+        val liveQueue = (0 until player.mediaItemCount).mapNotNull { idx ->
+            PlaybackQueueManager.toTrack(player.getMediaItemAt(idx))
+        }
 
         _state.update {
             it.copy(
@@ -248,6 +309,8 @@ class PlaybackController(
                 bufferedPositionMs = buffered,
                 shuffleEnabled = player.shuffleModeEnabled,
                 repeatMode = player.repeatMode,
+                playbackSpeed = player.playbackParameters.speed,
+                queueTracks = liveQueue,
                 errorMessage = null
             )
         }

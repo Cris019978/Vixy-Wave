@@ -2,6 +2,8 @@ package com.example.playback
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.media.audiofx.Equalizer
+import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -11,7 +13,11 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import com.example.ui.player.PlayerActivity
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 
 /**
  * Core background audio engine for Vixy (Veyra Team).
@@ -19,12 +25,16 @@ import com.example.ui.player.PlayerActivity
  * Responsibilities:
  * - Hosts a single ExoPlayer instance backed by Media3 SimpleCache (CacheDataSource).
  * - Handles Audio Focus and automatic pause on headphone/Bluetooth disconnect (AudioBecomingNoisy).
+ * - Hosts native Android Equalizer presets tied to ExoPlayer's audioSessionId.
  * - Exposes a system-integrated MediaSession for lockscreen, notification, and BT controls.
  */
 @OptIn(UnstableApi::class)
 class VixyPlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
+    private var equalizer: Equalizer? = null
+    private var attachedAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+    private var currentEqPresetIndex: Int = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -45,6 +55,12 @@ class VixyPlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
+        player.addListener(object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                attachEqualizerIfReady(audioSessionId)
+            }
+        })
+
         val launchIntent = Intent(this, PlayerActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -59,6 +75,60 @@ class VixyPlaybackService : MediaSessionService() {
             .setSessionActivity(sessionActivityPendingIntent)
             .setCallback(VixySessionCallback())
             .build()
+
+        attachEqualizerIfReady(player.audioSessionId)
+    }
+
+    private fun attachEqualizerIfReady(audioSessionId: Int) {
+        if (audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId <= 0) return
+        if (attachedAudioSessionId == audioSessionId && equalizer != null) {
+            applyEqualizerCurve(currentEqPresetIndex)
+            return
+        }
+        runCatching {
+            equalizer?.release()
+            equalizer = Equalizer(0, audioSessionId).apply {
+                enabled = currentEqPresetIndex != 0
+            }
+            attachedAudioSessionId = audioSessionId
+            applyEqualizerCurve(currentEqPresetIndex)
+        }
+    }
+
+    private fun applyEqualizerCurve(presetIndex: Int) {
+        currentEqPresetIndex = presetIndex.coerceIn(0, 4)
+        val eq = equalizer ?: return
+        runCatching {
+            if (currentEqPresetIndex == 0) {
+                eq.enabled = false
+                return
+            }
+            eq.enabled = true
+            val bands = eq.numberOfBands.toInt().coerceAtLeast(1)
+            val range = eq.bandLevelRange
+            val minLevel = range[0].toInt()
+            val maxLevel = range[1].toInt()
+            // 5 normalized weights (-1f..+1f) across low -> high frequencies
+            val curve = when (currentEqPresetIndex) {
+                1 -> floatArrayOf(0.55f, 0.38f, 0.05f, -0.05f, 0.12f) // Bass Boost
+                2 -> floatArrayOf(-0.18f, 0.12f, 0.48f, 0.42f, 0.10f) // Vocal
+                3 -> floatArrayOf(0.42f, 0.20f, -0.10f, 0.30f, 0.48f) // Electronic
+                4 -> floatArrayOf(0.32f, 0.14f, -0.08f, 0.24f, 0.38f) // Studio / Rock
+                else -> floatArrayOf(0f, 0f, 0f, 0f, 0f)
+            }
+            for (b in 0 until bands) {
+                val mappedIdx = ((b.toFloat() / bands.toFloat()) * curve.size)
+                    .toInt()
+                    .coerceIn(0, curve.lastIndex)
+                val norm = curve[mappedIdx]
+                val targetLevel = if (norm >= 0f) {
+                    (maxLevel * norm * 0.65f).toInt()
+                } else {
+                    (minLevel * (-norm) * 0.55f).toInt()
+                }.coerceIn(minLevel, maxLevel).toShort()
+                eq.setBandLevel(b.toShort(), targetLevel)
+            }
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
@@ -75,6 +145,8 @@ class VixyPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        runCatching { equalizer?.release() }
+        equalizer = null
         mediaSession?.run {
             player.release()
             release()
@@ -88,7 +160,37 @@ class VixyPlaybackService : MediaSessionService() {
             session: MediaSession,
             controller: MediaSession.ControllerInfo
         ): MediaSession.ConnectionResult {
-            return MediaSession.ConnectionResult.AcceptedResultBuilder(session).build()
+            val baseResult = super.onConnect(session, controller)
+            val sessionCommands = baseResult.availableSessionCommands.buildUpon()
+                .add(SessionCommand(CMD_SET_EQ_PRESET, Bundle.EMPTY))
+                .build()
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(sessionCommands)
+                .setAvailablePlayerCommands(baseResult.availablePlayerCommands)
+                .build()
         }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle
+        ): ListenableFuture<SessionResult> {
+            if (customCommand.customAction == CMD_SET_EQ_PRESET) {
+                val presetIndex = args.getInt(ARG_PRESET_INDEX, 0)
+                val player = session.player
+                if (player is ExoPlayer) {
+                    attachEqualizerIfReady(player.audioSessionId)
+                }
+                applyEqualizerCurve(presetIndex)
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+            return super.onCustomCommand(session, controller, customCommand, args)
+        }
+    }
+
+    companion object {
+        const val CMD_SET_EQ_PRESET = "com.example.vixy.CMD_SET_EQ_PRESET"
+        const val ARG_PRESET_INDEX = "preset_index"
     }
 }

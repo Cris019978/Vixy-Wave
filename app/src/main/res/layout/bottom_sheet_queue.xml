@@ -20,22 +20,24 @@
         android:backgroundTint="@color/vixy_hairline_border" />
 
     <TextView
+        android:id="@+id/tvQueueSheetTitle"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:fontFamily="@font/jetbrains_mono"
-        android:letterSpacing="0.14"
-        android:text="@string/queue_title"
+        android:fontFamily="@font/space_grotesk"
+        android:text="@string/queue_up_next_title"
         android:textColor="@color/vixy_text_primary"
-        android:textSize="13sp"
+        android:textSize="18sp"
         android:textStyle="bold" />
 
     <TextView
+        android:id="@+id/tvQueueSheetSubtitle"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
+        android:layout_marginTop="2dp"
+        android:fontFamily="@font/jetbrains_mono"
         android:text="@string/queue_subtitle"
         android:textColor="@color/vixy_text_secondary"
-        android:textSize="13sp" />
+        android:textSize="12sp" />
 
     <com.google.android.material.chip.ChipGroup
         android:id="@+id/chipGroupFilter"
@@ -77,7 +79,7 @@
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/rvQueue"
         android:layout_width="match_parent"
-        android:layout_height="360dp"
+        android:layout_height="390dp"
         android:layout_marginTop="10dp"
         android:clipToPadding="false"
         tools:listitem="@layout/item_queue_track" />
