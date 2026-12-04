@@ -154,4 +154,16 @@
     <string name="artwork_style_photo">Ambiental (Foto)</string>
     <string name="artwork_style_75_fade">75% Difuminada</string>
     <string name="cd_player_drag_handle">Desliza hacia abajo desde la barra superior para minimizar el reproductor</string>
+
+    <!-- Biblioteca 2x2 Smart Collections & Sort Bar -->
+    <string name="library_sort_recent">Fecha añadida</string>
+    <string name="library_sort_most_played">Más escuchadas</string>
+    <string name="library_sort_title">Título A-Z</string>
+    <string name="library_card_favorites">Tus "me gusta"</string>
+    <string name="library_card_downloaded">Descargados</string>
+    <string name="library_card_cached">Guardado en caché</string>
+    <string name="library_card_top50">Mi Top 50</string>
+    <string name="library_track_count_fmt">%1$d pistas</string>
+    <string name="cd_library_search">Buscar en biblioteca y catálogo</string>
+    <string name="cd_library_layout_toggle">Alternar vista de cuadrícula o lista</string>
 </resources>

@@ -17,12 +17,13 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent">
 
-        <!-- Warm Deep Burgundy Top Glow (#49111C -> #0A0908) -->
+        <!-- Unified seamless surface (no harsh header contrast seam) -->
         <View
             android:id="@+id/homeTopGlow"
             android:layout_width="0dp"
             android:layout_height="260dp"
             android:background="@drawable/bg_home_top_glow"
+            android:visibility="gone"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent" />
@@ -457,7 +458,7 @@
                 </androidx.core.widget.NestedScrollView>
 
                 <!-- ==================================================== -->
-                <!-- TAB 1: BIBLIOTECA                                    -->
+                <!-- TAB 1: BIBLIOTECA (Image 1 Sort Bar + 2x2 Grid)      -->
                 <!-- ==================================================== -->
                 <androidx.core.widget.NestedScrollView
                     android:id="@+id/libraryViewContainer"
@@ -473,17 +474,9 @@
                         android:orientation="vertical"
                         android:paddingHorizontal="20dp">
 
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="@string/library_subtitle"
-                            android:textColor="@color/vixy_text_secondary"
-                            android:textSize="12.5sp" />
-
                         <HorizontalScrollView
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
                             android:scrollbars="none">
 
                             <com.google.android.material.chip.ChipGroup
@@ -526,12 +519,337 @@
                             </com.google.android.material.chip.ChipGroup>
                         </HorizontalScrollView>
 
+                        <!-- Sort & Action Row (Image 1 style) -->
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="48dp"
+                            android:layout_marginTop="8dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <LinearLayout
+                                android:id="@+id/llLibrarySortToggle"
+                                android:layout_width="wrap_content"
+                                android:layout_height="48dp"
+                                android:background="?attr/selectableItemBackgroundBorderless"
+                                android:clickable="true"
+                                android:focusable="true"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal"
+                                android:paddingEnd="12dp">
+
+                                <TextView
+                                    android:id="@+id/tvLibrarySortLabel"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:fontFamily="@font/space_grotesk"
+                                    android:text="@string/library_sort_recent"
+                                    android:textColor="@color/veyra_accent_signal_red"
+                                    android:textSize="14.5sp"
+                                    android:textStyle="bold" />
+
+                                <ImageView
+                                    android:id="@+id/ivLibrarySortArrow"
+                                    android:layout_width="18dp"
+                                    android:layout_height="18dp"
+                                    android:layout_marginStart="6dp"
+                                    android:importantForAccessibility="no"
+                                    android:src="@drawable/ic_arrow_down"
+                                    app:tint="@color/veyra_accent_signal_red" />
+                            </LinearLayout>
+
+                            <View
+                                android:layout_width="0dp"
+                                android:layout_height="1dp"
+                                android:layout_weight="1" />
+
+                            <ImageButton
+                                android:id="@+id/btnLibrarySearchShortcut"
+                                android:layout_width="48dp"
+                                android:layout_height="48dp"
+                                android:background="?attr/selectableItemBackgroundBorderless"
+                                android:contentDescription="@string/cd_library_search"
+                                android:padding="12dp"
+                                android:scaleType="centerInside"
+                                android:src="@drawable/ic_search"
+                                app:tint="@color/vixy_text_primary" />
+
+                            <ImageButton
+                                android:id="@+id/btnLibraryLayoutToggle"
+                                android:layout_width="48dp"
+                                android:layout_height="48dp"
+                                android:background="?attr/selectableItemBackgroundBorderless"
+                                android:contentDescription="@string/cd_library_layout_toggle"
+                                android:padding="12dp"
+                                android:scaleType="centerInside"
+                                android:src="@drawable/ic_grid_2x2"
+                                app:tint="@color/vixy_text_primary" />
+                        </LinearLayout>
+
+                        <!-- 2x2 Large Square Smart Tiles Grid (Image 1) -->
+                        <LinearLayout
+                            android:id="@+id/librarySmartGrid"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:orientation="vertical">
+
+                            <!-- Row 1: Tus "me gusta" & Descargados -->
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:baselineAligned="false"
+                                android:orientation="horizontal">
+
+                                <!-- Tile 1: Tus "me gusta" -->
+                                <LinearLayout
+                                    android:id="@+id/cardLibFavorites"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginEnd="8dp"
+                                    android:layout_weight="1"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:orientation="vertical">
+
+                                    <androidx.constraintlayout.widget.ConstraintLayout
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content">
+
+                                        <FrameLayout
+                                            android:layout_width="0dp"
+                                            android:layout_height="0dp"
+                                            android:background="@drawable/bg_library_smart_tile"
+                                            android:foreground="?attr/selectableItemBackground"
+                                            app:layout_constraintDimensionRatio="1:1"
+                                            app:layout_constraintEnd_toEndOf="parent"
+                                            app:layout_constraintStart_toStartOf="parent"
+                                            app:layout_constraintTop_toTopOf="parent">
+
+                                            <ImageView
+                                                android:layout_width="58dp"
+                                                android:layout_height="58dp"
+                                                android:layout_gravity="center"
+                                                android:importantForAccessibility="no"
+                                                android:src="@drawable/ic_star_outline"
+                                                app:tint="@color/vixy_text_primary" />
+                                        </FrameLayout>
+                                    </androidx.constraintlayout.widget.ConstraintLayout>
+
+                                    <TextView
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="8dp"
+                                        android:ellipsize="end"
+                                        android:fontFamily="@font/space_grotesk"
+                                        android:maxLines="1"
+                                        android:text="@string/library_card_favorites"
+                                        android:textColor="@color/vixy_text_primary"
+                                        android:textSize="15sp"
+                                        android:textStyle="bold" />
+
+                                    <TextView
+                                        android:id="@+id/tvLibFavoritesCount"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="2dp"
+                                        android:fontFamily="@font/jetbrains_mono"
+                                        android:maxLines="1"
+                                        android:textColor="@color/vixy_text_secondary"
+                                        android:textSize="11sp" />
+                                </LinearLayout>
+
+                                <!-- Tile 2: Descargados -->
+                                <LinearLayout
+                                    android:id="@+id/cardLibLocal"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="8dp"
+                                    android:layout_weight="1"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:orientation="vertical">
+
+                                    <androidx.constraintlayout.widget.ConstraintLayout
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content">
+
+                                        <FrameLayout
+                                            android:layout_width="0dp"
+                                            android:layout_height="0dp"
+                                            android:background="@drawable/bg_library_smart_tile"
+                                            android:foreground="?attr/selectableItemBackground"
+                                            app:layout_constraintDimensionRatio="1:1"
+                                            app:layout_constraintEnd_toEndOf="parent"
+                                            app:layout_constraintStart_toStartOf="parent"
+                                            app:layout_constraintTop_toTopOf="parent">
+
+                                            <ImageView
+                                                android:layout_width="58dp"
+                                                android:layout_height="58dp"
+                                                android:layout_gravity="center"
+                                                android:importantForAccessibility="no"
+                                                android:src="@drawable/ic_library_downloaded"
+                                                app:tint="@color/vixy_text_primary" />
+                                        </FrameLayout>
+                                    </androidx.constraintlayout.widget.ConstraintLayout>
+
+                                    <TextView
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="8dp"
+                                        android:ellipsize="end"
+                                        android:fontFamily="@font/space_grotesk"
+                                        android:maxLines="1"
+                                        android:text="@string/library_card_downloaded"
+                                        android:textColor="@color/vixy_text_primary"
+                                        android:textSize="15sp"
+                                        android:textStyle="bold" />
+
+                                    <TextView
+                                        android:id="@+id/tvLibLocalCount"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="2dp"
+                                        android:fontFamily="@font/jetbrains_mono"
+                                        android:maxLines="1"
+                                        android:textColor="@color/vixy_text_secondary"
+                                        android:textSize="11sp" />
+                                </LinearLayout>
+                            </LinearLayout>
+
+                            <!-- Row 2: Guardado en caché & Mi Top 50 -->
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="18dp"
+                                android:baselineAligned="false"
+                                android:orientation="horizontal">
+
+                                <!-- Tile 3: Guardado en caché -->
+                                <LinearLayout
+                                    android:id="@+id/cardLibCached"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginEnd="8dp"
+                                    android:layout_weight="1"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:orientation="vertical">
+
+                                    <androidx.constraintlayout.widget.ConstraintLayout
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content">
+
+                                        <FrameLayout
+                                            android:layout_width="0dp"
+                                            android:layout_height="0dp"
+                                            android:background="@drawable/bg_library_smart_tile"
+                                            android:foreground="?attr/selectableItemBackground"
+                                            app:layout_constraintDimensionRatio="1:1"
+                                            app:layout_constraintEnd_toEndOf="parent"
+                                            app:layout_constraintStart_toStartOf="parent"
+                                            app:layout_constraintTop_toTopOf="parent">
+
+                                            <ImageView
+                                                android:layout_width="58dp"
+                                                android:layout_height="58dp"
+                                                android:layout_gravity="center"
+                                                android:importantForAccessibility="no"
+                                                android:src="@drawable/ic_library_sync"
+                                                app:tint="@color/vixy_text_primary" />
+                                        </FrameLayout>
+                                    </androidx.constraintlayout.widget.ConstraintLayout>
+
+                                    <TextView
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="8dp"
+                                        android:ellipsize="end"
+                                        android:fontFamily="@font/space_grotesk"
+                                        android:maxLines="1"
+                                        android:text="@string/library_card_cached"
+                                        android:textColor="@color/vixy_text_primary"
+                                        android:textSize="15sp"
+                                        android:textStyle="bold" />
+
+                                    <TextView
+                                        android:id="@+id/tvLibCachedCount"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="2dp"
+                                        android:fontFamily="@font/jetbrains_mono"
+                                        android:maxLines="1"
+                                        android:textColor="@color/vixy_text_secondary"
+                                        android:textSize="11sp" />
+                                </LinearLayout>
+
+                                <!-- Tile 4: Mi Top 50 -->
+                                <LinearLayout
+                                    android:id="@+id/cardLibTop50"
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="8dp"
+                                    android:layout_weight="1"
+                                    android:clickable="true"
+                                    android:focusable="true"
+                                    android:orientation="vertical">
+
+                                    <androidx.constraintlayout.widget.ConstraintLayout
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content">
+
+                                        <FrameLayout
+                                            android:layout_width="0dp"
+                                            android:layout_height="0dp"
+                                            android:background="@drawable/bg_library_smart_tile"
+                                            android:foreground="?attr/selectableItemBackground"
+                                            app:layout_constraintDimensionRatio="1:1"
+                                            app:layout_constraintEnd_toEndOf="parent"
+                                            app:layout_constraintStart_toStartOf="parent"
+                                            app:layout_constraintTop_toTopOf="parent">
+
+                                            <ImageView
+                                                android:layout_width="58dp"
+                                                android:layout_height="58dp"
+                                                android:layout_gravity="center"
+                                                android:importantForAccessibility="no"
+                                                android:src="@drawable/ic_library_trending"
+                                                app:tint="@color/vixy_text_primary" />
+                                        </FrameLayout>
+                                    </androidx.constraintlayout.widget.ConstraintLayout>
+
+                                    <TextView
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="8dp"
+                                        android:ellipsize="end"
+                                        android:fontFamily="@font/space_grotesk"
+                                        android:maxLines="1"
+                                        android:text="@string/library_card_top50"
+                                        android:textColor="@color/vixy_text_primary"
+                                        android:textSize="15sp"
+                                        android:textStyle="bold" />
+
+                                    <TextView
+                                        android:id="@+id/tvLibTop50Count"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="2dp"
+                                        android:fontFamily="@font/jetbrains_mono"
+                                        android:maxLines="1"
+                                        android:textColor="@color/vixy_text_secondary"
+                                        android:textSize="11sp" />
+                                </LinearLayout>
+                            </LinearLayout>
+                        </LinearLayout>
+
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnLibraryScanLocal"
                             style="@style/Widget.Material3.Button.OutlinedButton"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
+                            android:layout_marginTop="18dp"
                             android:fontFamily="@font/jetbrains_mono"
                             android:minHeight="48dp"
                             android:text="@string/action_scan_local_button"

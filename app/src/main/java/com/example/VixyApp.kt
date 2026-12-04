@@ -27,8 +27,11 @@ class VixyApp : Application() {
         super.onCreate()
         val database = VixyDatabase.getInstance(this)
         val localProvider = LocalMediaStoreProvider(this)
+        com.example.data.source.newpipe.NewPipeOkHttpDownloader.ensureInitialized(
+            CacheManager.sharedHttpClient
+        )
         val youtubeProvider = YoutubeOpenSourceProvider(
-            client = com.example.data.source.innertube.YouTubeMusicInnerTubeClient(
+            newPipeClient = com.example.data.source.newpipe.NewPipeCatalogClient(
                 httpClient = CacheManager.sharedHttpClient
             )
         )

@@ -11,6 +11,8 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.MotionEvent
@@ -35,9 +37,9 @@ import kotlin.math.sin
  *  2 -> Buscar (Magnifying Glass)
  *  3 -> Ajustes (Gear — far right)
  *
- * Unselected tabs collapse to clean alabaster outline icons; ONLY the active tab expands
- * horizontally inside a rounded burgundy pill showing [Icon + Label] with an elastic
- * jelly stretch-and-settle animation when gliding between tabs.
+ * Auto-collapses after 30 seconds without touch: the active tab's label fades out and the
+ * capsule + inner pill shrink smoothly centered around the icons. Tapping the bar restores the
+ * expanded capsule and active tab word immediately.
  */
 class FloatingNavBarView @JvmOverloads constructor(
     context: Context,
@@ -63,8 +65,15 @@ class FloatingNavBarView @JvmOverloads constructor(
     private var pillLeftX = 0f
     private var pillRightX = 0f
     private var jellyStretchFactor = 0f
+    private var labelExpandFactor = 1f
+    private var isLabelExpanded = true
+
     private var tabAnimator: ValueAnimator? = null
+    private var expandCollapseAnimator: ValueAnimator? = null
     private var onTabSelectedListener: ((Int) -> Unit)? = null
+
+    private val idleHandler = Handler(Looper.getMainLooper())
+    private val idleCollapseRunnable = Runnable { collapseToIconDock(animate = true) }
 
     @ColorInt
     private var accentColor: Int = 0xFF49111C.toInt()
@@ -127,7 +136,15 @@ class FloatingNavBarView @JvmOverloads constructor(
         contentDescription = context.getString(R.string.cd_floating_navbar)
         outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: android.graphics.Outline) {
-                if (view.width > 0 && view.height > 0) {
+                if (outerRect.width() > 0f && outerRect.height() > 0f) {
+                    outline.setRoundRect(
+                        outerRect.left.toInt(),
+                        outerRect.top.toInt(),
+                        outerRect.right.toInt(),
+                        outerRect.bottom.toInt(),
+                        outerRect.height() / 2f
+                    )
+                } else if (view.width > 0 && view.height > 0) {
                     outline.setRoundRect(0, 0, view.width, view.height, view.height / 2f)
                 }
             }
@@ -158,10 +175,18 @@ class FloatingNavBarView @JvmOverloads constructor(
 
     fun getSelectedTab(): Int = selectedIndex
 
+    fun isLabelDockExpanded(): Boolean = isLabelExpanded
+
     fun setSelectedTab(index: Int, animate: Boolean = true, notifyListener: Boolean = false) {
         val clamped = index.coerceIn(0, tabs.lastIndex)
         val changed = clamped != selectedIndex
         selectedIndex = clamped
+
+        if (!isLabelExpanded) {
+            expandLabelDock(animate = animate)
+        } else {
+            scheduleIdleCollapse()
+        }
 
         if (animate && width > 0) {
             animateToTab(clamped)
@@ -177,6 +202,48 @@ class FloatingNavBarView @JvmOverloads constructor(
 
         if (notifyListener && changed) {
             onTabSelectedListener?.invoke(clamped)
+        }
+    }
+
+    fun collapseToIconDock(animate: Boolean = true) {
+        idleHandler.removeCallbacks(idleCollapseRunnable)
+        if (!isLabelExpanded && labelExpandFactor == 0f) return
+        isLabelExpanded = false
+        animateLabelExpandFactor(target = 0f, animate = animate)
+    }
+
+    fun expandLabelDock(animate: Boolean = true) {
+        scheduleIdleCollapse()
+        if (isLabelExpanded && labelExpandFactor == 1f) return
+        isLabelExpanded = true
+        animateLabelExpandFactor(target = 1f, animate = animate)
+    }
+
+    private fun scheduleIdleCollapse() {
+        idleHandler.removeCallbacks(idleCollapseRunnable)
+        if (isAttachedToWindow && visibility == VISIBLE) {
+            idleHandler.postDelayed(idleCollapseRunnable, IDLE_COLLAPSE_TIMEOUT_MS)
+        }
+    }
+
+    private fun animateLabelExpandFactor(target: Float, animate: Boolean) {
+        expandCollapseAnimator?.cancel()
+        if (!animate || width <= 0) {
+            labelExpandFactor = target
+            recomputeSlotGeometry()
+            invalidate()
+            return
+        }
+        val start = labelExpandFactor
+        expandCollapseAnimator = ValueAnimator.ofFloat(start, target).apply {
+            duration = if (target > start) 340L else 380L
+            interpolator = if (target > start) jellyInterpolator else fluidNavInterpolator
+            addUpdateListener { anim ->
+                labelExpandFactor = (anim.animatedValue as Float).coerceIn(0f, 1.06f)
+                recomputeSlotGeometry()
+                invalidate()
+            }
+            start()
         }
     }
 
@@ -205,20 +272,44 @@ class FloatingNavBarView @JvmOverloads constructor(
         }
     }
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (isLabelExpanded) {
+            scheduleIdleCollapse()
+        }
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (visibility == VISIBLE && isLabelExpanded) {
+            scheduleIdleCollapse()
+        } else {
+            idleHandler.removeCallbacks(idleCollapseRunnable)
+        }
+    }
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        val inset = 1.2f * density
-        outerRect.set(inset, inset, w - inset, h - inset)
         recomputeSlotGeometry()
     }
 
     private fun recomputeSlotGeometry() {
-        if (width <= 0) return
-        val horizontalPad = 8f * density
-        val usableWidth = (width - horizontalPad * 2f).coerceAtLeast(1f)
+        if (width <= 0 || height <= 0) return
+        val inset = 1.2f * density
+        val fullBarWidth = (width - inset * 2f).coerceAtLeast(1f)
+        val compactBarWidth = (212f * density).coerceAtMost(fullBarWidth)
+        val expand = labelExpandFactor.coerceIn(0f, 1f)
+        val currentBarWidth = compactBarWidth + (fullBarWidth - compactBarWidth) * expand
+        val barLeft = (width - currentBarWidth) * 0.5f
+        val barRight = barLeft + currentBarWidth
+        outerRect.set(barLeft, inset, barRight, height - inset)
+        invalidateOutline()
+
+        val horizontalPad = (6f + 2f * expand) * density
+        val usableWidth = (currentBarWidth - horizontalPad * 2f).coerceAtLeast(1f)
 
         val collapsedWeight = 1.0f
-        val expandedExtra = 1.48f
+        val expandedExtra = 1.48f * expand
         var totalWeight = 0f
         val weights = FloatArray(tabs.size)
         for (i in tabs.indices) {
@@ -227,7 +318,7 @@ class FloatingNavBarView @JvmOverloads constructor(
             totalWeight += w
         }
 
-        var cursorX = horizontalPad
+        var cursorX = barLeft + horizontalPad
         var weightedLeft = 0f
         var weightedRight = 0f
         var weightSum = 0f
@@ -264,8 +355,13 @@ class FloatingNavBarView @JvmOverloads constructor(
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!isEnabled || width <= 0) return false
+        val hitSlop = 10f * density
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if (event.x < outerRect.left - hitSlop || event.x > outerRect.right + hitSlop) {
+                    return false
+                }
+                idleHandler.removeCallbacks(idleCollapseRunnable)
                 animate().cancel()
                 animate()
                     .scaleX(0.975f)
@@ -283,6 +379,7 @@ class FloatingNavBarView @JvmOverloads constructor(
                     .setDuration(180L)
                     .setInterpolator(jellyInterpolator)
                     .start()
+                if (isLabelExpanded) scheduleIdleCollapse()
                 return true
             }
             MotionEvent.ACTION_UP -> {
@@ -306,11 +403,20 @@ class FloatingNavBarView @JvmOverloads constructor(
                 if (touchX > slotRights[tabs.lastIndex]) tappedIndex = tabs.lastIndex
 
                 playSoundEffect(SoundEffectConstants.CLICK)
+                val wasCollapsed = !isLabelExpanded
+                if (wasCollapsed) {
+                    expandLabelDock(animate = true)
+                } else {
+                    scheduleIdleCollapse()
+                }
+
                 if (tappedIndex != selectedIndex) {
                     setSelectedTab(tappedIndex, animate = true, notifyListener = true)
                 } else {
                     animateToTab(tappedIndex)
-                    onTabSelectedListener?.invoke(tappedIndex)
+                    if (!wasCollapsed) {
+                        onTabSelectedListener?.invoke(tappedIndex)
+                    }
                 }
                 performClick()
                 return true
@@ -330,18 +436,24 @@ class FloatingNavBarView @JvmOverloads constructor(
         if (slotRights.lastOrNull() == 0f) recomputeSlotGeometry()
 
         val outerRadius = outerRect.height() / 2f
+        val expand = labelExpandFactor.coerceIn(0f, 1f)
 
         // 1. Solid Obsidian pill container + subtle Alabaster border
         canvas.drawRoundRect(outerRect, outerRadius, outerRadius, barBackgroundPaint)
         canvas.drawRoundRect(outerRect, outerRadius, outerRadius, barBorderPaint)
 
-        // 2. Jelly gliding inner pill behind active tab
+        // 2. Jelly gliding inner pill behind active tab (shrinks smoothly around icon when idle)
         val vInset = 7f * density + (2.4f * density * jellyStretchFactor)
         val extraStretchX = 6f * density * jellyStretchFactor
+        val pillCenterX = (pillLeftX + pillRightX) * 0.5f
+        val expandedHalfW = ((pillRightX - pillLeftX) * 0.5f - 3f * density).coerceAtLeast(20f * density)
+        val compactHalfW = ((height - vInset * 2f) * 0.5f).coerceAtLeast(21f * density)
+        val currentHalfW = compactHalfW + (expandedHalfW - compactHalfW) * expand + extraStretchX
+
         activePillRect.set(
-            (pillLeftX - extraStretchX + 3f * density).coerceAtLeast(outerRect.left + 5f * density),
+            (pillCenterX - currentHalfW).coerceAtLeast(outerRect.left + 5f * density),
             vInset,
-            (pillRightX + extraStretchX - 3f * density).coerceAtMost(outerRect.right - 5f * density),
+            (pillCenterX + currentHalfW).coerceAtMost(outerRect.right - 5f * density),
             height - vInset
         )
         val pillRadius = activePillRect.height() / 2f
@@ -360,7 +472,7 @@ class FloatingNavBarView @JvmOverloads constructor(
         canvas.drawRoundRect(activePillRect, pillRadius, pillRadius, activePillFillPaint)
         canvas.drawRoundRect(activePillRect, pillRadius, pillRadius, activePillBorderPaint)
 
-        // 3. Draw 4 tabs: inactive = centered outline icon only; active = [Icon + Label] inside pill
+        // 3. Draw 4 tabs: inactive = centered outline icon only; active = [Icon + Label] or centered icon when idle
         val centerY = height * 0.5f
         val fontMetrics = labelPaint.fontMetrics
         val labelBaselineOffset = -(fontMetrics.ascent + fontMetrics.descent) * 0.5f
@@ -370,17 +482,18 @@ class FloatingNavBarView @JvmOverloads constructor(
             val slotRight = slotRights[i]
             val slotWidth = slotRight - slotLeft
             val focus = tabFocusWeights[i].coerceIn(0f, 1f)
+            val labelFocus = (focus * expand).coerceIn(0f, 1f)
 
             val label = tabs[i].label
             val textWidth = labelPaint.measureText(label)
             val iconSize = 18.5f * density
             val gap = 7.5f * density
 
-            // Center shifts smoothly from exact slot center (when collapsed) to icon+label pair center (when expanded)
+            // Center shifts smoothly from exact slot center (when idle/inactive) to icon+label pair center (when expanded)
             val collapsedIconCenterX = slotLeft + slotWidth * 0.5f
             val totalPairWidth = iconSize + gap + textWidth
             val expandedIconCenterX = slotLeft + (slotWidth - totalPairWidth) * 0.5f + iconSize * 0.5f
-            val iconCenterX = collapsedIconCenterX + (expandedIconCenterX - collapsedIconCenterX) * focus
+            val iconCenterX = collapsedIconCenterX + (expandedIconCenterX - collapsedIconCenterX) * labelFocus
             val iconScale = 1f + 0.08f * focus
 
             val iconAlpha = (165 + (90 * focus)).toInt().coerceIn(0, 255)
@@ -395,8 +508,8 @@ class FloatingNavBarView @JvmOverloads constructor(
             drawTabIcon(canvas, i, filled = focus > 0.6f)
             canvas.restore()
 
-            if (focus > 0.28f) {
-                val textAlpha = (((focus - 0.28f) / 0.72f).coerceIn(0f, 1f) * 255f).toInt()
+            if (labelFocus > 0.28f) {
+                val textAlpha = (((labelFocus - 0.28f) / 0.72f).coerceIn(0f, 1f) * 255f).toInt()
                 labelPaint.color = withAlpha(alabaster, textAlpha)
                 val textStartX = iconCenterX + iconSize * 0.5f + gap
                 canvas.save()
@@ -509,7 +622,13 @@ class FloatingNavBarView @JvmOverloads constructor(
     }
 
     override fun onDetachedFromWindow() {
+        idleHandler.removeCallbacks(idleCollapseRunnable)
         tabAnimator?.cancel()
+        expandCollapseAnimator?.cancel()
         super.onDetachedFromWindow()
+    }
+
+    companion object {
+        const val IDLE_COLLAPSE_TIMEOUT_MS = 30_000L
     }
 }

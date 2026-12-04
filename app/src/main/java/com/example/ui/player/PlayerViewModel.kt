@@ -512,6 +512,24 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    fun openSmartCollection(
+        title: String,
+        subtitle: String,
+        badge: String,
+        tracks: List<Track>
+    ) {
+        collectionDetailJob?.cancel()
+        _collectionDetail.value = CollectionDetailState(
+            title = title,
+            subtitle = subtitle,
+            badge = badge,
+            artworkUri = tracks.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri,
+            tracks = tracks,
+            isLoading = false,
+            errorMessage = if (tracks.isEmpty()) "Aún no hay pistas en esta sección." else null
+        )
+    }
+
     fun openRemoteCollection(collection: RemoteMusicCollection) {
         collectionDetailJob?.cancel()
         _collectionDetail.value = CollectionDetailState(

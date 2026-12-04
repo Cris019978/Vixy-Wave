@@ -10,6 +10,8 @@ import com.example.data.model.ResolvedAudioStream
 import com.example.data.model.SearchResultPage
 import com.example.data.model.Track
 import com.example.data.source.innertube.YouTubeMusicInnerTubeClient
+import com.example.data.source.newpipe.NewPipeCatalogClient
+import com.example.data.source.newpipe.NewPipeStreamResolver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -19,15 +21,16 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.coroutineContext
 
 /**
- * Decoupled [AudioSourceProvider] backed by [YouTubeMusicInnerTubeClient] (pure Kotlin + OkHttp +
- * kotlinx.serialization). Completely independent from UI and Media3/ExoPlayer.
+ * Decoupled [AudioSourceProvider] backed by **NewPipeExtractor** ([NewPipeCatalogClient] +
+ * [NewPipeStreamResolver]), completely independent from UI and Media3/ExoPlayer.
  */
 class YoutubeOpenSourceProvider(
+    private val newPipeClient: NewPipeCatalogClient = NewPipeCatalogClient(),
     private val client: YouTubeMusicInnerTubeClient = YouTubeMusicInnerTubeClient()
 ) : AudioSourceProvider {
 
     override val providerId: String = PROVIDER_ID
-    override val displayName: String = "YouTube Music InnerTube"
+    override val displayName: String = "NewPipeExtractor · YouTube Music"
     override val sourceType: AudioSourceType = AudioSourceType.REMOTE_FREE
     override val supportsRemoteSearch: Boolean = true
 
@@ -66,7 +69,7 @@ class YoutubeOpenSourceProvider(
         pageToken: String?
     ): CatalogSearchResult = withContext(Dispatchers.IO) {
         coroutineContext.ensureActive()
-        client.searchMusic(
+        newPipeClient.searchMusic(
             query = query,
             filter = filter,
             continuationToken = pageToken
@@ -75,13 +78,13 @@ class YoutubeOpenSourceProvider(
 
     override suspend fun fetchExploreMixes(): List<RecommendedPlaylist> = withContext(Dispatchers.IO) {
         coroutineContext.ensureActive()
-        client.fetchExploreMixes()
+        newPipeClient.fetchExploreMixes()
     }
 
     override suspend fun fetchCollectionTracks(browseId: String): List<Track> =
         withContext(Dispatchers.IO) {
             coroutineContext.ensureActive()
-            client.browseCollectionTracks(browseId)
+            newPipeClient.browseCollectionTracks(browseId)
         }
 
     override suspend fun resolvePlayableStream(track: Track): ResolvedAudioStream =
@@ -95,7 +98,7 @@ class YoutubeOpenSourceProvider(
 
             coroutineContext.ensureActive()
             try {
-                client.resolveAudioStream(
+                newPipeClient.resolveAudioStream(
                     videoId = videoId,
                     trackId = track.id,
                     excludedUrls = excluded
@@ -127,7 +130,7 @@ class YoutubeOpenSourceProvider(
         }
 
         return try {
-            client.resolveAudioStream(
+            newPipeClient.resolveAudioStream(
                 videoId = videoId,
                 trackId = trackId,
                 excludedUrls = excluded

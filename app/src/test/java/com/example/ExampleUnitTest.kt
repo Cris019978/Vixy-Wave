@@ -10,6 +10,8 @@ import com.example.data.source.YoutubeOpenSourceProvider
 import com.example.data.source.innertube.AudioStreamResolver
 import com.example.data.source.innertube.InnerTubeStreamResolver
 import com.example.data.source.innertube.YouTubeMusicInnerTubeClient
+import com.example.data.source.newpipe.NewPipeCatalogClient
+import com.example.data.source.newpipe.NewPipeStreamResolver
 import com.example.playback.PlaybackStateSnapshot
 import com.example.theme.ArtworkDisplayStyle
 import com.example.theme.ProgressVisualStyle
@@ -17,11 +19,16 @@ import com.example.theme.VeyraDisplayMode
 import com.example.theme.VeyraThemeState
 import com.example.theme.VeyraTimeFormatter
 import com.example.ui.player.PlayerViewModel
+import com.example.ui.views.FloatingNavBarView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.schabi.newpipe.extractor.MediaFormat
+import org.schabi.newpipe.extractor.stream.AudioStream
+import org.schabi.newpipe.extractor.stream.AudioTrackType
+import org.schabi.newpipe.extractor.stream.DeliveryMethod
 
 class ExampleUnitTest {
 
@@ -568,5 +575,63 @@ class ExampleUnitTest {
         assertTrue(clients.any { it.clientName == "IOS" && it.isNativeMobile })
         assertTrue(clients.any { it.clientName == "TVHTML5" && !it.isNativeMobile })
         assertEquals(ProgressVisualStyle.ORGANIC_WAVE, VeyraThemeState().progressStyle)
+    }
+
+    @Test
+    fun `newpipe stream resolver ranks progressive opus ahead of m4a and ignores hls`() {
+        val hlsStream = AudioStream.Builder()
+            .setId("234")
+            .setContent("https://rr1.example.com/hls/playlist.m3u8", true)
+            .setMediaFormat(MediaFormat.M4A)
+            .setDeliveryMethod(DeliveryMethod.HLS)
+            .setAverageBitrate(128)
+            .build()
+
+        val m4aStream = AudioStream.Builder()
+            .setId("140")
+            .setContent("https://rr1.example.com/audio140.m4a", true)
+            .setMediaFormat(MediaFormat.M4A)
+            .setDeliveryMethod(DeliveryMethod.PROGRESSIVE_HTTP)
+            .setAverageBitrate(129)
+            .setAudioTrackType(AudioTrackType.ORIGINAL)
+            .build()
+
+        val opusStream = AudioStream.Builder()
+            .setId("251")
+            .setContent("https://rr1.example.com/audio251.webm", true)
+            .setMediaFormat(MediaFormat.WEBMA_OPUS)
+            .setDeliveryMethod(DeliveryMethod.PROGRESSIVE_HTTP)
+            .setAverageBitrate(160)
+            .setAudioTrackType(AudioTrackType.ORIGINAL)
+            .build()
+
+        val resolver = NewPipeStreamResolver(fallbackResolver = null)
+        val ranked = resolver.rankAudioStreams(
+            streams = listOf(hlsStream, m4aStream, opusStream),
+            trackId = "yt_np1"
+        )
+
+        assertEquals(2, ranked.size)
+        assertEquals("https://rr1.example.com/audio251.webm", ranked[0].streamUrl)
+        assertEquals("OPUS", ranked[0].codec)
+        assertEquals(160, ranked[0].bitrateKbps)
+        assertEquals("https://rr1.example.com/audio140.m4a", ranked[1].streamUrl)
+        assertEquals("M4A", ranked[1].codec)
+
+        var resolvedId: String? = null
+        val catalog = NewPipeCatalogClient(streamResolver = object : AudioStreamResolver {
+            override fun resolveStream(
+                videoId: String,
+                trackId: String,
+                excludedUrls: Set<String>
+            ): ResolvedAudioStream {
+                resolvedId = videoId
+                return ranked.first()
+            }
+        })
+        val picked = catalog.resolveAudioStream("npVid99", "yt_npVid99")
+        assertEquals("npVid99", resolvedId)
+        assertEquals("OPUS", picked.codec)
+        assertEquals(30_000L, FloatingNavBarView.IDLE_COLLAPSE_TIMEOUT_MS)
     }
 }

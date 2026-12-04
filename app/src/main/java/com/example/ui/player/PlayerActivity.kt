@@ -86,6 +86,8 @@ class PlayerActivity : AppCompatActivity() {
     private var lastLoadedArtworkKey: String? = null
     private var currentHomeTab: Int = 0
     private var currentLibraryFilter: Int = 0
+    private var librarySortMode: Int = 0 // 0=Fecha añadida, 1=Más escuchadas, 2=Título A-Z
+    private var isLibraryGridVisible: Boolean = true
     private var isSyncingSettingsUi = false
     private var lastAppliedDisplayMode: VeyraDisplayMode? = null
     private var lastAppliedArtworkStyle: ArtworkDisplayStyle? = null
@@ -327,6 +329,57 @@ class PlayerActivity : AppCompatActivity() {
                 else -> 0
             }
             renderLibraryTab(viewModel.uiState.value)
+        }
+        binding.llLibrarySortToggle.setOnClickListener {
+            librarySortMode = (librarySortMode + 1) % 3
+            renderLibraryTab(viewModel.uiState.value)
+        }
+        binding.btnLibrarySearchShortcut.setOnClickListener {
+            selectHomeTab(2, syncNavBar = true)
+            binding.etInlineSearchQuery.requestFocus()
+        }
+        binding.btnLibraryLayoutToggle.setOnClickListener {
+            isLibraryGridVisible = !isLibraryGridVisible
+            renderLibraryTab(viewModel.uiState.value)
+        }
+        binding.cardLibFavorites.setOnClickListener {
+            val tracks = sortLibraryTracks(viewModel.uiState.value.allTracks.filter { it.isFavorite })
+            viewModel.openSmartCollection(
+                title = getString(R.string.library_card_favorites),
+                subtitle = getString(R.string.library_track_count_fmt, tracks.size),
+                badge = "BIBLIOTECA",
+                tracks = tracks
+            )
+        }
+        binding.cardLibLocal.setOnClickListener {
+            val tracks = sortLibraryTracks(
+                viewModel.uiState.value.allTracks.filter { it.sourceType == AudioSourceType.LOCAL }
+            )
+            viewModel.openSmartCollection(
+                title = getString(R.string.library_card_downloaded),
+                subtitle = getString(R.string.library_track_count_fmt, tracks.size),
+                badge = "LOCAL",
+                tracks = tracks
+            )
+        }
+        binding.cardLibCached.setOnClickListener {
+            val tracks = sortLibraryTracks(viewModel.uiState.value.allTracks.filter { it.isCachedOffline })
+            viewModel.openSmartCollection(
+                title = getString(R.string.library_card_cached),
+                subtitle = getString(R.string.library_track_count_fmt, tracks.size),
+                badge = "OFFLINE",
+                tracks = tracks
+            )
+        }
+        binding.cardLibTop50.setOnClickListener {
+            val state = viewModel.uiState.value
+            val tracks = (state.mostPlayedTracks.ifEmpty { state.allTracks }).take(50)
+            viewModel.openSmartCollection(
+                title = getString(R.string.library_card_top50),
+                subtitle = getString(R.string.library_track_count_fmt, tracks.size),
+                badge = "TOP 50",
+                tracks = tracks
+            )
         }
 
         // Tab 3: Ajustes visual cards & grouped rows
@@ -783,8 +836,10 @@ class PlayerActivity : AppCompatActivity() {
     private fun renderState(state: PlayerUiState) {
         val palette = VeyraThemeResolver.resolve(this, state.theme)
 
-        // Apply Veyra theme tokens across Home + Mini-Player + Full Player
+        // Apply Veyra theme tokens across Home + Mini-Player + Full Player (seamless unified surface)
         binding.playerRoot.setBackgroundColor(palette.background)
+        binding.homeContainer.setBackgroundColor(palette.background)
+        binding.homeTopGlow.visibility = View.GONE
         binding.fullPlayerOverlay.setBackgroundColor(palette.background)
         binding.collectionDetailOverlay.setBackgroundColor(palette.background)
         binding.homeStatusDot.backgroundTintList = ColorStateList.valueOf(palette.accent)
@@ -1184,14 +1239,52 @@ class PlayerActivity : AppCompatActivity() {
         )
     }
 
+    private fun sortLibraryTracks(tracks: List<Track>): List<Track> {
+        return when (librarySortMode) {
+            1 -> tracks.sortedWith(
+                compareByDescending<Track> { it.playCount }
+                    .thenBy { it.title.lowercase() }
+            )
+            2 -> tracks.sortedBy { it.title.lowercase() }
+            else -> tracks.reversed()
+        }
+    }
+
     private fun renderLibraryTab(state: PlayerUiState) {
         val palette = VeyraThemeResolver.resolve(this, state.theme)
-        val filtered: List<Track> = when (currentLibraryFilter) {
+
+        // Update sort bar indicator
+        binding.tvLibrarySortLabel.text = when (librarySortMode) {
+            1 -> getString(R.string.library_sort_most_played)
+            2 -> getString(R.string.library_sort_title)
+            else -> getString(R.string.library_sort_recent)
+        }
+        binding.tvLibrarySortLabel.setTextColor(palette.accent)
+        binding.ivLibrarySortArrow.imageTintList = ColorStateList.valueOf(palette.accent)
+
+        // Update 2x2 smart collection tile counts and visibility
+        val favCount = state.allTracks.count { it.isFavorite }
+        val localCount = state.allTracks.count { it.sourceType == AudioSourceType.LOCAL }
+        val cachedCount = state.allTracks.count { it.isCachedOffline }
+        val top50Count = (state.mostPlayedTracks.ifEmpty { state.allTracks }).take(50).size
+
+        binding.tvLibFavoritesCount.text = getString(R.string.library_track_count_fmt, favCount)
+        binding.tvLibLocalCount.text = getString(R.string.library_track_count_fmt, localCount)
+        binding.tvLibCachedCount.text = getString(R.string.library_track_count_fmt, cachedCount)
+        binding.tvLibTop50Count.text = getString(R.string.library_track_count_fmt, top50Count)
+
+        binding.librarySmartGrid.visibility = if (isLibraryGridVisible) View.VISIBLE else View.GONE
+        binding.btnLibraryLayoutToggle.imageTintList = ColorStateList.valueOf(
+            if (isLibraryGridVisible) Color.WHITE else palette.accent
+        )
+
+        val baseFiltered: List<Track> = when (currentLibraryFilter) {
             1 -> state.allTracks.filter { it.sourceType == AudioSourceType.LOCAL }
             2 -> state.allTracks.filter { it.isCachedOffline }
             3 -> state.allTracks.filter { it.isFavorite }
             else -> state.allTracks
         }
+        val filtered = sortLibraryTracks(baseFiltered)
         libraryAdapter.submitList(filtered)
         libraryAdapter.updateSelection(state.currentTrack?.id, palette.accent)
         if (filtered.isEmpty()) {

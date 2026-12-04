@@ -58,8 +58,8 @@ android {
   }
   compileOptions {
     isCoreLibraryDesugaringEnabled = true
-    sourceCompatibility = JavaVersion.VERSION_11
-    targetCompatibility = JavaVersion.VERSION_11
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
   }
   buildFeatures {
     viewBinding = true
@@ -102,7 +102,8 @@ dependencies {
   implementation(libs.androidx.media3.database)
   implementation(libs.androidx.media3.common)
 
-  // Lightweight pure-Kotlin InnerTube YouTube Music client (OkHttp + kotlinx.serialization, zero JS/JNI)
+  // NewPipeExtractor + lightweight networking/serialization
+  implementation(libs.newpipe.extractor)
   implementation(libs.okhttp)
   implementation(libs.kotlinx.serialization.json)
 
