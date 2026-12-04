@@ -483,4 +483,47 @@ class ExampleUnitTest {
         assertEquals(1, invCandidates.size)
         assertEquals("https://inv.example.com/progressive.mp4", invCandidates.first().streamUrl)
     }
+
+    @Test
+    fun `innertube search falls back to ytimg cover when thumbnail renderer is missing`() {
+        val provider = YoutubeOpenSourceProvider()
+        val searchMissingThumb = """
+            {
+              "contents": {
+                "tabbedSearchResultsRenderer": {
+                  "tabs": [
+                    {
+                      "tabRenderer": {
+                        "content": {
+                          "sectionListRenderer": {
+                            "contents": [
+                              {
+                                "musicShelfRenderer": {
+                                  "contents": [
+                                    {
+                                      "musicResponsiveListItemRenderer": {
+                                        "playlistItemData": { "videoId": "vidFallBack1" },
+                                        "flexColumns": [
+                                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [ { "text": "Abrázame Jesús" } ] } } },
+                                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [ { "text": "Canción • Artista • 4:46" } ] } } }
+                                        ]
+                                      }
+                                    }
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+        val catalog = provider.parseMusicSearchCatalog(searchMissingThumb, "abrazame")
+        assertEquals(1, catalog.songs.size)
+        assertEquals("https://i.ytimg.com/vi/vidFallBack1/hqdefault.jpg", catalog.songs.first().artworkUri)
+    }
 }

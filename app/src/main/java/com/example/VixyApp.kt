@@ -39,11 +39,14 @@ class VixyApp : Application() {
 
         // Bridge lazy vixy-yt:// URIs into Media3 ResolvingDataSource with stale-URL invalidation
         CacheManager.registerUriResolver(
-            invalidator = { uri ->
-                val raw = uri.toString()
+            invalidator = { originalUri, failedUri ->
+                val raw = originalUri.toString()
                 if (YoutubeOpenSourceProvider.isVixyYoutubeUri(raw)) {
                     val videoId = YoutubeOpenSourceProvider.extractVideoId(raw)
-                    youtubeProvider.invalidateCachedStream("yt_$videoId")
+                    youtubeProvider.invalidateCachedStream(
+                        trackId = "yt_$videoId",
+                        failedStreamUrl = failedUri?.toString()
+                    )
                 }
             }
         ) { uri ->

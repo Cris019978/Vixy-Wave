@@ -32,9 +32,19 @@ class YoutubeOpenSourceProvider(
     override val supportsRemoteSearch: Boolean = true
 
     private val resolvedUrlCache = ConcurrentHashMap<String, ResolvedAudioStream>()
+    private val failedUrlsByTrack = ConcurrentHashMap<String, MutableSet<String>>()
 
-    override fun invalidateCachedStream(trackId: String) {
+    override fun invalidateCachedStream(trackId: String, failedStreamUrl: String?) {
         resolvedUrlCache.remove(trackId)
+        if (!failedStreamUrl.isNullOrBlank()) {
+            val failedSet = failedUrlsByTrack.getOrPut(trackId) {
+                java.util.Collections.synchronizedSet(LinkedHashSet())
+            }
+            if (failedSet.size >= 16) {
+                failedSet.clear()
+            }
+            failedSet.add(failedStreamUrl)
+        }
     }
 
     override suspend fun fetchTracks(): List<Track> = emptyList()
@@ -77,14 +87,19 @@ class YoutubeOpenSourceProvider(
     override suspend fun resolvePlayableStream(track: Track): ResolvedAudioStream =
         withContext(Dispatchers.IO) {
             val videoId = extractVideoId(track.uri)
+            val excluded = failedUrlsByTrack[track.id]?.toSet().orEmpty()
             val cached = resolvedUrlCache[track.id]
-            if (cached != null && !cached.isExpired()) {
+            if (cached != null && !cached.isExpired() && cached.streamUrl !in excluded) {
                 return@withContext cached
             }
 
             coroutineContext.ensureActive()
             try {
-                client.resolveAudioStream(videoId = videoId, trackId = track.id).also {
+                client.resolveAudioStream(
+                    videoId = videoId,
+                    trackId = track.id,
+                    excludedUrls = excluded
+                ).also {
                     resolvedUrlCache[track.id] = it
                 }
             } catch (cancel: CancellationException) {
@@ -105,13 +120,18 @@ class YoutubeOpenSourceProvider(
     fun resolveStreamBlocking(vixyUri: String): ResolvedAudioStream {
         val videoId = extractVideoId(vixyUri)
         val trackId = "yt_$videoId"
+        val excluded = failedUrlsByTrack[trackId]?.toSet().orEmpty()
         val cached = resolvedUrlCache[trackId]
-        if (cached != null && !cached.isExpired()) {
+        if (cached != null && !cached.isExpired() && cached.streamUrl !in excluded) {
             return cached
         }
 
         return try {
-            client.resolveAudioStream(videoId = videoId, trackId = trackId).also {
+            client.resolveAudioStream(
+                videoId = videoId,
+                trackId = trackId,
+                excludedUrls = excluded
+            ).also {
                 resolvedUrlCache[trackId] = it
             }
         } catch (e: IOException) {

@@ -13,6 +13,7 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
 import android.view.animation.DecelerateInterpolator
+import android.view.animation.PathInterpolator
 import android.view.inputmethod.EditorInfo
 import android.text.format.Formatter
 import androidx.activity.OnBackPressedCallback
@@ -250,9 +251,9 @@ class PlayerActivity : AppCompatActivity() {
     private fun setupControls() {
         // Floating frosted-glass pill navigation bar (scroll-reactive in Home)
         binding.floatingNavBar.setOnTabSelectedListener { tabIndex ->
-            selectHomeTab(tabIndex, syncNavBar = false)
+            selectHomeTab(tabIndex, syncNavBar = false, animateTransition = true)
         }
-        selectHomeTab(0, syncNavBar = true)
+        selectHomeTab(0, syncNavBar = true, animateTransition = false)
         setupScrollResponsiveDock()
 
         // Home header & actions (tab switching strictly via FloatingNavBarView)
@@ -444,13 +445,15 @@ class PlayerActivity : AppCompatActivity() {
         })
     }
 
+    private val fluidMotionInterpolator = PathInterpolator(0.22f, 1f, 0.36f, 1f)
+
     private fun setupScrollResponsiveDock() {
         val density = resources.displayMetrics.density
-        val hideThresholdPx = (18f * density).toInt()
-        val showThresholdPx = (-12f * density).toInt()
+        val hideThresholdPx = (12f * density).toInt()
+        val showThresholdPx = (-6f * density).toInt()
 
         val handleVerticalDelta: (Int, Int) -> Unit = { scrollY, dy ->
-            if (scrollY <= 16) {
+            if (scrollY <= 12) {
                 scrollDeltaAccumulator = 0
                 setBottomNavVisible(visible = true, animate = true)
             } else if (dy != 0) {
@@ -496,25 +499,30 @@ class PlayerActivity : AppCompatActivity() {
         binding.miniPlayerBar.animate().cancel()
 
         val targetNavTranslation = if (visible) 0f else slideDownDistance
+        val targetNavScale = if (visible) 1f else 0.92f
         val targetNavAlpha = if (visible) 1f else 0f
         val targetMiniTranslation = if (visible) 0f else slideDownDistance
         binding.floatingNavBar.isEnabled = visible
 
         if (animate) {
-            val interp = DecelerateInterpolator()
+            val durationMs = if (visible) 300L else 260L
             binding.floatingNavBar.animate()
                 .translationY(targetNavTranslation)
+                .scaleX(targetNavScale)
+                .scaleY(targetNavScale)
                 .alpha(targetNavAlpha)
-                .setDuration(230L)
-                .setInterpolator(interp)
+                .setDuration(durationMs)
+                .setInterpolator(fluidMotionInterpolator)
                 .start()
             binding.miniPlayerBar.animate()
                 .translationY(targetMiniTranslation)
-                .setDuration(230L)
-                .setInterpolator(interp)
+                .setDuration(durationMs)
+                .setInterpolator(fluidMotionInterpolator)
                 .start()
         } else {
             binding.floatingNavBar.translationY = targetNavTranslation
+            binding.floatingNavBar.scaleX = targetNavScale
+            binding.floatingNavBar.scaleY = targetNavScale
             binding.floatingNavBar.alpha = targetNavAlpha
             binding.miniPlayerBar.translationY = targetMiniTranslation
         }
@@ -560,13 +568,18 @@ class PlayerActivity : AppCompatActivity() {
         popup.show()
     }
 
-    private fun selectHomeTab(index: Int, syncNavBar: Boolean) {
+    private fun selectHomeTab(
+        index: Int,
+        syncNavBar: Boolean,
+        animateTransition: Boolean = true
+    ) {
         val clamped = index.coerceIn(0, 3)
+        val previousTab = currentHomeTab
         currentHomeTab = clamped
         scrollDeltaAccumulator = 0
         setBottomNavVisible(visible = true, animate = true)
         if (syncNavBar) {
-            binding.floatingNavBar.setSelectedTab(clamped, animate = true, notifyListener = false)
+            binding.floatingNavBar.setSelectedTab(clamped, animate = animateTransition, notifyListener = false)
         }
         collapseBackCallback.isEnabled = viewModel.uiState.value.isPlayerExpanded || clamped != 0
 
@@ -576,15 +589,61 @@ class PlayerActivity : AppCompatActivity() {
             binding.settingsViewContainer,
             binding.searchViewContainer
         )
+        val shiftPx = 14f * resources.displayMetrics.density
+
         tabViews.forEachIndexed { idx, view ->
+            view.animate().cancel()
             if (idx == clamped) {
-                if (view.visibility != View.VISIBLE) {
-                    view.alpha = 0f
+                val alreadyActive = view.visibility == View.VISIBLE && previousTab == clamped && view.alpha >= 0.99f
+                if (!alreadyActive) {
                     view.visibility = View.VISIBLE
-                    view.animate().alpha(1f).setDuration(190L).start()
+                    if (animateTransition) {
+                        view.alpha = 0f
+                        view.scaleX = 0.95f
+                        view.scaleY = 0.95f
+                        view.translationY = shiftPx
+                        view.animate()
+                            .alpha(1f)
+                            .scaleX(1f)
+                            .scaleY(1f)
+                            .translationY(0f)
+                            .setDuration(280L)
+                            .setInterpolator(fluidMotionInterpolator)
+                            .start()
+                    } else {
+                        view.alpha = 1f
+                        view.scaleX = 1f
+                        view.scaleY = 1f
+                        view.translationY = 0f
+                    }
+                }
+            } else if (view.visibility == View.VISIBLE) {
+                if (animateTransition) {
+                    view.animate()
+                        .alpha(0f)
+                        .scaleX(0.94f)
+                        .scaleY(0.94f)
+                        .translationY(shiftPx * 0.65f)
+                        .setDuration(210L)
+                        .setInterpolator(fluidMotionInterpolator)
+                        .withEndAction {
+                            if (currentHomeTab != idx) {
+                                view.visibility = View.GONE
+                                view.alpha = 1f
+                                view.scaleX = 1f
+                                view.scaleY = 1f
+                                view.translationY = 0f
+                            }
+                        }
+                        .start()
+                } else {
+                    view.visibility = View.GONE
+                    view.alpha = 1f
+                    view.scaleX = 1f
+                    view.scaleY = 1f
+                    view.translationY = 0f
                 }
             } else {
-                view.animate().cancel()
                 view.visibility = View.GONE
             }
         }

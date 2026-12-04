@@ -42,7 +42,7 @@ object CacheManager {
     private var uriResolver: ((Uri) -> ResolvedUriResult)? = null
 
     @Volatile
-    private var uriInvalidator: ((Uri) -> Unit)? = null
+    private var uriInvalidator: ((originalUri: Uri, failedUri: Uri?) -> Unit)? = null
 
     val sharedHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -65,7 +65,7 @@ object CacheManager {
      * has zero direct dependency on YouTube or any specific remote extractor.
      */
     fun registerUriResolver(
-        invalidator: ((Uri) -> Unit)? = null,
+        invalidator: ((originalUri: Uri, failedUri: Uri?) -> Unit)? = null,
         resolver: (Uri) -> ResolvedUriResult
     ) {
         uriInvalidator = invalidator
@@ -130,20 +130,22 @@ object CacheManager {
                 return upstream.open(dataSpec)
             }
 
-            return try {
+            var lastError: IOException? = null
+            for (attempt in 0..2) {
                 val resolvedSpec = buildResolvedSpec(dataSpec, originalUri)
                 activeUri = resolvedSpec.uri
-                upstream.open(resolvedSpec)
-            } catch (firstError: IOException) {
-                if (!shouldRetryAfterInvalidation(firstError)) {
-                    throw firstError
+                try {
+                    return upstream.open(resolvedSpec)
+                } catch (err: IOException) {
+                    lastError = err
+                    runCatching { upstream.close() }
+                    if (attempt == 2 || !shouldRetryAfterInvalidation(err)) {
+                        throw err
+                    }
+                    uriInvalidator?.invoke(originalUri, resolvedSpec.uri)
                 }
-                runCatching { upstream.close() }
-                uriInvalidator?.invoke(originalUri)
-                val freshSpec = buildResolvedSpec(dataSpec, originalUri)
-                activeUri = freshSpec.uri
-                upstream.open(freshSpec)
             }
+            throw lastError ?: IOException("Failed to open resolved audio stream")
         }
 
         @Throws(IOException::class)

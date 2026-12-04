@@ -91,5 +91,5 @@ interface AudioSourceProvider {
         )
     }
 
-    fun invalidateCachedStream(trackId: String) = Unit
+    fun invalidateCachedStream(trackId: String, failedStreamUrl: String? = null) = Unit
 }

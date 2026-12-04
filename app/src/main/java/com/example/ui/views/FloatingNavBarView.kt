@@ -18,11 +18,13 @@ import android.view.MotionEvent
 import android.view.SoundEffectConstants
 import android.view.View
 import android.view.ViewOutlineProvider
+import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
 import androidx.annotation.ColorInt
 import androidx.core.content.res.ResourcesCompat
-import androidx.interpolator.view.animation.FastOutSlowInInterpolator
 import com.example.R
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -182,6 +184,9 @@ class FloatingNavBarView @JvmOverloads constructor(
         }
     }
 
+    private val fluidNavInterpolator = PathInterpolator(0.22f, 1f, 0.36f, 1f)
+    private val bounceNavInterpolator = OvershootInterpolator(0.85f)
+
     private fun animateToTab(targetIndex: Int) {
         tabAnimator?.cancel()
         val startPos = animatedTabPosition
@@ -193,13 +198,14 @@ class FloatingNavBarView @JvmOverloads constructor(
         }
 
         tabAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 320L
-            interpolator = FastOutSlowInInterpolator()
+            duration = 360L
+            interpolator = bounceNavInterpolator
             addUpdateListener { anim ->
-                val t = anim.animatedFraction
+                val t = anim.animatedValue as Float
                 animatedTabPosition = startPos + (endPos - startPos) * t
+                val linearProgress = anim.animatedFraction
                 // Organic liquid stretch peaking mid-flight
-                morphStretchFactor = sin(t * PI).toFloat()
+                morphStretchFactor = sin(linearProgress * PI).toFloat()
                 invalidate()
             }
             start()
@@ -253,8 +259,35 @@ class FloatingNavBarView @JvmOverloads constructor(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!isEnabled || width <= 0) return false
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> return true
+            MotionEvent.ACTION_DOWN -> {
+                animate().cancel()
+                animate()
+                    .scaleX(0.97f)
+                    .scaleY(0.97f)
+                    .setDuration(110L)
+                    .setInterpolator(fluidNavInterpolator)
+                    .start()
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                animate().cancel()
+                animate()
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(180L)
+                    .setInterpolator(bounceNavInterpolator)
+                    .start()
+                return true
+            }
             MotionEvent.ACTION_UP -> {
+                animate().cancel()
+                animate()
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(220L)
+                    .setInterpolator(bounceNavInterpolator)
+                    .start()
+
                 val horizontalPad = 8f * density
                 val usableWidth = (width - horizontalPad * 2f).coerceAtLeast(1f)
                 val tabWidth = usableWidth / tabs.size
@@ -266,7 +299,6 @@ class FloatingNavBarView @JvmOverloads constructor(
                 if (tappedIndex != selectedIndex) {
                     setSelectedTab(tappedIndex, animate = true, notifyListener = true)
                 } else {
-                    // Subtle feedback pulse even when tapping active tab
                     animateToTab(tappedIndex)
                     onTabSelectedListener?.invoke(tappedIndex)
                 }
@@ -368,29 +400,33 @@ class FloatingNavBarView @JvmOverloads constructor(
 
         for (i in tabs.indices) {
             val tabCenterX = horizontalPad + (i + 0.5f) * tabWidth
-            val dist = kotlin.math.abs(animatedTabPosition - i.toFloat()).coerceIn(0f, 1f)
+            val dist = abs(animatedTabPosition - i.toFloat()).coerceIn(0f, 1f)
             val focus = 1f - dist // 1.0 when selected, 0.0 when unselected
 
             val iconAlpha = (132 + (123 * focus)).toInt().coerceIn(0, 255)
             val labelAlpha = (142 + (113 * focus)).toInt().coerceIn(0, 255)
-            val iconScale = 1f + 0.08f * focus
+            val iconScale = 1f + 0.14f * focus
 
-            // Soft white glow behind selected icon only
-            if (focus > 0.05f) {
-                val iconGlowRadius = 18f * density
+            // Luminous circular radial halo behind active tab icon
+            if (focus > 0.04f) {
+                val iconGlowRadius = 21f * density
                 morphAuraGlowPaint.shader = RadialGradient(
                     tabCenterX,
                     iconCenterY,
                     iconGlowRadius,
-                    intArrayOf(withAlpha(Color.WHITE, (62 * focus).toInt()), Color.TRANSPARENT),
-                    null,
+                    intArrayOf(
+                        withAlpha(diffusedBlue, (92 * focus).toInt()),
+                        withAlpha(Color.WHITE, (54 * focus).toInt()),
+                        Color.TRANSPARENT
+                    ),
+                    floatArrayOf(0f, 0.52f, 1f),
                     Shader.TileMode.CLAMP
                 )
                 canvas.drawCircle(tabCenterX, iconCenterY, iconGlowRadius, morphAuraGlowPaint)
             }
 
             iconStrokePaint.color = withAlpha(Color.WHITE, iconAlpha)
-            iconStrokePaint.strokeWidth = (1.55f + 0.25f * focus) * density
+            iconStrokePaint.strokeWidth = (1.55f + 0.30f * focus) * density
             iconFillPaint.color = withAlpha(Color.WHITE, iconAlpha)
 
             canvas.save()

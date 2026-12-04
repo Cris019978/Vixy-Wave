@@ -239,7 +239,17 @@ class YouTubeMusicInnerTubeClient(
         )
     }
 
-    fun resolveAudioStream(videoId: String, trackId: String): ResolvedAudioStream {
+    private enum class ProbeStatus {
+        PLAYABLE,
+        FORBIDDEN,
+        UNREACHABLE
+    }
+
+    fun resolveAudioStream(
+        videoId: String,
+        trackId: String,
+        excludedUrls: Set<String> = emptySet()
+    ): ResolvedAudioStream {
         var networkError: Throwable? = null
         var restrictionReason: String? = null
         var rateLimited = false
@@ -253,7 +263,7 @@ class YouTubeMusicInnerTubeClient(
             if (primaryAttempt.restrictionReason != null && restrictionReason == null) {
                 restrictionReason = primaryAttempt.restrictionReason
             }
-            pickFirstReachable(primaryAttempt.candidates)?.let { return it }
+            pickFirstReachable(primaryAttempt.candidates, excludedUrls)?.let { return it }
         } catch (t: Throwable) {
             if (t is RemoteSourceError.RateLimited) rateLimited = true
             if (isNetworkOrTimeout(t) && networkError == null) networkError = t
@@ -269,7 +279,7 @@ class YouTubeMusicInnerTubeClient(
                         if (attempt.restrictionReason != null && restrictionReason == null) {
                             restrictionReason = attempt.restrictionReason
                         }
-                        pickFirstReachable(attempt.candidates)
+                        pickFirstReachable(attempt.candidates, excludedUrls)
                     }
                 },
                 budgetMs = 8_000L,
@@ -281,26 +291,35 @@ class YouTubeMusicInnerTubeClient(
             if (secondaryResult != null) return secondaryResult
         }
 
-        // Layer 2: Race Piped + Invidious public mirrors concurrently (fast 4s connect / 5s read, capped at 7s)
+        // Layer 2: Race Piped + Invidious local-proxied public mirrors concurrently (bypasses IP-bound 403s)
         val mirrorTasks = PIPED_INSTANCES.map { baseUrl ->
             Callable {
                 val candidates = resolveViaPipedCandidates(baseUrl, videoId, trackId)
-                pickFirstReachable(candidates)
+                pickFirstReachable(candidates, excludedUrls)
             }
         } + INVIDIOUS_INSTANCES.map { baseUrl ->
             Callable {
                 val candidates = resolveViaInvidiousCandidates(baseUrl, videoId, trackId)
-                pickFirstReachable(candidates)
-                    ?: candidates.firstOrNull()?.let { first ->
-                        val proxied = buildInvidiousLocalProxyStream(baseUrl, videoId, trackId, first)
-                        if (proxied != null && verifyStreamReachable(proxied.streamUrl, null)) proxied else null
-                    }
+                val proxiedCandidates = candidates.mapNotNull { cand ->
+                    buildInvidiousLocalProxyStream(baseUrl, videoId, trackId, cand)
+                } + listOf(
+                    ResolvedAudioStream(
+                        trackId = trackId,
+                        streamUrl = "$baseUrl/latest_version?id=$videoId&itag=140&local=true",
+                        codec = "M4A",
+                        bitrateKbps = 128,
+                        sampleRateHz = 44100,
+                        requiredUserAgent = null
+                    )
+                )
+                pickFirstReachable(proxiedCandidates.distinctBy { it.streamUrl }, excludedUrls)
+                    ?: pickFirstReachable(candidates, excludedUrls)
             }
         }
 
         val mirrorResult = raceTasks(
             tasks = mirrorTasks,
-            budgetMs = 7_000L,
+            budgetMs = 8_000L,
             onError = { err ->
                 if (isNetworkOrTimeout(err) && networkError == null) networkError = err
             }
@@ -351,10 +370,20 @@ class YouTubeMusicInnerTubeClient(
         return null
     }
 
-    private fun pickFirstReachable(candidates: List<ResolvedAudioStream>): ResolvedAudioStream? {
+    private fun pickFirstReachable(
+        candidates: List<ResolvedAudioStream>,
+        excludedUrls: Set<String> = emptySet()
+    ): ResolvedAudioStream? {
         for (candidate in candidates) {
-            if (verifyStreamReachable(candidate.streamUrl, candidate.requiredUserAgent)) {
-                return candidate
+            if (candidate.streamUrl in excludedUrls) continue
+            when (probeStream(candidate.streamUrl, candidate.requiredUserAgent)) {
+                ProbeStatus.PLAYABLE -> return candidate
+                ProbeStatus.FORBIDDEN -> {
+                    // All URLs returned by the same InnerTube client share its signature/PoToken policy.
+                    // Bail early to rotate to the next client/proxy immediately.
+                    return null
+                }
+                ProbeStatus.UNREACHABLE -> Unit
             }
         }
         return null
@@ -586,50 +615,55 @@ class YouTubeMusicInnerTubeClient(
         return emptyList()
     }
 
-    private fun verifyStreamReachable(url: String, userAgent: String?): Boolean {
-        if (!url.startsWith("http", ignoreCase = true)) return false
+    private fun probeStream(url: String, userAgent: String?): ProbeStatus {
+        if (!url.startsWith("http", ignoreCase = true)) return ProbeStatus.UNREACHABLE
         val lower = url.lowercase(Locale.ROOT)
-        if (lower.contains(".m3u8") || lower.contains("/manifest/hls")) return false
+        if (lower.contains(".m3u8") || lower.contains("/manifest/hls")) return ProbeStatus.UNREACHABLE
 
         val effectiveUa = userAgent ?: WEB_USER_AGENT
-        val rangeAttempt = runCatching {
-            val req = Request.Builder()
+        // Issue the exact same unranged GET request OkHttpStreamDataSource sends on initial open(),
+        // and read a small 1 KB sample to catch late 403/empty responses before passing the URL to ExoPlayer.
+        val directResult = executeProbeGet(url, effectiveUa, rangeHeader = null)
+        if (directResult != null) return directResult
+
+        // Some reverse proxies require an explicit Range header (416/405 on unranged GET)
+        return executeProbeGet(url, effectiveUa, rangeHeader = "bytes=0-2047") ?: ProbeStatus.UNREACHABLE
+    }
+
+    private fun executeProbeGet(
+        url: String,
+        effectiveUa: String,
+        rangeHeader: String?
+    ): ProbeStatus? {
+        return runCatching {
+            val builder = Request.Builder()
                 .url(url)
                 .header("User-Agent", effectiveUa)
-                .header("Range", "bytes=0-511")
-                .get()
-                .build()
-            probeClient.newCall(req).execute().use { resp ->
-                if (resp.code == 416 || resp.code == 405) {
-                    return@runCatching null // Proxy doesn't support byte range; verify with plain GET below
+                .header("Accept-Encoding", "identity")
+            if (rangeHeader != null) {
+                builder.header("Range", rangeHeader)
+            }
+            probeClient.newCall(builder.get().build()).execute().use { resp ->
+                if (resp.code == 401 || resp.code == 403) {
+                    return@use ProbeStatus.FORBIDDEN
+                }
+                if (rangeHeader == null && (resp.code == 416 || resp.code == 405)) {
+                    return@use null
                 }
                 val contentType = resp.header("Content-Type").orEmpty()
                 val okStatus = resp.code in 200..299 || resp.code == 206
                 val notErrorDoc = !contentType.contains("text/html", ignoreCase = true) &&
                     !contentType.contains("application/json", ignoreCase = true) &&
                     !contentType.contains("text/plain", ignoreCase = true)
-                val nonEmpty = resp.body?.contentLength() != 0L
-                okStatus && notErrorDoc && nonEmpty
-            }
-        }.getOrElse { false }
+                if (!okStatus || !notErrorDoc || resp.body?.contentLength() == 0L) {
+                    return@use ProbeStatus.UNREACHABLE
+                }
 
-        if (rangeAttempt != null) return rangeAttempt
-
-        return runCatching {
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", effectiveUa)
-                .get()
-                .build()
-            probeClient.newCall(req).execute().use { resp ->
-                val contentType = resp.header("Content-Type").orEmpty()
-                val okStatus = resp.code in 200..299
-                val notErrorDoc = !contentType.contains("text/html", ignoreCase = true) &&
-                    !contentType.contains("application/json", ignoreCase = true) &&
-                    !contentType.contains("text/plain", ignoreCase = true)
-                okStatus && notErrorDoc && resp.body?.contentLength() != 0L
+                val sample = ByteArray(1024)
+                val readBytes = resp.body?.byteStream()?.read(sample) ?: -1
+                if (readBytes > 0) ProbeStatus.PLAYABLE else ProbeStatus.UNREACHABLE
             }
-        }.getOrDefault(false)
+        }.getOrElse { ProbeStatus.UNREACHABLE }
     }
 
     private fun isNetworkOrTimeout(t: Throwable): Boolean {
@@ -1013,6 +1047,7 @@ class YouTubeMusicInnerTubeClient(
         val onTap = card.objOrNull("onTap")
         val watchVideoId = onTap?.objOrNull("watchEndpoint")?.strOrNull("videoId")
         if (!watchVideoId.isNullOrBlank()) {
+            val resolvedArtwork = artwork ?: "https://i.ytimg.com/vi/$watchVideoId/hqdefault.jpg"
             val parts = splitBulletParts(subtitle)
             val artist = parts.firstOrNull { !isDurationToken(it) && !isMediaTypeLabel(it) }
                 ?: "YouTube Music"
@@ -1025,7 +1060,7 @@ class YouTubeMusicInnerTubeClient(
                     album = "YouTube Music",
                     durationMs = durationMs,
                     uri = "$VIXY_YT_SCHEME://$watchVideoId",
-                    artworkUri = artwork,
+                    artworkUri = resolvedArtwork,
                     sourceType = AudioSourceType.REMOTE_FREE,
                     codec = "OPUS/M4A",
                     bitrateKbps = 128,
@@ -1081,6 +1116,7 @@ class YouTubeMusicInnerTubeClient(
             ?: findOverlayWatchVideoId(row)
 
         if (!videoId.isNullOrBlank()) {
+            val resolvedArtwork = artwork ?: "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
             val parts = splitBulletParts(subtitleFull)
             val durationMs = parts.firstNotNullOfOrNull(::parseDurationMs)
                 ?: extractDurationFromFixedColumns(row)
@@ -1097,7 +1133,7 @@ class YouTubeMusicInnerTubeClient(
                     album = album,
                     durationMs = durationMs,
                     uri = "$VIXY_YT_SCHEME://$videoId",
-                    artworkUri = artwork,
+                    artworkUri = resolvedArtwork,
                     sourceType = AudioSourceType.REMOTE_FREE,
                     codec = "OPUS/M4A",
                     bitrateKbps = 128,
@@ -1355,6 +1391,18 @@ class YouTubeMusicInnerTubeClient(
 
         private val PLAYER_CLIENTS = listOf(
             InnerTubePlayerProfile(
+                clientId = "5",
+                clientName = "IOS",
+                clientVersion = "20.11.6",
+                userAgent = "com.google.ios.youtube/20.11.6 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                playerHost = "https://www.youtube.com",
+                isNativeMobile = true,
+                deviceMake = "Apple",
+                deviceModel = "iPhone16,2",
+                osName = "iPhone",
+                osVersion = "18.3.2.22D82"
+            ),
+            InnerTubePlayerProfile(
                 clientId = "28",
                 clientName = "ANDROID_VR",
                 clientVersion = "1.65.10",
@@ -1366,6 +1414,14 @@ class YouTubeMusicInnerTubeClient(
                 deviceModel = "Quest 3",
                 osName = "Android",
                 osVersion = "12L"
+            ),
+            InnerTubePlayerProfile(
+                clientId = "7",
+                clientName = "TVHTML5",
+                clientVersion = "7.20250312.16.00",
+                userAgent = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+                playerHost = "https://www.youtube.com",
+                isNativeMobile = false
             ),
             InnerTubePlayerProfile(
                 clientId = "21",
@@ -1394,16 +1450,13 @@ class YouTubeMusicInnerTubeClient(
                 osVersion = "12L"
             ),
             InnerTubePlayerProfile(
-                clientId = "5",
-                clientName = "IOS",
-                clientVersion = "20.11.6",
-                userAgent = "com.google.ios.youtube/20.11.6 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+                clientId = "56",
+                clientName = "WEB_EMBEDDED_PLAYER",
+                clientVersion = "1.20250310.01.00",
+                userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0",
                 playerHost = "https://www.youtube.com",
-                isNativeMobile = true,
-                deviceMake = "Apple",
-                deviceModel = "iPhone16,2",
-                osName = "iPhone",
-                osVersion = "18.3.2.22D82"
+                isNativeMobile = false,
+                embedUrl = "https://www.youtube.com/"
             ),
             InnerTubePlayerProfile(
                 clientId = "30",
