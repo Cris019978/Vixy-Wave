@@ -15,6 +15,7 @@ import com.example.data.repository.RecommendationTopic
 import com.example.playback.CacheManager
 import com.example.playback.PlaybackController
 import com.example.playback.PlaybackStateSnapshot
+import com.example.theme.ArtworkDisplayStyle
 import com.example.theme.ProgressVisualStyle
 import com.example.theme.VeyraAccent
 import com.example.theme.VeyraDisplayMode
@@ -507,9 +508,39 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun playTrack(track: Track) {
         val queue = uiState.value.filteredTracks.ifEmpty { uiState.value.allTracks }
         val index = queue.indexOfFirst { it.id == track.id }.takeIf { it >= 0 } ?: 0
-        playbackController.setQueueAndPlay(queue, index, startPositionMs = 0L, autoPlay = true)
-        if (lastRecordedPlayTrackId == track.id) {
-            lastRecordedPlayTrackId = null
+        if (!track.isLazyResolvable() || track.isCachedOffline) {
+            playbackController.setQueueAndPlay(queue, index, startPositionMs = 0L, autoPlay = true)
+            if (lastRecordedPlayTrackId == track.id) {
+                lastRecordedPlayTrackId = null
+            }
+            return
+        }
+
+        resolveJob?.cancel()
+        resolveJob = viewModelScope.launch {
+            isResolvingStream.value = true
+            try {
+                val prepared = trackRepository.prepareTrackForPlayback(track)
+                prepared.onSuccess { readyTrack ->
+                    val updatedQueue = queue.toMutableList()
+                    if (index in updatedQueue.indices && updatedQueue[index].id == readyTrack.id) {
+                        updatedQueue[index] = readyTrack
+                    } else {
+                        updatedQueue.add(0, readyTrack)
+                    }
+                    val targetIdx = updatedQueue.indexOfFirst { it.id == readyTrack.id }.coerceAtLeast(0)
+                    playbackController.setQueueAndPlay(updatedQueue, targetIdx, startPositionMs = 0L, autoPlay = true)
+                    if (lastRecordedPlayTrackId == readyTrack.id) {
+                        lastRecordedPlayTrackId = null
+                    }
+                }.onFailure { err ->
+                    _events.tryEmit(err.localizedMessage ?: "No se pudo resolver el stream.")
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } finally {
+                isResolvingStream.value = false
+            }
         }
     }
 
@@ -604,6 +635,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setDisplayMode(mode: VeyraDisplayMode) {
         viewModelScope.launch { themePrefs.setDisplayMode(mode) }
+    }
+
+    fun setArtworkStyle(style: ArtworkDisplayStyle) {
+        viewModelScope.launch { themePrefs.setArtworkStyle(style) }
     }
 
     fun clearAudioCache() {

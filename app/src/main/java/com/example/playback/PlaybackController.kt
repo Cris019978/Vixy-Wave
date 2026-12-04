@@ -63,9 +63,43 @@ class PlaybackController(
                     isReady = false,
                     isBuffering = false,
                     isPlaying = false,
-                    errorMessage = error.localizedMessage ?: "Audio playback error"
+                    errorMessage = mapPlaybackError(error)
                 )
             }
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun mapPlaybackError(error: PlaybackException): String {
+        var current: Throwable? = error.cause
+        var depth = 0
+        var invalidCode: Int? = null
+        while (current != null && depth < 6) {
+            if (current is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
+                invalidCode = current.responseCode
+                break
+            }
+            if (current is java.net.SocketTimeoutException) {
+                return "Tiempo de espera agotado al cargar el audio. Reintenta."
+            }
+            if (current is java.net.UnknownHostException || current is java.net.ConnectException) {
+                return "Sin conexión a internet para cargar esta pista."
+            }
+            current = current.cause
+            depth++
+        }
+
+        return when {
+            invalidCode == 404 || invalidCode == 410 ||
+                error.errorCode == PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND ->
+                "El stream no está disponible o expiró (404). Toca de nuevo para reintentar."
+            invalidCode == 403 ->
+                "La fuente rechazó temporalmente el acceso (403). Reintenta."
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
+                "Tiempo de espera agotado al conectar con la fuente de audio. Reintenta."
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ->
+                "Sin conexión o red inestable. Reintenta."
+            else -> error.localizedMessage ?: "No se pudo reproducir este audio."
         }
     }
 

@@ -63,11 +63,22 @@ enum class VeyraDisplayMode(val id: String) {
     }
 }
 
+enum class ArtworkDisplayStyle(val id: String) {
+    PHOTO_AMBIENT("photo_ambient"),
+    EXPANDED_75_FADE("expanded_75_fade");
+
+    companion object {
+        fun fromId(id: String?): ArtworkDisplayStyle =
+            entries.firstOrNull { it.id == id } ?: PHOTO_AMBIENT
+    }
+}
+
 data class VeyraThemeState(
     val accent: VeyraAccent = VeyraAccent.SIGNAL_RED,
     val surfaceMode: VeyraSurfaceMode = VeyraSurfaceMode.OLED_BLACK,
     val progressStyle: ProgressVisualStyle = ProgressVisualStyle.MINIMAL_LINE,
-    val displayMode: VeyraDisplayMode = VeyraDisplayMode.NORMAL
+    val displayMode: VeyraDisplayMode = VeyraDisplayMode.NORMAL,
+    val artworkStyle: ArtworkDisplayStyle = ArtworkDisplayStyle.PHOTO_AMBIENT
 )
 
 data class VeyraResolvedColors(

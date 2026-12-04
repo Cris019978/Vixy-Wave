@@ -134,11 +134,24 @@ class YoutubeOpenSourceProvider(
         requiredUserAgent: String? = null
     ): ResolvedAudioStream? = client.parseInnerTubeAudioStream(jsonText, trackId, requiredUserAgent)
 
+    internal fun parseInnerTubeAudioCandidates(
+        jsonText: String,
+        trackId: String,
+        requiredUserAgent: String? = null
+    ): List<ResolvedAudioStream> =
+        client.parseInnerTubeAudioCandidates(jsonText, trackId, requiredUserAgent)
+
+    internal fun extractPlayabilityFailure(jsonText: String): String? =
+        client.extractPlayabilityFailure(jsonText)
+
     internal fun parsePipedAudioStream(jsonText: String, trackId: String): ResolvedAudioStream? =
         client.parsePipedAudioStream(jsonText, trackId)
 
     internal fun parseInvidiousAudioStream(jsonText: String, trackId: String): ResolvedAudioStream? =
         client.parseInvidiousAudioStream(jsonText, trackId)
+
+    internal fun parseInvidiousAudioCandidates(jsonText: String, trackId: String): List<ResolvedAudioStream> =
+        client.parseInvidiousAudioCandidates(jsonText, trackId)
 
     internal fun parsePipedSearchTracks(jsonText: String): List<Track> =
         client.parsePipedSearchTracks(jsonText)

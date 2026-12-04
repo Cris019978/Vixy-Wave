@@ -22,6 +22,7 @@ import androidx.activity.viewModels
 import androidx.annotation.ColorInt
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.PopupMenu
+import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -46,6 +47,7 @@ import com.example.data.repository.RecommendationTopic
 import com.example.databinding.ActivityPlayerBinding
 import com.example.databinding.BottomSheetQueueBinding
 import com.example.playback.CacheManager
+import com.example.theme.ArtworkDisplayStyle
 import com.example.theme.ProgressVisualStyle
 import com.example.theme.VeyraAccent
 import com.example.theme.VeyraDisplayMode
@@ -84,10 +86,11 @@ class PlayerActivity : AppCompatActivity() {
     private var currentLibraryFilter: Int = 0
     private var isSyncingInlineThemeChips = false
     private var lastAppliedDisplayMode: VeyraDisplayMode? = null
+    private var lastAppliedArtworkStyle: ArtworkDisplayStyle? = null
     private var isBottomNavVisible: Boolean = true
     private var scrollDeltaAccumulator: Int = 0
     @ColorInt
-    private var currentAmbientColor: Int = 0xFF12141E.toInt()
+    private var currentAmbientColor: Int = 0xFF1E192E.toInt()
     private var ambientColorAnimator: ValueAnimator? = null
     private val blurTransformation = SoftBlurTransformation()
 
@@ -116,6 +119,7 @@ class PlayerActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, collapseBackCallback)
 
         applyEdgeToEdgeInsets()
+        applyAmbientGradientDrawable(currentAmbientColor)
         setupBlurredBackdrop()
         setupHomeLists()
         setupControls()
@@ -141,20 +145,40 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun applyEdgeToEdgeInsets() {
-        val baseLeft = binding.playerRoot.paddingLeft
-        val baseTop = binding.playerRoot.paddingTop
-        val baseRight = binding.playerRoot.paddingRight
-        val baseBottom = binding.playerRoot.paddingBottom
+        val homeLeft = binding.homeContainer.paddingLeft
+        val homeTop = binding.homeContainer.paddingTop
+        val homeRight = binding.homeContainer.paddingRight
+        val homeBottom = binding.homeContainer.paddingBottom
 
-        ViewCompat.setOnApplyWindowInsetsListener(binding.playerRoot) { view, insets ->
+        val dragLeft = binding.playerTopDragZone.paddingLeft
+        val dragTop = binding.playerTopDragZone.paddingTop
+        val dragRight = binding.playerTopDragZone.paddingRight
+
+        val contentLeft = binding.playerContentContainer.paddingLeft
+        val contentTop = binding.playerContentContainer.paddingTop
+        val contentRight = binding.playerContentContainer.paddingRight
+        val contentBottom = binding.playerContentContainer.paddingBottom
+
+        ViewCompat.setOnApplyWindowInsetsListener(binding.playerRoot) { _, insets ->
             val systemBars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
-            view.updatePadding(
-                left = baseLeft + systemBars.left,
-                top = baseTop + systemBars.top,
-                right = baseRight + systemBars.right,
-                bottom = baseBottom + systemBars.bottom
+            binding.homeContainer.updatePadding(
+                left = homeLeft + systemBars.left,
+                top = homeTop + systemBars.top,
+                right = homeRight + systemBars.right,
+                bottom = homeBottom + systemBars.bottom
+            )
+            binding.playerTopDragZone.updatePadding(
+                left = dragLeft + systemBars.left,
+                top = dragTop + systemBars.top,
+                right = dragRight + systemBars.right
+            )
+            binding.playerContentContainer.updatePadding(
+                left = contentLeft + systemBars.left,
+                top = contentTop + systemBars.top,
+                right = contentRight + systemBars.right,
+                bottom = contentBottom + systemBars.bottom
             )
             insets
         }
@@ -293,6 +317,13 @@ class PlayerActivity : AppCompatActivity() {
                 R.id.chipInlineDisplayFullscreen -> viewModel.setDisplayMode(VeyraDisplayMode.FULLSCREEN)
             }
         }
+        binding.chipGroupInlineArtworkStyle.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (isSyncingInlineThemeChips) return@setOnCheckedStateChangeListener
+            when (checkedIds.firstOrNull()) {
+                R.id.chipInlineArtworkPhoto -> viewModel.setArtworkStyle(ArtworkDisplayStyle.PHOTO_AMBIENT)
+                R.id.chipInlineArtwork75Fade -> viewModel.setArtworkStyle(ArtworkDisplayStyle.EXPANDED_75_FADE)
+            }
+        }
         binding.btnInlineScanLocal.setOnClickListener { requestOrScanLocalAudio() }
         binding.btnInlineClearCache.setOnClickListener {
             viewModel.clearAudioCache()
@@ -354,8 +385,8 @@ class PlayerActivity : AppCompatActivity() {
                 val overlay = binding.fullPlayerOverlay
                 val heightPx = (overlay.height.takeIf { it > 0 } ?: 1000).toFloat()
                 val thresholdPx =
-                    (120f * resources.displayMetrics.density).coerceAtMost(heightPx * 0.25f)
-                if (offsetY > thresholdPx || velocityY > 900f) {
+                    (88f * resources.displayMetrics.density).coerceAtMost(heightPx * 0.16f)
+                if (offsetY > thresholdPx || velocityY > 600f) {
                     overlay.animate()
                         .translationY(heightPx)
                         .alpha(0f)
@@ -648,9 +679,10 @@ class PlayerActivity : AppCompatActivity() {
         quickDialAdapter.setAccentColor(palette.accent)
         recommendationsAdapter.setAccentColor(palette.accent)
 
-        // Sync inline settings chips, display mode & library tab
+        // Sync inline settings chips, display mode, artwork style & library tab
         syncInlineThemeChips(state)
         applyDisplayMode(state.theme.displayMode)
+        applyArtworkDisplayStyle(state.theme.artworkStyle)
         renderLibraryTab(state)
 
         // Sync expand / shrink player transition
@@ -864,46 +896,75 @@ class PlayerActivity : AppCompatActivity() {
             VeyraDisplayMode.NORMAL -> binding.chipInlineDisplayNormal.isChecked = true
             VeyraDisplayMode.FULLSCREEN -> binding.chipInlineDisplayFullscreen.isChecked = true
         }
+        when (state.theme.artworkStyle) {
+            ArtworkDisplayStyle.PHOTO_AMBIENT -> binding.chipInlineArtworkPhoto.isChecked = true
+            ArtworkDisplayStyle.EXPANDED_75_FADE -> binding.chipInlineArtwork75Fade.isChecked = true
+        }
         isSyncingInlineThemeChips = false
     }
 
+    private fun applyArtworkDisplayStyle(style: ArtworkDisplayStyle) {
+        if (lastAppliedArtworkStyle == style) return
+        lastAppliedArtworkStyle = style
+        val lp = binding.artworkStage.layoutParams as? ConstraintLayout.LayoutParams ?: return
+        lp.matchConstraintPercentHeight = when (style) {
+            ArtworkDisplayStyle.PHOTO_AMBIENT -> 0.56f
+            ArtworkDisplayStyle.EXPANDED_75_FADE -> 0.75f
+        }
+        binding.artworkStage.layoutParams = lp
+    }
+
     private fun applyDynamicAmbientColor(@ColorInt targetBaseColor: Int) {
-        if (currentAmbientColor == targetBaseColor) return
+        if (currentAmbientColor == targetBaseColor) {
+            applyAmbientGradientDrawable(targetBaseColor)
+            return
+        }
         ambientColorAnimator?.cancel()
         val startColor = currentAmbientColor
         ambientColorAnimator = ValueAnimator.ofArgb(startColor, targetBaseColor).apply {
-            duration = 380L
+            duration = 420L
             interpolator = DecelerateInterpolator()
             addUpdateListener { anim ->
                 val color = anim.animatedValue as Int
                 currentAmbientColor = color
-                val overlayColor = Color.argb(
-                    214,
-                    Color.red(color),
-                    Color.green(color),
-                    Color.blue(color)
-                )
-                binding.viewPlayerAmbientOverlay.setBackgroundColor(overlayColor)
-
-                val midFade = Color.argb(
-                    118,
-                    Color.red(color),
-                    Color.green(color),
-                    Color.blue(color)
-                )
-                val bottomFade = Color.argb(
-                    242,
-                    Color.red(color),
-                    Color.green(color),
-                    Color.blue(color)
-                )
-                binding.ivArtworkBottomFade.background = GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(Color.TRANSPARENT, midFade, bottomFade)
-                )
+                applyAmbientGradientDrawable(color)
             }
             start()
         }
+    }
+
+    private fun applyAmbientGradientDrawable(@ColorInt baseColor: Int) {
+        val r = Color.red(baseColor)
+        val g = Color.green(baseColor)
+        val b = Color.blue(baseColor)
+
+        val midR = (r * 0.80f).toInt().coerceIn(0, 255)
+        val midG = (g * 0.80f).toInt().coerceIn(0, 255)
+        val midB = (b * 0.80f).toInt().coerceIn(0, 255)
+
+        val deepR = (r * 0.50f).toInt().coerceIn(0, 255)
+        val deepG = (g * 0.50f).toInt().coerceIn(0, 255)
+        val deepB = (b * 0.50f).toInt().coerceIn(0, 255)
+
+        binding.viewPlayerAmbientOverlay.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(
+                Color.argb(236, r, g, b),
+                Color.argb(246, midR, midG, midB),
+                Color.argb(252, deepR, deepG, deepB)
+            )
+        )
+
+        binding.ivArtworkBottomFade.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(
+                Color.TRANSPARENT,
+                Color.TRANSPARENT,
+                Color.argb(88, r, g, b),
+                Color.argb(200, r, g, b),
+                Color.argb(255, r, g, b)
+            )
+        )
     }
 
     private fun renderLibraryTab(state: PlayerUiState) {

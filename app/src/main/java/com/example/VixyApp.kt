@@ -27,14 +27,26 @@ class VixyApp : Application() {
         super.onCreate()
         val database = VixyDatabase.getInstance(this)
         val localProvider = LocalMediaStoreProvider(this)
-        val youtubeProvider = YoutubeOpenSourceProvider()
+        val youtubeProvider = YoutubeOpenSourceProvider(
+            client = com.example.data.source.innertube.YouTubeMusicInnerTubeClient(
+                httpClient = CacheManager.sharedHttpClient
+            )
+        )
         val freeArchiveProvider = FreeArchiveAudioProvider()
 
         // Prefer YouTube open-source search first, then curated offline-ready free archive
         val remoteProviders = listOf(youtubeProvider, freeArchiveProvider)
 
-        // Bridge lazy vixy-yt:// URIs into Media3 ResolvingDataSource
-        CacheManager.registerUriResolver { uri ->
+        // Bridge lazy vixy-yt:// URIs into Media3 ResolvingDataSource with stale-URL invalidation
+        CacheManager.registerUriResolver(
+            invalidator = { uri ->
+                val raw = uri.toString()
+                if (YoutubeOpenSourceProvider.isVixyYoutubeUri(raw)) {
+                    val videoId = YoutubeOpenSourceProvider.extractVideoId(raw)
+                    youtubeProvider.invalidateCachedStream("yt_$videoId")
+                }
+            }
+        ) { uri ->
             val raw = uri.toString()
             if (YoutubeOpenSourceProvider.isVixyYoutubeUri(raw)) {
                 val resolved = youtubeProvider.resolveStreamBlocking(raw)

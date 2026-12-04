@@ -120,9 +120,12 @@
     <string name="player_option_open_queue">Abrir cola de reproducción</string>
     <string name="player_option_display_mode">Alternar pantalla completa</string>
 
-    <!-- Display Mode & Drag Handle -->
+    <!-- Display Mode, Artwork Style & Drag Handle -->
     <string name="theme_display_mode_label">MODO DE PANTALLA</string>
     <string name="display_mode_normal">Normal</string>
     <string name="display_mode_fullscreen">Pantalla completa</string>
+    <string name="theme_artwork_style_label">ESTILO DE CARÁTULA</string>
+    <string name="artwork_style_photo">Ambiental (Foto)</string>
+    <string name="artwork_style_75_fade">75% Difuminada</string>
     <string name="cd_player_drag_handle">Desliza hacia abajo desde la barra superior para minimizar el reproductor</string>
 </resources>

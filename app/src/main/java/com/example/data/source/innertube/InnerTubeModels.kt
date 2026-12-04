@@ -12,7 +12,8 @@ data class InnerTubeClientDto(
     val clientName: String,
     val clientVersion: String,
     val hl: String = "es",
-    val gl: String = "ES",
+    val gl: String = "US",
+    val visitorData: String? = null,
     val androidSdkVersion: Int? = null,
     val deviceMake: String? = null,
     val deviceModel: String? = null,
@@ -29,6 +30,17 @@ data class InnerTubeThirdPartyDto(
 data class InnerTubeContextDto(
     val client: InnerTubeClientDto,
     val thirdParty: InnerTubeThirdPartyDto? = null
+)
+
+@Serializable
+data class ContentPlaybackContextDto(
+    val html5Preference: String = "HTML5_PREF_WANTS",
+    val signatureTimestamp: Int? = null
+)
+
+@Serializable
+data class InnerTubePlaybackContextDto(
+    val contentPlaybackContext: ContentPlaybackContextDto
 )
 
 @Serializable
@@ -51,6 +63,7 @@ data class InnerTubeBrowseRequest(
 data class InnerTubePlayerRequest(
     val context: InnerTubeContextDto,
     val videoId: String,
+    val playbackContext: InnerTubePlaybackContextDto? = null,
     val contentCheckOk: Boolean = true,
     val racyCheckOk: Boolean = true
 )
@@ -70,6 +83,8 @@ data class PlayabilityStatusDto(
 @Serializable
 data class StreamingDataDto(
     val expiresInSeconds: String? = null,
+    val hlsManifestUrl: String? = null,
+    val dashManifestUrl: String? = null,
     val formats: List<AdaptiveFormatDto> = emptyList(),
     val adaptiveFormats: List<AdaptiveFormatDto> = emptyList()
 )
@@ -115,12 +130,14 @@ data class PipedSearchItemDto(
 
 @Serializable
 data class InvidiousVideoResponse(
-    val adaptiveFormats: List<InvidiousFormatDto> = emptyList()
+    val adaptiveFormats: List<InvidiousFormatDto> = emptyList(),
+    val formatStreams: List<InvidiousFormatDto> = emptyList()
 )
 
 @Serializable
 data class InvidiousFormatDto(
     val type: String? = null,
     val bitrate: String? = null,
-    val url: String? = null
+    val url: String? = null,
+    val itag: String? = null
 )

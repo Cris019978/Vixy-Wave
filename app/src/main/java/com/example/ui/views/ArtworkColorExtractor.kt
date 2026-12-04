@@ -56,9 +56,9 @@ object ArtworkColorExtractor {
             (weightedB / totalWeight).toInt().coerceIn(0, 255)
         )
         Color.colorToHSV(avgColor, hsv)
-        // Boost saturation gently and clamp brightness so white typography stays legible
-        hsv[1] = (hsv[1] * 1.18f).coerceIn(0.22f, 0.78f)
-        hsv[2] = hsv[2].coerceIn(0.16f, 0.36f)
+        // Boost saturation gently and keep rich mid-dark luminosity so gradients stay vibrant and white text crisp
+        hsv[1] = (hsv[1] * 1.24f).coerceIn(0.32f, 0.84f)
+        hsv[2] = hsv[2].coerceIn(0.24f, 0.48f)
         return Color.HSVToColor(hsv)
     }
 }

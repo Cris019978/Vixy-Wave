@@ -9,6 +9,7 @@ import com.example.data.model.Track
 import com.example.data.source.YoutubeOpenSourceProvider
 import com.example.data.source.innertube.YouTubeMusicInnerTubeClient
 import com.example.playback.PlaybackStateSnapshot
+import com.example.theme.ArtworkDisplayStyle
 import com.example.theme.VeyraDisplayMode
 import com.example.theme.VeyraThemeState
 import com.example.theme.VeyraTimeFormatter
@@ -362,6 +363,14 @@ class ExampleUnitTest {
     }
 
     @Test
+    fun `artwork style defaults to photo ambient and resolves 75 fade cleanly`() {
+        assertEquals(ArtworkDisplayStyle.PHOTO_AMBIENT, VeyraThemeState().artworkStyle)
+        assertEquals(ArtworkDisplayStyle.PHOTO_AMBIENT, ArtworkDisplayStyle.fromId(null))
+        assertEquals(ArtworkDisplayStyle.PHOTO_AMBIENT, ArtworkDisplayStyle.fromId("unknown"))
+        assertEquals(ArtworkDisplayStyle.EXPANDED_75_FADE, ArtworkDisplayStyle.fromId("expanded_75_fade"))
+    }
+
+    @Test
     fun `play count only increments when track is ready and actively playing`() {
         val loadingOffline = PlaybackStateSnapshot(
             isConnected = true,
@@ -392,5 +401,86 @@ class ExampleUnitTest {
         val activelyPlaying = readyZeroMs.copy(positionMs = 250L)
         assertTrue(PlayerViewModel.shouldRecordPlay(activelyPlaying, null))
         assertFalse(PlayerViewModel.shouldRecordPlay(activelyPlaying, "yt_online1"))
+    }
+
+    @Test
+    fun `innertube extracts ranked audio candidates, filters m3u8, and detects playability restrictions`() {
+        val provider = YoutubeOpenSourceProvider()
+
+        val multiFormatJson = """
+            {
+              "playabilityStatus": { "status": "OK" },
+              "streamingData": {
+                "expiresInSeconds": "21540",
+                "adaptiveFormats": [
+                  {
+                    "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                    "bitrate": 131072,
+                    "url": "https://rr1.example.com/hls/playlist.m3u8"
+                  },
+                  {
+                    "mimeType": "audio/webm; codecs=\"opus\"",
+                    "bitrate": 142000,
+                    "audioSampleRate": "48000",
+                    "url": "https://rr1.example.com/audio.webm"
+                  },
+                  {
+                    "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+                    "bitrate": 129000,
+                    "audioSampleRate": "44100",
+                    "url": "https://rr1.example.com/audio.m4a"
+                  }
+                ],
+                "formats": [
+                  {
+                    "mimeType": "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"",
+                    "bitrate": 500000,
+                    "url": "https://rr1.example.com/progressive18.mp4"
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+
+        val candidates = provider.parseInnerTubeAudioCandidates(
+            jsonText = multiFormatJson,
+            trackId = "yt_cand1",
+            requiredUserAgent = "VR-Agent/1.65"
+        )
+        assertEquals(3, candidates.size)
+        assertEquals("https://rr1.example.com/audio.webm", candidates[0].streamUrl)
+        assertEquals("https://rr1.example.com/audio.m4a", candidates[1].streamUrl)
+        assertEquals("https://rr1.example.com/progressive18.mp4", candidates[2].streamUrl)
+        assertFalse(candidates.any { it.streamUrl.contains(".m3u8") })
+
+        val restrictedJson = """
+            {
+              "playabilityStatus": {
+                "status": "LOGIN_REQUIRED",
+                "reason": "Sign in to confirm you're not a bot"
+              }
+            }
+        """.trimIndent()
+        assertEquals(
+            "Sign in to confirm you're not a bot",
+            provider.extractPlayabilityFailure(restrictedJson)
+        )
+        assertTrue(provider.parseInnerTubeAudioCandidates(restrictedJson, "yt_r1").isEmpty())
+
+        val invidiousMuxedJson = """
+            {
+              "adaptiveFormats": [],
+              "formatStreams": [
+                {
+                  "type": "video/mp4; codecs=\"avc1.42001E, mp4a.40.2\"",
+                  "bitrate": "360000",
+                  "url": "https://inv.example.com/progressive.mp4"
+                }
+              ]
+            }
+        """.trimIndent()
+        val invCandidates = provider.parseInvidiousAudioCandidates(invidiousMuxedJson, "yt_inv1")
+        assertEquals(1, invCandidates.size)
+        assertEquals("https://inv.example.com/progressive.mp4", invCandidates.first().streamUrl)
     }
 }
