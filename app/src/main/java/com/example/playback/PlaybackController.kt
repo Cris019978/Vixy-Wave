@@ -232,6 +232,47 @@ class PlaybackController(
         _state.update { it.copy(positionMs = clamped) }
     }
 
+    fun seekBy(deltaMs: Long) {
+        val mediaController = controller ?: return
+        val duration = mediaController.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+        val target = (mediaController.currentPosition + deltaMs).coerceIn(0L, duration)
+        mediaController.seekTo(target)
+        _state.update { it.copy(positionMs = target) }
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        val mediaController = controller ?: return
+        val count = mediaController.mediaItemCount
+        if (fromIndex !in 0 until count || toIndex !in 0 until count || fromIndex == toIndex) return
+        mediaController.moveMediaItem(fromIndex, toIndex)
+        syncFromPlayer(mediaController)
+    }
+
+    fun removeQueueItemAt(index: Int) {
+        val mediaController = controller ?: return
+        val count = mediaController.mediaItemCount
+        if (index !in 0 until count) return
+        if (index == mediaController.currentMediaItemIndex && count == 1) return
+        mediaController.removeMediaItem(index)
+        syncFromPlayer(mediaController)
+    }
+
+    fun clearUpcomingQueue() {
+        val mediaController = controller ?: return
+        val currentIdx = mediaController.currentMediaItemIndex
+        val count = mediaController.mediaItemCount
+        if (count <= 1) return
+        if (currentIdx in 0 until count) {
+            if (currentIdx + 1 < count) {
+                mediaController.removeMediaItems(currentIdx + 1, count)
+            }
+            if (currentIdx > 0) {
+                mediaController.removeMediaItems(0, currentIdx)
+            }
+        }
+        syncFromPlayer(mediaController)
+    }
+
     fun skipNext() {
         val mediaController = controller ?: return
         if (mediaController.hasNextMediaItem()) {

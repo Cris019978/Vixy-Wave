@@ -18,6 +18,7 @@ import com.example.playback.CacheManager
 import com.example.playback.PlaybackController
 import com.example.playback.PlaybackStateSnapshot
 import com.example.theme.ArtworkDisplayStyle
+import com.example.theme.PlayerVisualStyle
 import com.example.theme.ProgressVisualStyle
 import com.example.theme.VeyraAccent
 import com.example.theme.VeyraDisplayMode
@@ -128,6 +129,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _lyricsState = MutableStateFlow<LyricsLoadState>(LyricsLoadState.Idle)
     val lyricsState: StateFlow<LyricsLoadState> = _lyricsState.asStateFlow()
 
+    private val _lyricsOffsetMs = MutableStateFlow(0L)
+    val lyricsOffsetMs: StateFlow<Long> = _lyricsOffsetMs.asStateFlow()
+
+    private val _downloadingTrackIds = MutableStateFlow<Set<String>>(emptySet())
+    val downloadingTrackIds: StateFlow<Set<String>> = _downloadingTrackIds.asStateFlow()
+
+    private val _collectionDownloadProgress = MutableStateFlow<Pair<Int, Int>?>(null)
+    val collectionDownloadProgress: StateFlow<Pair<Int, Int>?> = _collectionDownloadProgress.asStateFlow()
+
     private val _sleepTimerMinutes = MutableStateFlow<Int?>(null)
     val sleepTimerMinutes: StateFlow<Int?> = _sleepTimerMinutes.asStateFlow()
 
@@ -135,6 +145,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val events: SharedFlow<String> = _events.asSharedFlow()
 
     private var initialQueueSeeded = false
+    private var downloadJob: Job? = null
     private var searchJob: Job? = null
     private var resolveJob: Job? = null
     private var recommendationJob: Job? = null
@@ -576,6 +587,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (!forceRefresh && currentLoaded is LyricsLoadState.Loaded && currentLoaded.lyrics.trackId == track.id) {
             return
         }
+        _lyricsOffsetMs.value = 0L
         lyricsJob?.cancel()
         lyricsJob = viewModelScope.launch {
             _lyricsState.value = LyricsLoadState.Loading
@@ -591,6 +603,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 LyricsLoadState.Loaded(fetched)
             }
         }
+    }
+
+    fun adjustLyricsOffset(deltaMs: Long) {
+        _lyricsOffsetMs.value = (_lyricsOffsetMs.value + deltaMs).coerceIn(-10_000L, 10_000L)
+    }
+
+    fun resetLyricsOffset() {
+        _lyricsOffsetMs.value = 0L
     }
 
     fun addSearchTrackToQueue(track: Track) {
@@ -889,6 +909,114 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         playbackController.seekTo(positionMs)
     }
 
+    fun seekBy(deltaMs: Long) {
+        playbackController.seekBy(deltaMs)
+    }
+
+    fun moveQueueTrackUp(originalIndex: Int) {
+        val currentIdx = uiState.value.currentQueueIndex
+        val targetIdx = if (originalIndex > currentIdx + 1) {
+            originalIndex - 1
+        } else if (originalIndex < currentIdx && originalIndex > 0) {
+            originalIndex - 1
+        } else {
+            return
+        }
+        playbackController.moveQueueItem(originalIndex, targetIdx)
+    }
+
+    fun removeQueueTrackAt(originalIndex: Int) {
+        playbackController.removeQueueItemAt(originalIndex)
+    }
+
+    fun clearUpcomingQueue() {
+        playbackController.clearUpcomingQueue()
+        _events.tryEmit("Cola siguiente limpiada")
+    }
+
+    fun downloadTrackOffline(track: Track) {
+        if (track.sourceType == AudioSourceType.LOCAL) {
+            _events.tryEmit("Archivo local ya disponible sin conexión")
+            return
+        }
+        if (track.isCachedOffline) {
+            _events.tryEmit("Ya descargada en caché: ${track.title}")
+            return
+        }
+        if (track.id in _downloadingTrackIds.value) {
+            _events.tryEmit("Descargando ${track.title}…")
+            return
+        }
+        viewModelScope.launch {
+            _downloadingTrackIds.value = _downloadingTrackIds.value + track.id
+            _events.tryEmit("Descargando en caché: ${track.title}")
+            val result = trackRepository.downloadTrackForOffline(track)
+            _downloadingTrackIds.value = _downloadingTrackIds.value - track.id
+            result.onSuccess { cached ->
+                _collectionDetail.value = _collectionDetail.value?.let { detail ->
+                    detail.copy(tracks = detail.tracks.map { if (it.id == cached.id) cached else it })
+                }
+                _events.tryEmit("Lista sin conexión: ${cached.title}")
+            }.onFailure { err ->
+                _events.tryEmit(err.localizedMessage ?: "No se pudo descargar ${track.title}")
+            }
+        }
+    }
+
+    fun toggleDownloadOrRemoveTrack(track: Track) {
+        if (track.sourceType == AudioSourceType.LOCAL) {
+            _events.tryEmit("Archivo local disponible sin conexión")
+            return
+        }
+        if (track.isCachedOffline) {
+            viewModelScope.launch {
+                trackRepository.removeTrackFromOfflineCache(track)
+                _collectionDetail.value = _collectionDetail.value?.let { detail ->
+                    detail.copy(
+                        tracks = detail.tracks.map {
+                            if (it.id == track.id) it.copy(isCachedOffline = false) else it
+                        }
+                    )
+                }
+                _events.tryEmit("Eliminada de caché: ${track.title}")
+            }
+        } else {
+            downloadTrackOffline(track)
+        }
+    }
+
+    fun downloadCollectionDetailOffline() {
+        val detail = _collectionDetail.value ?: return
+        val pending = detail.tracks.filter {
+            it.sourceType != AudioSourceType.LOCAL && !it.isCachedOffline
+        }
+        if (pending.isEmpty()) {
+            _events.tryEmit("Toda la playlist ya está disponible sin conexión")
+            return
+        }
+        downloadJob?.cancel()
+        downloadJob = viewModelScope.launch {
+            val total = pending.size
+            var completed = 0
+            _collectionDownloadProgress.value = 0 to total
+            _events.tryEmit("Descargando $total pistas en caché…")
+            for (track in pending) {
+                _downloadingTrackIds.value = _downloadingTrackIds.value + track.id
+                val res = trackRepository.downloadTrackForOffline(track)
+                _downloadingTrackIds.value = _downloadingTrackIds.value - track.id
+                res.onSuccess { cached ->
+                    completed++
+                    _collectionDetail.value = _collectionDetail.value?.let { cur ->
+                        cur.copy(tracks = cur.tracks.map { if (it.id == cached.id) cached else it })
+                    }
+                }
+                _collectionDownloadProgress.value = completed to total
+            }
+            _collectionDownloadProgress.value = null
+            _events.tryEmit("Descargadas $completed/$total pistas para escuchar sin Internet")
+        }
+    }
+
     fun skipNext() {
         playbackController.skipNext()
     }
@@ -969,6 +1097,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { themePrefs.setArtworkStyle(style) }
     }
 
+    fun setPlayerStyle(style: PlayerVisualStyle) {
+        viewModelScope.launch { themePrefs.setPlayerStyle(style) }
+    }
+
     fun clearAudioCache() {
         viewModelScope.launch {
             CacheManager.clearCache(getApplication())
@@ -1003,6 +1135,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         recommendationJob?.cancel()
         collectionDetailJob?.cancel()
         lyricsJob?.cancel()
+        downloadJob?.cancel()
         sleepTimerJob?.cancel()
         playbackController.disconnect()
         super.onCleared()

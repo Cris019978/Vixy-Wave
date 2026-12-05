@@ -43,4 +43,7 @@ interface TrackDao {
 
     @Query("UPDATE tracks SET isCachedOffline = 0 WHERE sourceType = 'REMOTE_FREE'")
     suspend fun clearRemoteCachedFlags()
+
+    @Query("DELETE FROM tracks WHERE id LIKE 'fa_%' OR providerId = 'free_archive'")
+    suspend fun deleteLegacyDemoTracks()
 }

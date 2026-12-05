@@ -240,10 +240,11 @@
         android:paddingHorizontal="6dp">
 
         <ImageView
+            android:id="@+id/ivOptCacheIcon"
             android:layout_width="24dp"
             android:layout_height="24dp"
             android:importantForAccessibility="no"
-            android:src="@drawable/ic_library_sync"
+            android:src="@drawable/ic_download"
             app:tint="@color/vixy_text_primary" />
 
         <LinearLayout

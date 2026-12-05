@@ -37,7 +37,9 @@ class TrackRepository(
     private val trackDao: TrackDao,
     private val localProvider: LocalMediaStoreProvider,
     private val remoteProviders: List<AudioSourceProvider>,
-    private val isTrackCached: (cacheKey: String, uri: String) -> Boolean
+    private val isTrackCached: (cacheKey: String, uri: String) -> Boolean,
+    private val downloadTrackToCache: suspend (track: Track, onProgress: (Float) -> Unit) -> Unit = { _, _ -> },
+    private val removeTrackFromCache: (cacheKey: String) -> Unit = {}
 ) {
 
     fun observeAllTracks(): Flow<List<Track>> =
@@ -78,6 +80,7 @@ class TrackRepository(
     }
 
     suspend fun refreshRemoteProviders(): Int {
+        trackDao.deleteLegacyDemoTracks()
         val existingMap = trackDao.getTracksBySourceSnapshot(AudioSourceType.REMOTE_FREE.name)
             .associateBy { it.id }
 
@@ -268,7 +271,6 @@ class TrackRepository(
                         val orderedTracks = hydrated
                             .distinctBy { it.id }
                             .sortedBy { it.id in playedIds }
-                            .take(10)
                         if (orderedTracks.isNotEmpty()) {
                             RecommendedPlaylist(
                                 id = seed.id,
@@ -315,7 +317,7 @@ class TrackRepository(
                 subtitle = "Tu biblioteca offline",
                 badge = "LOCAL · ${localTracks.size}",
                 artworkUri = localTracks.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri,
-                tracks = localTracks.take(12),
+                tracks = localTracks,
                 isLocal = true
             )
         }
@@ -427,7 +429,7 @@ class TrackRepository(
             subtitle = "Tus pistas más oídas",
             badge = "${localTracks.size} PISTAS",
             artworkUri = localTracks.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri,
-            tracks = localTracks.take(16),
+            tracks = localTracks,
             isLocal = true
         )
         localTracks
@@ -576,6 +578,42 @@ class TrackRepository(
         trackDao.updateCachedState(trackId, cached)
     }
 
+    suspend fun downloadTrackForOffline(
+        track: Track,
+        onProgress: (Float) -> Unit = {}
+    ): Result<Track> = withContext(Dispatchers.IO) {
+        if (track.sourceType == AudioSourceType.LOCAL) {
+            return@withContext Result.success(track.copy(isCachedOffline = true))
+        }
+        try {
+            val preparedTrack = if (track.isLazyResolvable() && !isTrackCached(track.id, track.uri)) {
+                prepareTrackForPlayback(track).getOrElse { track }
+            } else {
+                track
+            }
+            downloadTrackToCache(preparedTrack, onProgress)
+            val existing = trackDao.getTrackById(preparedTrack.id)
+            val cachedTrack = preparedTrack.copy(
+                isCachedOffline = true,
+                playCount = existing?.playCount ?: preparedTrack.playCount,
+                lastPlayedAtMs = existing?.lastPlayedAtMs ?: preparedTrack.lastPlayedAtMs,
+                isFavorite = existing?.isFavorite ?: preparedTrack.isFavorite
+            )
+            trackDao.upsertTracks(listOf(TrackEntity.fromDomain(cachedTrack)))
+            Result.success(cachedTrack)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
+    suspend fun removeTrackFromOfflineCache(track: Track) = withContext(Dispatchers.IO) {
+        if (track.sourceType == AudioSourceType.LOCAL) return@withContext
+        removeTrackFromCache(track.id)
+        trackDao.updateCachedState(track.id, false)
+    }
+
     suspend fun clearRemoteCacheFlags() {
         trackDao.clearRemoteCachedFlags()
     }
@@ -584,7 +622,7 @@ class TrackRepository(
         val domain = entity.toDomain()
         return if (domain.sourceType == AudioSourceType.REMOTE_FREE) {
             domain.copy(
-                isCachedOffline = domain.isCachedOffline || isTrackCached(domain.id, domain.uri)
+                isCachedOffline = isTrackCached(domain.id, domain.uri)
             )
         } else {
             domain

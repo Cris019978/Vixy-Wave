@@ -166,7 +166,7 @@ class NewPipeCatalogClient(
                         badge = "${tracks.size} PISTAS",
                         artworkUri = bestThumbnailUrl(item.thumbnails)
                             ?: tracks.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri,
-                        tracks = tracks.take(12),
+                        tracks = tracks,
                         isLocal = false
                     )
                 }
@@ -200,12 +200,30 @@ class NewPipeCatalogClient(
 
     suspend fun browseCollectionTracks(browseIdOrUrl: String): List<Track> = withContext(Dispatchers.IO) {
         NewPipeOkHttpDownloader.ensureInitialized(httpClient)
+        val youtube = ServiceList.YouTube
         val playlistUrl = normalizePlaylistUrl(browseIdOrUrl) ?: return@withContext emptyList()
-        val info = PlaylistInfo.getInfo(ServiceList.YouTube, playlistUrl)
+        val info = PlaylistInfo.getInfo(youtube, playlistUrl)
         val fallbackArt = bestThumbnailUrl(info.thumbnails)
-        info.relatedItems.mapNotNull { item ->
+
+        val allTracks = mutableListOf<Track>()
+        info.relatedItems.mapNotNullTo(allTracks) { item ->
             toTrack(item, fallbackArt)
         }
+
+        var nextPage = info.nextPage
+        var pageCount = 1
+        while (nextPage != null && Page.isValid(nextPage) && pageCount < 30) {
+            pageCount++
+            val more = runCatching {
+                PlaylistInfo.getMoreItems(youtube, playlistUrl, nextPage)
+            }.getOrNull() ?: break
+            more.items.mapNotNullTo(allTracks) { item ->
+                toTrack(item, fallbackArt)
+            }
+            nextPage = more.nextPage
+        }
+
+        allTracks.distinctBy { it.id }
     }
 
     fun resolveAudioStream(

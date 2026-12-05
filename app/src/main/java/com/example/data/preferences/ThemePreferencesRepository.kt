@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.theme.ArtworkDisplayStyle
+import com.example.theme.PlayerVisualStyle
 import com.example.theme.ProgressVisualStyle
 import com.example.theme.VeyraAccent
 import com.example.theme.VeyraDisplayMode
@@ -32,6 +33,7 @@ class ThemePreferencesRepository(private val context: Context) {
         val PROGRESS_STYLE_ID = stringPreferencesKey("veyra_progress_style_id")
         val DISPLAY_MODE_ID = stringPreferencesKey("veyra_display_mode_id")
         val ARTWORK_STYLE_ID = stringPreferencesKey("veyra_artwork_style_id")
+        val PLAYER_STYLE_ID = stringPreferencesKey("veyra_player_style_id")
         val LAST_TRACK_ID = stringPreferencesKey("last_track_id")
         val LAST_POSITION_MS = longPreferencesKey("last_position_ms")
     }
@@ -42,7 +44,8 @@ class ThemePreferencesRepository(private val context: Context) {
             surfaceMode = VeyraSurfaceMode.fromId(prefs[Keys.SURFACE_MODE_ID]),
             progressStyle = ProgressVisualStyle.fromId(prefs[Keys.PROGRESS_STYLE_ID]),
             displayMode = VeyraDisplayMode.fromId(prefs[Keys.DISPLAY_MODE_ID]),
-            artworkStyle = ArtworkDisplayStyle.fromId(prefs[Keys.ARTWORK_STYLE_ID])
+            artworkStyle = ArtworkDisplayStyle.fromId(prefs[Keys.ARTWORK_STYLE_ID]),
+            playerStyle = PlayerVisualStyle.fromId(prefs[Keys.PLAYER_STYLE_ID])
         )
     }
 
@@ -68,6 +71,10 @@ class ThemePreferencesRepository(private val context: Context) {
 
     suspend fun setArtworkStyle(style: ArtworkDisplayStyle) {
         context.vixyPrefsDataStore.edit { it[Keys.ARTWORK_STYLE_ID] = style.id }
+    }
+
+    suspend fun setPlayerStyle(style: PlayerVisualStyle) {
+        context.vixyPrefsDataStore.edit { it[Keys.PLAYER_STYLE_ID] = style.id }
     }
 
     suspend fun saveLastPlaybackAnchor(trackId: String, positionMs: Long) {

@@ -78,12 +78,23 @@
         tools:text="3:24" />
 
     <ImageButton
+        android:id="@+id/btnCollectionTrackDownload"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/action_download_track"
+        android:padding="13dp"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_download"
+        app:tint="@color/vixy_text_secondary" />
+
+    <ImageButton
         android:id="@+id/btnCollectionTrackAddQueue"
-        android:layout_width="44dp"
-        android:layout_height="44dp"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
         android:background="?attr/selectableItemBackgroundBorderless"
         android:contentDescription="@string/action_add_to_queue"
-        android:padding="10dp"
+        android:padding="13dp"
         android:scaleType="centerInside"
         android:src="@drawable/ic_add_queue"
         app:tint="@color/vixy_text_secondary" />

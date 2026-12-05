@@ -200,4 +200,50 @@
     <string name="eq_preset_vocal">Vocal</string>
     <string name="eq_preset_electronic">Electrónica</string>
     <string name="eq_preset_rock">Rock</string>
+
+    <!-- Settings Apariencia: Dual Player Style Selector -->
+    <string name="settings_player_style_section">Estilo del reproductor</string>
+    <string name="settings_player_style_one">Estilo 1 · Inmersivo</string>
+    <string name="settings_player_style_two">Estilo 2 · Modular</string>
+
+    <!-- Player Style 2 (Modular Clone, Zero External Branding, No Devices/Car) -->
+    <string name="style2_tab_queue">Cola</string>
+    <string name="style2_tab_sing">Cantar</string>
+    <string name="style2_tab_lyrics">Letra</string>
+    <string name="style2_queue_now_playing">SONANDO AHORA</string>
+    <string name="style2_queue_up_next">A continuación de tu lista</string>
+    <string name="style2_queue_clear">Borrar</string>
+    <string name="style2_queue_close">Cerrar cola</string>
+    <string name="style2_queue_move_up">Subir prioridad en la cola</string>
+    <string name="style2_queue_remove">Quitar de la cola</string>
+    <string name="style2_queue_empty">No hay canciones siguientes en tu cola.</string>
+    <string name="style2_sing_done">Listo</string>
+    <string name="style2_sing_earlier">- Antes</string>
+    <string name="style2_sing_synced">Sincronizado</string>
+    <string name="style2_sing_later">Después +</string>
+    <string name="style2_sing_tap_close">Toca en cualquier sitio para cerrar</string>
+    <string name="style2_lyrics_brand">Vixy lyrics</string>
+    <string name="style2_lyrics_earlier">Adelantar letra 0.5 segundos</string>
+    <string name="style2_lyrics_later">Retrasar letra 0.5 segundos</string>
+    <string name="style2_rewind_10">Retroceder 10 segundos</string>
+    <string name="style2_forward_10">Adelantar 10 segundos</string>
+    <string name="style2_like">Me gusta</string>
+    <string name="style2_dislike">No me gusta</string>
+    <string name="style2_menu_timer">Temporizador</string>
+    <string name="style2_menu_speed_pitch">Velocidad y tono</string>
+    <string name="style2_menu_equalizer">Ecualizador</string>
+    <string name="style2_menu_download_track">Descargar esta canción</string>
+    <string name="style2_menu_downloaded_remove">Descargada en caché · Quitar</string>
+    <string name="style2_menu_downloading">Descargando en caché…</string>
+    <string name="style2_menu_local_available">Disponible sin conexión (Local)</string>
+
+    <!-- Explicit Offline Caching (Track & Playlist) -->
+    <string name="action_download_track">Descargar canción en caché</string>
+    <string name="collection_download_all">Descargar</string>
+    <string name="collection_downloaded_all">Offline lista</string>
+    <string name="collection_downloading_fmt">Descargando %1$d/%2$d</string>
+    <string name="player_option_download_title">Descargar en caché offline</string>
+    <string name="player_option_download_ready">Descargada en caché · Toca para quitar</string>
+    <string name="player_option_download_pending">Toca para descargar sin conexión</string>
+    <string name="player_option_download_busy">Descargando en caché…</string>
 </resources>

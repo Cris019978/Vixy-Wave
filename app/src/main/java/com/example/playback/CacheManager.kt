@@ -7,10 +7,13 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheWriter
+import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import okhttp3.OkHttpClient
@@ -22,16 +25,15 @@ import java.util.concurrent.TimeUnit
  * Thread-safe singleton manager for Media3 SimpleCache + resilient OkHttp ResolvingDataSource.
  *
  * Architecture:
- * CacheDataSource (checks SimpleCache by stable customCacheKey = Track.id)
- *   └── RetryableResolvingDataSource (resolves vixy-yt://... on Media3 background thread,
- *       automatically invalidating and re-resolving once on HTTP 403/404/410 or edge timeout)
- *         └── DefaultDataSource (file://, content://, OkHttpStreamDataSource for http(s)://)
+ * - Casual online streaming reads cached tracks if available, and NEVER silently writes to SimpleCache.
+ * - Explicit downloads ([downloadTrackToCache]) write complete audio streams into SimpleCache
+ *   keyed by stable Track.id so downloaded tracks play reliably with zero Internet connection.
  */
 @OptIn(UnstableApi::class)
 object CacheManager {
 
     private const val CACHE_DIR_NAME = "vixy_audio_cache"
-    private const val MAX_CACHE_BYTES = 150L * 1024L * 1024L // 150 MB LRU cap
+    private const val MAX_CACHE_BYTES = 512L * 1024L * 1024L // 512 MB LRU cap for explicit downloads
     private const val DEFAULT_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
 
@@ -60,10 +62,6 @@ object CacheManager {
         val userAgent: String? = null
     )
 
-    /**
-     * Registers decoupled URI resolver & invalidator hooks (injected from VixyApp) so playback/
-     * has zero direct dependency on YouTube or any specific remote extractor.
-     */
     fun registerUriResolver(
         invalidator: ((originalUri: Uri, failedUri: Uri?) -> Unit)? = null,
         resolver: (Uri) -> ResolvedUriResult
@@ -86,29 +84,95 @@ object CacheManager {
         }
     }
 
-    /**
-     * Builds a unified DataSource.Factory supporting:
-     * - Local content:// & file:// URIs via DefaultDataSource
-     * - Remote HTTP/HTTPS and lazy vixy-yt:// streams resolved off the Main thread via OkHttp
-     * - Transparent single retry after stream-cache invalidation if a CDN URL expires (403/404/410)
-     * - Disk caching into SimpleCache keyed by Track.id
-     */
-    fun buildDataSourceFactory(context: Context): DataSource.Factory {
-        val appContext = context.applicationContext
+    private fun buildUpstreamFactory(appContext: Context): DataSource.Factory {
         val httpFactory = OkHttpStreamDataSource.Factory(
             callFactory = sharedHttpClient,
             defaultUserAgent = DEFAULT_USER_AGENT
         )
         val baseFactory = DefaultDataSource.Factory(appContext, httpFactory)
-
-        val resilientFactory = DataSource.Factory {
+        return DataSource.Factory {
             RetryableResolvingDataSource(baseFactory.createDataSource())
         }
+    }
+
+    /**
+     * Read-only CacheDataSource.Factory for ExoPlayer playback:
+     * - Serves local files and explicitly downloaded cached tracks 100% offline.
+     * - Streams non-downloaded online tracks without polluting persistent offline cache.
+     */
+    fun buildDataSourceFactory(context: Context): DataSource.Factory {
+        val appContext = context.applicationContext
+        val upstreamFactory = buildUpstreamFactory(appContext)
 
         return CacheDataSource.Factory()
             .setCache(getCache(appContext))
-            .setUpstreamDataSourceFactory(resilientFactory)
+            .setCacheWriteDataSinkFactory(null)
+            .setUpstreamDataSourceFactory(upstreamFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
+
+    /**
+     * Explicitly downloads the complete audio stream for [cacheKey] / [uri] into [SimpleCache].
+     * Cleans up partial fragments if interrupted or failed so incomplete tracks are never marked offline.
+     */
+    @Throws(IOException::class)
+    fun downloadTrackToCache(
+        context: Context,
+        cacheKey: String,
+        uri: Uri,
+        onProgress: ((Float) -> Unit)? = null
+    ) {
+        if (!uri.scheme.equals("http", ignoreCase = true) &&
+            !uri.scheme.equals("https", ignoreCase = true) &&
+            !uri.scheme.equals("vixy-yt", ignoreCase = true)
+        ) {
+            onProgress?.invoke(1f)
+            return
+        }
+
+        val appContext = context.applicationContext
+        val cache = getCache(appContext)
+        if (isTrackCached(appContext, cacheKey, uri.toString())) {
+            onProgress?.invoke(1f)
+            return
+        }
+
+        val upstreamFactory = buildUpstreamFactory(appContext)
+        val writeDataSource = CacheDataSource.Factory()
+            .setCache(cache)
+            .setUpstreamDataSourceFactory(upstreamFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            .createDataSource()
+
+        val dataSpec = DataSpec.Builder()
+            .setUri(uri)
+            .setKey(cacheKey)
+            .build()
+
+        try {
+            val writer = CacheWriter(
+                writeDataSource,
+                dataSpec,
+                null
+            ) { requestLength, bytesCached, _ ->
+                if (requestLength > 0L) {
+                    val progress = (bytesCached.toFloat() / requestLength.toFloat()).coerceIn(0f, 1f)
+                    onProgress?.invoke(progress)
+                }
+            }
+            writer.cache()
+            onProgress?.invoke(1f)
+        } catch (t: Throwable) {
+            runCatching { cache.removeResource(cacheKey) }
+            if (t is IOException) throw t
+            throw IOException("Error descargando pista en caché: ${t.message}", t)
+        }
+    }
+
+    fun removeTrackFromCache(context: Context, cacheKey: String) {
+        runCatching {
+            getCache(context).removeResource(cacheKey)
+        }
     }
 
     private class RetryableResolvingDataSource(
@@ -122,7 +186,7 @@ object CacheManager {
         }
 
         @Throws(IOException::class)
-        override fun open(dataSpec: androidx.media3.datasource.DataSpec): Long {
+        override fun open(dataSpec: DataSpec): Long {
             val originalUri = dataSpec.uri
             val isResolvable = originalUri.scheme.equals("vixy-yt", ignoreCase = true)
             if (!isResolvable) {
@@ -164,9 +228,9 @@ object CacheManager {
         }
 
         private fun buildResolvedSpec(
-            originalSpec: androidx.media3.datasource.DataSpec,
+            originalSpec: DataSpec,
             originalUri: Uri
-        ): androidx.media3.datasource.DataSpec {
+        ): DataSpec {
             val resolved = uriResolver?.invoke(originalUri)
             if (resolved == null || resolved.uri == originalUri) {
                 return originalSpec
@@ -207,8 +271,12 @@ object CacheManager {
         }
         return runCatching {
             val cache = getCache(context)
-            cache.getCachedBytes(cacheKey, 0L, 65_536L) >= 16_384L ||
-                cache.getCachedBytes(uri, 0L, 65_536L) >= 16_384L
+            val contentLength = ContentMetadata.getContentLength(cache.getContentMetadata(cacheKey))
+            if (contentLength > 0L) {
+                cache.getCachedBytes(cacheKey, 0L, contentLength) >= contentLength
+            } else {
+                cache.getCachedBytes(cacheKey, 0L, 65_536L) >= 32_768L
+            }
         }.getOrDefault(false)
     }
 

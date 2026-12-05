@@ -73,12 +73,23 @@ enum class ArtworkDisplayStyle(val id: String) {
     }
 }
 
+enum class PlayerVisualStyle(val id: String) {
+    STYLE_ONE_IMMERSIVE("style_one_immersive"),
+    STYLE_TWO_MODULAR("style_two_modular");
+
+    companion object {
+        fun fromId(id: String?): PlayerVisualStyle =
+            entries.firstOrNull { it.id == id } ?: STYLE_ONE_IMMERSIVE
+    }
+}
+
 data class VeyraThemeState(
     val accent: VeyraAccent = VeyraAccent.SIGNAL_RED,
     val surfaceMode: VeyraSurfaceMode = VeyraSurfaceMode.OLED_BLACK,
     val progressStyle: ProgressVisualStyle = ProgressVisualStyle.ORGANIC_WAVE,
     val displayMode: VeyraDisplayMode = VeyraDisplayMode.NORMAL,
-    val artworkStyle: ArtworkDisplayStyle = ArtworkDisplayStyle.PHOTO_AMBIENT
+    val artworkStyle: ArtworkDisplayStyle = ArtworkDisplayStyle.PHOTO_AMBIENT,
+    val playerStyle: PlayerVisualStyle = PlayerVisualStyle.STYLE_ONE_IMMERSIVE
 )
 
 data class VeyraResolvedColors(

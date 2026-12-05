@@ -55,6 +55,7 @@ import com.example.databinding.BottomSheetQueueBinding
 import com.example.databinding.BottomSheetTrackOptionsBinding
 import com.example.playback.CacheManager
 import com.example.theme.ArtworkDisplayStyle
+import com.example.theme.PlayerVisualStyle
 import com.example.theme.ProgressVisualStyle
 import com.example.theme.VeyraAccent
 import com.example.theme.VeyraDisplayMode
@@ -88,6 +89,8 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var inlineSearchAdapter: SearchResultsAdapter
     private lateinit var collectionTracksAdapter: CollectionTracksAdapter
 
+    private lateinit var style2Controller: PlayerStyle2Controller
+
     private var queueAdapter: QueueAdapter? = null
     private var activeQueueSheetSubtitle: TextView? = null
     private var queueOriginalIndices: List<Int> = emptyList()
@@ -104,6 +107,7 @@ class PlayerActivity : AppCompatActivity() {
     private var isSyncingSettingsUi = false
     private var lastAppliedDisplayMode: VeyraDisplayMode? = null
     private var lastAppliedArtworkStyle: ArtworkDisplayStyle? = null
+    private var lastAppliedPlayerStyle: PlayerVisualStyle? = null
     private var isBottomNavVisible: Boolean = true
     private var scrollDeltaAccumulator: Int = 0
     private var currentAmbientPalette: ArtworkAmbientPalette = ArtworkColorExtractor.DEFAULT_PALETTE
@@ -118,9 +122,14 @@ class PlayerActivity : AppCompatActivity() {
 
     private val collapseBackCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
+            val state = viewModel.uiState.value
             when {
+                state.isPlayerExpanded &&
+                    state.theme.playerStyle == PlayerVisualStyle.STYLE_TWO_MODULAR &&
+                    ::style2Controller.isInitialized &&
+                    style2Controller.handleBack() -> Unit
                 isLyricsVisible -> setLyricsOverlayVisible(false)
-                viewModel.uiState.value.isPlayerExpanded -> viewModel.collapsePlayer()
+                state.isPlayerExpanded -> viewModel.collapsePlayer()
                 viewModel.collectionDetail.value != null -> viewModel.closeCollectionDetail()
                 currentHomeTab != 0 -> selectHomeTab(0, syncNavBar = true)
             }
@@ -181,6 +190,11 @@ class PlayerActivity : AppCompatActivity() {
         val colRight = binding.collectionDetailScroll.paddingRight
         val colBottom = binding.collectionDetailScroll.paddingBottom
 
+        val style2Left = binding.playerStyleTwoInclude.root.paddingLeft
+        val style2Top = binding.playerStyleTwoInclude.root.paddingTop
+        val style2Right = binding.playerStyleTwoInclude.root.paddingRight
+        val style2Bottom = binding.playerStyleTwoInclude.root.paddingBottom
+
         ViewCompat.setOnApplyWindowInsetsListener(binding.playerRoot) { _, insets ->
             val systemBars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
@@ -201,6 +215,12 @@ class PlayerActivity : AppCompatActivity() {
                 top = contentTop + systemBars.top,
                 right = contentRight + systemBars.right,
                 bottom = contentBottom + systemBars.bottom
+            )
+            binding.playerStyleTwoInclude.root.updatePadding(
+                left = style2Left + systemBars.left,
+                top = style2Top + systemBars.top,
+                right = style2Right + systemBars.right,
+                bottom = style2Bottom + systemBars.bottom
             )
             binding.collectionDetailScroll.updatePadding(
                 left = colLeft + systemBars.left,
@@ -284,6 +304,9 @@ class PlayerActivity : AppCompatActivity() {
             },
             onEnqueueTrack = { track ->
                 viewModel.addSearchTrackToQueue(track)
+            },
+            onDownloadTrack = { track ->
+                viewModel.toggleDownloadOrRemoveTrack(track)
             }
         )
         binding.rvCollectionTracks.layoutManager = LinearLayoutManager(this)
@@ -299,7 +322,7 @@ class PlayerActivity : AppCompatActivity() {
         setupScrollResponsiveDock()
 
         // Home header & actions
-        binding.btnHomeGrantAudioPermission.setOnClickListener { requestOrScanLocalAudio() }
+        binding.btnLibraryGrantAudioPermission.setOnClickListener { requestOrScanLocalAudio() }
         binding.btnHomeQueue.setOnClickListener { showQueueBottomSheet() }
         binding.btnHomeSettingsShortcut.setOnClickListener {
             selectHomeTab(3, syncNavBar = true)
@@ -330,6 +353,7 @@ class PlayerActivity : AppCompatActivity() {
         binding.btnCollectionBack.setOnClickListener { viewModel.closeCollectionDetail() }
         binding.btnCollectionMore.setOnClickListener { viewModel.enqueueCollectionDetail() }
         binding.btnCollectionEnqueueAll.setOnClickListener { viewModel.enqueueCollectionDetail() }
+        binding.btnCollectionDownloadAll.setOnClickListener { viewModel.downloadCollectionDetailOffline() }
         binding.btnCollectionPlayAll.setOnClickListener { viewModel.playCollectionDetailAt(0) }
 
         // Tab 1: Biblioteca controls
@@ -413,6 +437,12 @@ class PlayerActivity : AppCompatActivity() {
         binding.cardPreviewArt75Fade.setOnClickListener {
             viewModel.setArtworkStyle(ArtworkDisplayStyle.EXPANDED_75_FADE)
         }
+        binding.cardPreviewPlayerStyle1.setOnClickListener {
+            viewModel.setPlayerStyle(PlayerVisualStyle.STYLE_ONE_IMMERSIVE)
+        }
+        binding.cardPreviewPlayerStyle2.setOnClickListener {
+            viewModel.setPlayerStyle(PlayerVisualStyle.STYLE_TWO_MODULAR)
+        }
         binding.rowSettingFullscreen.setOnClickListener {
             binding.switchFullscreenMode.toggle()
         }
@@ -468,8 +498,7 @@ class PlayerActivity : AppCompatActivity() {
         // Full player top drag handle & header -> shrinks smoothly down to Home + Mini-player
         binding.btnCollapsePlayer.setOnClickListener { viewModel.collapsePlayer() }
         binding.playerDragIndicator.setOnClickListener { viewModel.collapsePlayer() }
-        binding.playerTopDragZone.setOnPullDownListener(object :
-            TopDragHandleLayout.OnPullDownListener {
+        val sharedPullDownListener = object : TopDragHandleLayout.OnPullDownListener {
             override fun onPullProgress(offsetY: Float) {
                 val overlay = binding.fullPlayerOverlay
                 val heightPx = (overlay.height.takeIf { it > 0 } ?: 1000).toFloat()
@@ -516,8 +545,39 @@ class PlayerActivity : AppCompatActivity() {
                         .start()
                 }
             }
-        })
-        binding.btnGrantAudioPermission.setOnClickListener { requestOrScanLocalAudio() }
+        }
+        binding.playerTopDragZone.setOnPullDownListener(sharedPullDownListener)
+
+        style2Controller = PlayerStyle2Controller(
+            binding = binding.playerStyleTwoInclude,
+            onCollapsePlayer = { viewModel.collapsePlayer() },
+            pullDownListener = sharedPullDownListener,
+            onTogglePlayPause = { viewModel.togglePlayPause() },
+            onSkipPrevious = { viewModel.skipPrevious() },
+            onSkipNext = { viewModel.skipNext() },
+            onSeekTo = { posMs -> viewModel.seekTo(posMs) },
+            onSeekBy = { deltaMs -> viewModel.seekBy(deltaMs) },
+            onToggleShuffle = { viewModel.toggleShuffle() },
+            onCycleRepeat = { viewModel.cycleRepeatMode() },
+            onToggleFavorite = { viewModel.toggleFavoriteCurrentTrack() },
+            onDislikeCurrent = {
+                viewModel.skipNext()
+                Snackbar.make(binding.root, getString(R.string.style2_dislike), Snackbar.LENGTH_SHORT).show()
+            },
+            onAddToQueue = { track -> viewModel.addSearchTrackToQueue(track) },
+            onPlayQueueIndex = { index -> viewModel.playQueueTrackAt(index) },
+            onMoveQueueUp = { index -> viewModel.moveQueueTrackUp(index) },
+            onRemoveQueueAt = { index -> viewModel.removeQueueTrackAt(index) },
+            onClearUpcomingQueue = { viewModel.clearUpcomingQueue() },
+            onLoadLyrics = { viewModel.loadLyricsForCurrentTrack() },
+            onAdjustLyricsOffset = { delta -> viewModel.adjustLyricsOffset(delta) },
+            onResetLyricsOffset = { viewModel.resetLyricsOffset() },
+            onOpenSleepTimer = { showSleepTimerDialog() },
+            onOpenAudioEffects = { startEq -> showAudioEffectsSheet(startOnEqualizer = startEq) },
+            onToggleDownloadTrack = { track -> viewModel.toggleDownloadOrRemoveTrack(track) },
+            onOverlayVisibilityChanged = { updateBackCallbackState() }
+        )
+
         binding.btnBottomQueue.setOnClickListener { showQueueBottomSheet() }
         binding.btnNextTrackPill.setOnClickListener { showQueueBottomSheet() }
         binding.btnPlayerFavorite.setOnClickListener { viewModel.toggleFavoriteCurrentTrack() }
@@ -655,6 +715,9 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun renderLyricsState(lyricsState: LyricsLoadState) {
+        if (::style2Controller.isInitialized) {
+            style2Controller.renderLyrics(lyricsState)
+        }
         when (lyricsState) {
             LyricsLoadState.Idle -> {
                 binding.lyricsMorphingLoader.visibility = View.GONE
@@ -864,12 +927,48 @@ class PlayerActivity : AppCompatActivity() {
                     }
                 }
                 launch {
+                    viewModel.lyricsOffsetMs.collect { offsetMs ->
+                        if (::style2Controller.isInitialized) {
+                            style2Controller.renderLyricsOffset(offsetMs)
+                        }
+                    }
+                }
+                launch {
+                    viewModel.downloadingTrackIds.collect { ids ->
+                        collectionTracksAdapter.updateDownloadingIds(ids)
+                        renderCollectionDownloadButton(viewModel.collectionDetail.value)
+                        if (::style2Controller.isInitialized) {
+                            style2Controller.render(
+                                state = viewModel.uiState.value,
+                                palette = VeyraThemeResolver.resolve(this@PlayerActivity, viewModel.uiState.value.theme),
+                                downloadingIds = ids,
+                                sleepTimerMinutes = viewModel.sleepTimerMinutes.value
+                            )
+                        }
+                    }
+                }
+                launch {
+                    viewModel.collectionDownloadProgress.collect {
+                        renderCollectionDownloadButton(viewModel.collectionDetail.value)
+                    }
+                }
+                launch {
                     viewModel.events.collect { message ->
                         Snackbar.make(binding.root, message, Snackbar.LENGTH_SHORT).show()
                     }
                 }
             }
         }
+    }
+
+    private fun updateBackCallbackState() {
+        val state = viewModel.uiState.value
+        val style2Open = state.isPlayerExpanded &&
+            state.theme.playerStyle == PlayerVisualStyle.STYLE_TWO_MODULAR &&
+            ::style2Controller.isInitialized &&
+            style2Controller.isOverlayOpen()
+        collapseBackCallback.isEnabled =
+            style2Open || isLyricsVisible || state.isPlayerExpanded || viewModel.collectionDetail.value != null || currentHomeTab != 0
     }
 
     private fun renderState(state: PlayerUiState) {
@@ -883,8 +982,7 @@ class PlayerActivity : AppCompatActivity() {
         binding.collectionDetailOverlay.setBackgroundColor(palette.background)
         binding.homeStatusDot.backgroundTintList = ColorStateList.valueOf(palette.accent)
         binding.statusDot.backgroundTintList = ColorStateList.valueOf(palette.accent)
-        binding.btnHomeGrantAudioPermission.setTextColor(palette.accent)
-        binding.btnGrantAudioPermission.setTextColor(palette.accent)
+        binding.btnLibraryGrantAudioPermission.setTextColor(palette.accent)
         binding.btnRecRetry.setTextColor(palette.accent)
         binding.miniProgressBar.progressTintList = ColorStateList.valueOf(palette.accent)
         binding.morphingLoaderView.setAccentColor(palette.accent)
@@ -906,19 +1004,28 @@ class PlayerActivity : AppCompatActivity() {
         recommendationsAdapter.setAccentColor(palette.accent)
         collectionTracksAdapter.updateSelection(state.currentTrack?.id, palette.accent)
 
-        // Sync settings visual cards, display mode, artwork style & library tab
+        // Sync settings visual cards, display mode, artwork style, player style & library tab
         syncSettingsAppearanceCards(state, palette.accent)
         applyDisplayMode(state.theme.displayMode)
         applyArtworkDisplayStyle(state.theme.artworkStyle)
+        applyPlayerVisualStyle(state.theme.playerStyle)
         renderLibraryTab(state)
 
         // Sync expand / shrink player transition
         applyPlayerExpansionState(state.isPlayerExpanded)
 
-        // Permission banners
-        val permVisibility = if (state.hasAudioPermission) View.GONE else View.VISIBLE
-        binding.permissionBanner.visibility = permVisibility
-        binding.homePermissionBanner.visibility = permVisibility
+        // Permission banner strictly inside Biblioteca
+        binding.libraryPermissionBanner.visibility =
+            if (state.hasAudioPermission) View.GONE else View.VISIBLE
+
+        if (::style2Controller.isInitialized) {
+            style2Controller.render(
+                state = state,
+                palette = palette,
+                downloadingIds = viewModel.downloadingTrackIds.value,
+                sleepTimerMinutes = viewModel.sleepTimerMinutes.value
+            )
+        }
 
         // Morphing Loader state (while resolving, buffering, or scanning)
         val loading = state.showMorphingLoader
@@ -1197,6 +1304,24 @@ class PlayerActivity : AppCompatActivity() {
         binding.ivCheckArt75.visibility = if (!isAmbientArt) View.VISIBLE else View.GONE
         binding.ivCheckArt75.backgroundTintList = accentTint
 
+        val isStyleOne = state.theme.playerStyle == PlayerVisualStyle.STYLE_ONE_IMMERSIVE
+        binding.framePreviewPlayerStyle1.setBackgroundResource(
+            if (isStyleOne) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
+        )
+        binding.framePreviewPlayerStyle2.setBackgroundResource(
+            if (!isStyleOne) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
+        )
+        binding.ivCheckPlayerStyle1.visibility = if (isStyleOne) View.VISIBLE else View.GONE
+        binding.ivCheckPlayerStyle1.backgroundTintList = accentTint
+        binding.ivCheckPlayerStyle2.visibility = if (!isStyleOne) View.VISIBLE else View.GONE
+        binding.ivCheckPlayerStyle2.backgroundTintList = accentTint
+        binding.tvPreviewPlayerStyle1Label.setTextColor(
+            getColor(if (isStyleOne) R.color.vixy_text_primary else R.color.vixy_text_secondary)
+        )
+        binding.tvPreviewPlayerStyle2Label.setTextColor(
+            getColor(if (!isStyleOne) R.color.vixy_text_primary else R.color.vixy_text_secondary)
+        )
+
         binding.switchFullscreenMode.isChecked = isFullscreen
         binding.switchFullscreenMode.trackTintList = ColorStateList.valueOf(
             if (isFullscreen) accentColor else 0x38F2F4F3
@@ -1206,6 +1331,51 @@ class PlayerActivity : AppCompatActivity() {
         binding.viewSettingAccentDot.backgroundTintList = accentTint
 
         isSyncingSettingsUi = false
+    }
+
+    private fun applyPlayerVisualStyle(style: PlayerVisualStyle) {
+        if (lastAppliedPlayerStyle == style) return
+        val isInitial = lastAppliedPlayerStyle == null
+        lastAppliedPlayerStyle = style
+
+        val showStyleTwo = style == PlayerVisualStyle.STYLE_TWO_MODULAR
+        val incoming = if (showStyleTwo) binding.playerStyleTwoInclude.root else binding.playerStyleOneContainer
+        val outgoing = if (showStyleTwo) binding.playerStyleOneContainer else binding.playerStyleTwoInclude.root
+
+        if (!showStyleTwo && ::style2Controller.isInitialized) {
+            style2Controller.resetSubModes()
+        }
+
+        incoming.animate().cancel()
+        outgoing.animate().cancel()
+
+        if (isInitial) {
+            incoming.visibility = View.VISIBLE
+            incoming.alpha = 1f
+            outgoing.visibility = View.GONE
+            outgoing.alpha = 1f
+            return
+        }
+
+        incoming.alpha = 0f
+        incoming.visibility = View.VISIBLE
+        incoming.animate()
+            .alpha(1f)
+            .setDuration(220L)
+            .setInterpolator(fluidMotionInterpolator)
+            .start()
+        outgoing.animate()
+            .alpha(0f)
+            .setDuration(180L)
+            .setInterpolator(DecelerateInterpolator())
+            .withEndAction {
+                if (lastAppliedPlayerStyle == style) {
+                    outgoing.visibility = View.GONE
+                    outgoing.alpha = 1f
+                }
+            }
+            .start()
+        updateBackCallbackState()
     }
 
     private fun applyArtworkDisplayStyle(style: ArtworkDisplayStyle) {
@@ -1237,8 +1407,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun renderCollectionDetail(detail: CollectionDetailState?) {
-        collapseBackCallback.isEnabled =
-            isLyricsVisible || viewModel.uiState.value.isPlayerExpanded || detail != null || currentHomeTab != 0
+        updateBackCallbackState()
 
         val overlay = binding.collectionDetailOverlay
         if (detail == null) {
@@ -1273,6 +1442,8 @@ class PlayerActivity : AppCompatActivity() {
         binding.collectionLoadingContainer.visibility = if (detail.isLoading) View.VISIBLE else View.GONE
         binding.collectionMorphingLoader.setLoading(detail.isLoading)
 
+        renderCollectionDownloadButton(detail)
+
         if (!detail.isLoading && !detail.errorMessage.isNullOrBlank()) {
             binding.tvCollectionError.visibility = View.VISIBLE
             binding.tvCollectionError.text = detail.errorMessage
@@ -1280,10 +1451,40 @@ class PlayerActivity : AppCompatActivity() {
         } else if (!detail.isLoading) {
             binding.tvCollectionError.visibility = View.GONE
             binding.rvCollectionTracks.visibility = View.VISIBLE
+            collectionTracksAdapter.updateDownloadingIds(viewModel.downloadingTrackIds.value)
             collectionTracksAdapter.submitList(detail.tracks)
         } else {
             binding.tvCollectionError.visibility = View.GONE
             binding.rvCollectionTracks.visibility = View.GONE
+        }
+    }
+
+    private fun renderCollectionDownloadButton(detail: CollectionDetailState?) {
+        val btn = binding.btnCollectionDownloadAll
+        if (detail == null || detail.tracks.isEmpty()) {
+            btn.isEnabled = false
+            btn.text = getString(R.string.collection_download_all)
+            btn.setIconResource(R.drawable.ic_download)
+            return
+        }
+        val progress = viewModel.collectionDownloadProgress.value
+        val allOffline = detail.tracks.all { it.sourceType == AudioSourceType.LOCAL || it.isCachedOffline }
+        when {
+            progress != null -> {
+                btn.isEnabled = false
+                btn.text = getString(R.string.collection_downloading_fmt, progress.first, progress.second)
+                btn.setIconResource(R.drawable.ic_download)
+            }
+            allOffline -> {
+                btn.isEnabled = true
+                btn.text = getString(R.string.collection_downloaded_all)
+                btn.setIconResource(R.drawable.ic_check)
+            }
+            else -> {
+                btn.isEnabled = true
+                btn.text = getString(R.string.collection_download_all)
+                btn.setIconResource(R.drawable.ic_download)
+            }
         }
     }
 
@@ -1690,10 +1891,19 @@ class PlayerActivity : AppCompatActivity() {
 
         val cacheBytes = CacheManager.getCacheSizeBytes(this)
         val cacheFormatted = Formatter.formatShortFileSize(this, cacheBytes)
+        val isDownloadingTrack = track.id in viewModel.downloadingTrackIds.value
+        sheet.ivOptCacheIcon.setImageResource(
+            if (track.sourceType == AudioSourceType.LOCAL || track.isCachedOffline) R.drawable.ic_check
+            else R.drawable.ic_download
+        )
+        sheet.ivOptCacheIcon.imageTintList = ColorStateList.valueOf(
+            if (track.isCachedOffline) palette.accent else Color.WHITE
+        )
         sheet.tvOptCacheSub.text = when {
-            track.sourceType == AudioSourceType.LOCAL -> "Archivo local · Disponible offline"
-            track.isCachedOffline -> "Guardado en caché · $cacheFormatted usados"
-            else -> "Streaming online · $cacheFormatted caché total"
+            track.sourceType == AudioSourceType.LOCAL -> getString(R.string.style2_menu_local_available)
+            isDownloadingTrack -> getString(R.string.player_option_download_busy)
+            track.isCachedOffline -> "${getString(R.string.player_option_download_ready)} · $cacheFormatted"
+            else -> "${getString(R.string.player_option_download_pending)} · $cacheFormatted"
         }
 
         val timerMin = viewModel.sleepTimerMinutes.value
@@ -1757,7 +1967,7 @@ class PlayerActivity : AppCompatActivity() {
 
         sheet.rowOptCacheStatus.setOnClickListener {
             dialog.dismiss()
-            Snackbar.make(binding.root, sheet.tvOptCacheSub.text, Snackbar.LENGTH_SHORT).show()
+            viewModel.toggleDownloadOrRemoveTrack(track)
         }
 
         sheet.rowOptSleepTimer.setOnClickListener {
@@ -1795,7 +2005,7 @@ class PlayerActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun showAudioEffectsSheet() {
+    private fun showAudioEffectsSheet(startOnEqualizer: Boolean = false) {
         val state = viewModel.uiState.value
         val palette = VeyraThemeResolver.resolve(this, state.theme)
         val dialog = BottomSheetDialog(this, R.style.Theme_Vixy_BottomSheetDialog)
@@ -1817,7 +2027,7 @@ class PlayerActivity : AppCompatActivity() {
                 sheet.tabSpeed.setTextColor(getColor(R.color.vixy_text_secondary))
             }
         }
-        selectTab(isSpeedTab = true)
+        selectTab(isSpeedTab = !startOnEqualizer)
         sheet.tabSpeed.setOnClickListener { selectTab(isSpeedTab = true) }
         sheet.tabEqualizer.setOnClickListener { selectTab(isSpeedTab = false) }
 

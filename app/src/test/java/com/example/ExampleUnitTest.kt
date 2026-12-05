@@ -13,12 +13,15 @@ import com.example.data.source.innertube.YouTubeMusicInnerTubeClient
 import com.example.data.source.newpipe.NewPipeCatalogClient
 import com.example.data.source.newpipe.NewPipeStreamResolver
 import com.example.data.repository.LyricsRepository
+import com.example.data.repository.SyncedLyricLine
 import com.example.playback.PlaybackStateSnapshot
 import com.example.theme.ArtworkDisplayStyle
+import com.example.theme.PlayerVisualStyle
 import com.example.theme.ProgressVisualStyle
 import com.example.theme.VeyraDisplayMode
 import com.example.theme.VeyraThemeState
 import com.example.theme.VeyraTimeFormatter
+import com.example.ui.player.PlayerStyle2Controller
 import com.example.ui.player.PlayerUiState
 import com.example.ui.player.PlayerViewModel
 import com.example.ui.views.FloatingNavBarView
@@ -671,5 +674,47 @@ class ExampleUnitTest {
             playback = PlaybackStateSnapshot(repeatMode = androidx.media3.common.Player.REPEAT_MODE_ALL)
         )
         assertEquals(t1, stateLastRepeat.nextTrack)
+    }
+
+    @Test
+    fun `player visual style defaults to style 1 and resolves style 2 cleanly`() {
+        assertEquals(PlayerVisualStyle.STYLE_ONE_IMMERSIVE, VeyraThemeState().playerStyle)
+        assertEquals(PlayerVisualStyle.STYLE_ONE_IMMERSIVE, PlayerVisualStyle.fromId(null))
+        assertEquals(PlayerVisualStyle.STYLE_ONE_IMMERSIVE, PlayerVisualStyle.fromId("unknown"))
+        assertEquals(PlayerVisualStyle.STYLE_TWO_MODULAR, PlayerVisualStyle.fromId("style_two_modular"))
+    }
+
+    @Test
+    fun `style 2 synced lyric lookup, offset formatting, and offline cache flags work cleanly`() {
+        val lines = listOf(
+            SyncedLyricLine(5_000L, "Primera línea"),
+            SyncedLyricLine(12_000L, "Segunda línea"),
+            SyncedLyricLine(20_000L, "Tercera línea")
+        )
+        assertEquals(-1, PlayerStyle2Controller.findActiveLyricIndex(lines, 2_000L))
+        assertEquals(0, PlayerStyle2Controller.findActiveLyricIndex(lines, 5_000L))
+        assertEquals(1, PlayerStyle2Controller.findActiveLyricIndex(lines, 15_000L))
+        assertEquals(2, PlayerStyle2Controller.findActiveLyricIndex(lines, 30_000L))
+
+        assertEquals("0.0s", PlayerStyle2Controller.formatOffsetSeconds(0L))
+        assertEquals("+0.5s", PlayerStyle2Controller.formatOffsetSeconds(500L))
+        assertEquals("-1.5s", PlayerStyle2Controller.formatOffsetSeconds(-1500L))
+
+        val cachedRemote = Track(
+            id = "yt_offline99",
+            title = "Llorarás",
+            artist = "Dimension Latina",
+            album = "YouTube Music",
+            durationMs = 240_000L,
+            uri = "vixy-yt://offline99",
+            sourceType = AudioSourceType.REMOTE_FREE,
+            codec = "opus",
+            bitrateKbps = 160,
+            providerId = YoutubeOpenSourceProvider.PROVIDER_ID,
+            isCachedOffline = true
+        )
+        assertEquals("OPUS · 160 kbps", PlayerStyle2Controller.formatStyle2AudioSpec(cachedRemote))
+        assertTrue(cachedRemote.isCachedOffline)
+        assertTrue(cachedRemote.isLazyResolvable())
     }
 }

@@ -5,7 +5,6 @@ import androidx.core.net.toUri
 import com.example.data.local.VixyDatabase
 import com.example.data.preferences.ThemePreferencesRepository
 import com.example.data.repository.TrackRepository
-import com.example.data.source.FreeArchiveAudioProvider
 import com.example.data.source.LocalMediaStoreProvider
 import com.example.data.source.YoutubeOpenSourceProvider
 import com.example.playback.CacheManager
@@ -35,10 +34,8 @@ class VixyApp : Application() {
                 httpClient = CacheManager.sharedHttpClient
             )
         )
-        val freeArchiveProvider = FreeArchiveAudioProvider()
 
-        // Prefer YouTube open-source search first, then curated offline-ready free archive
-        val remoteProviders = listOf(youtubeProvider, freeArchiveProvider)
+        val remoteProviders = listOf(youtubeProvider)
 
         // Bridge lazy vixy-yt:// URIs into Media3 ResolvingDataSource with stale-URL invalidation
         CacheManager.registerUriResolver(
@@ -69,7 +66,18 @@ class VixyApp : Application() {
             trackDao = database.trackDao(),
             localProvider = localProvider,
             remoteProviders = remoteProviders,
-            isTrackCached = { cacheKey, uri -> CacheManager.isTrackCached(this, cacheKey, uri) }
+            isTrackCached = { cacheKey, uri -> CacheManager.isTrackCached(this, cacheKey, uri) },
+            downloadTrackToCache = { track, onProgress ->
+                CacheManager.downloadTrackToCache(
+                    context = this,
+                    cacheKey = track.id,
+                    uri = track.parsedUri(),
+                    onProgress = onProgress
+                )
+            },
+            removeTrackFromCache = { cacheKey ->
+                CacheManager.removeTrackFromCache(this, cacheKey)
+            }
         )
 
         themePreferencesRepository = ThemePreferencesRepository(this)
