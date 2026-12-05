@@ -16,9 +16,11 @@ import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
+import android.os.Looper
 import okhttp3.OkHttpClient
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -39,6 +41,11 @@ object CacheManager {
 
     @Volatile
     private var simpleCache: SimpleCache? = null
+
+    @Volatile
+    private var indexInitialized = false
+
+    private val cachedKeyIndex: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     @Volatile
     private var uriResolver: ((Uri) -> ResolvedUriResult)? = null
@@ -70,6 +77,10 @@ object CacheManager {
         uriResolver = resolver
     }
 
+    fun warmUp(context: Context) {
+        runCatching { getCache(context) }
+    }
+
     fun getCache(context: Context): SimpleCache {
         return simpleCache ?: synchronized(this) {
             simpleCache ?: run {
@@ -77,8 +88,14 @@ object CacheManager {
                 val cacheDir = File(appContext.cacheDir, CACHE_DIR_NAME).apply { mkdirs() }
                 val databaseProvider = StandaloneDatabaseProvider(appContext)
                 val evictor = LeastRecentlyUsedCacheEvictor(MAX_CACHE_BYTES)
-                SimpleCache(cacheDir, evictor, databaseProvider).also {
-                    simpleCache = it
+                SimpleCache(cacheDir, evictor, databaseProvider).also { cache ->
+                    simpleCache = cache
+                    cache.keys.forEach { key ->
+                        if (isKeyFullyCached(cache, key)) {
+                            cachedKeyIndex.add(key)
+                        }
+                    }
+                    indexInitialized = true
                 }
             }
         }
@@ -161,8 +178,10 @@ object CacheManager {
                 }
             }
             writer.cache()
+            cachedKeyIndex.add(cacheKey)
             onProgress?.invoke(1f)
         } catch (t: Throwable) {
+            cachedKeyIndex.remove(cacheKey)
             runCatching { cache.removeResource(cacheKey) }
             if (t is IOException) throw t
             throw IOException("Error descargando pista en caché: ${t.message}", t)
@@ -170,6 +189,7 @@ object CacheManager {
     }
 
     fun removeTrackFromCache(context: Context, cacheKey: String) {
+        cachedKeyIndex.remove(cacheKey)
         runCatching {
             getCache(context).removeResource(cacheKey)
         }
@@ -269,8 +289,21 @@ object CacheManager {
         if (!uri.startsWith("http", ignoreCase = true) && !uri.startsWith("vixy-yt://")) {
             return true
         }
+        if (indexInitialized) {
+            return cachedKeyIndex.contains(cacheKey)
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            // Never trigger SimpleCache SQLite initialization on the Main thread
+            return simpleCache?.let { isKeyFullyCached(it, cacheKey) } ?: false
+        }
         return runCatching {
-            val cache = getCache(context)
+            getCache(context)
+            cachedKeyIndex.contains(cacheKey)
+        }.getOrDefault(false)
+    }
+
+    private fun isKeyFullyCached(cache: SimpleCache, cacheKey: String): Boolean {
+        return runCatching {
             val contentLength = ContentMetadata.getContentLength(cache.getContentMetadata(cacheKey))
             if (contentLength > 0L) {
                 cache.getCachedBytes(cacheKey, 0L, contentLength) >= contentLength
@@ -285,6 +318,7 @@ object CacheManager {
     }
 
     fun clearCache(context: Context) {
+        cachedKeyIndex.clear()
         runCatching {
             val cache = getCache(context)
             cache.keys.toList().forEach { key ->

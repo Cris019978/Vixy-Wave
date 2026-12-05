@@ -39,7 +39,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import coil.imageLoader
 import coil.load
+import coil.request.ImageRequest
 import com.example.R
 import com.example.data.model.AudioSourceType
 import com.example.data.model.RecommendedPlaylist
@@ -47,10 +49,12 @@ import com.example.data.model.RemoteLoadState
 import com.example.data.model.RemoteSearchFilter
 import com.example.data.model.SearchResultPage
 import com.example.data.model.Track
+import com.example.data.model.UserPlaylist
 import com.example.data.repository.RecommendationTopic
 import com.example.data.source.YoutubeOpenSourceProvider
 import com.example.databinding.ActivityPlayerBinding
 import com.example.databinding.BottomSheetAudioEffectsBinding
+import com.example.databinding.BottomSheetCreatePlaylistBinding
 import com.example.databinding.BottomSheetQueueBinding
 import com.example.databinding.BottomSheetTrackOptionsBinding
 import com.example.playback.CacheManager
@@ -59,18 +63,24 @@ import com.example.theme.PlayerVisualStyle
 import com.example.theme.ProgressVisualStyle
 import com.example.theme.VeyraAccent
 import com.example.theme.VeyraDisplayMode
+import com.example.theme.VeyraResolvedColors
 import com.example.theme.VeyraSurfaceMode
 import com.example.theme.VeyraThemeResolver
 import com.example.theme.VeyraTimeFormatter
 import com.example.ui.views.ArtworkAmbientPalette
 import com.example.ui.views.ArtworkColorExtractor
+import com.example.ui.views.PullDownGestureLogic
 import com.example.ui.views.RemainingTimeProgressView
 import com.example.ui.views.SoftBlurTransformation
 import com.example.ui.views.TopDragHandleLayout
+import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
+import com.google.android.material.textfield.TextInputEditText
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Main Activity for Vixy (Veyra Team).
@@ -85,6 +95,7 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var quickDialAdapter: QuickDialAdapter
     private lateinit var mostPlayedAdapter: MostPlayedAdapter
     private lateinit var recommendationsAdapter: RecommendedPlaylistsAdapter
+    private lateinit var userPlaylistsAdapter: UserPlaylistsAdapter
     private lateinit var libraryAdapter: QueueAdapter
     private lateinit var inlineSearchAdapter: SearchResultsAdapter
     private lateinit var collectionTracksAdapter: CollectionTracksAdapter
@@ -99,7 +110,6 @@ class PlayerActivity : AppCompatActivity() {
     private var lastLoadedArtworkKey: String? = null
     private var lastLoadedNextArtworkKey: String? = null
     private var currentHomeTab: Int = 0
-    private var currentLibraryFilter: Int = 0
     private var librarySortMode: Int = 0 // 0=Fecha añadida, 1=Más escuchadas, 2=Título A-Z
     private var isLibraryGridVisible: Boolean = true
     private var isLyricsVisible: Boolean = false
@@ -108,11 +118,23 @@ class PlayerActivity : AppCompatActivity() {
     private var lastAppliedDisplayMode: VeyraDisplayMode? = null
     private var lastAppliedArtworkStyle: ArtworkDisplayStyle? = null
     private var lastAppliedPlayerStyle: PlayerVisualStyle? = null
+    private var lastAppliedThemePalette: VeyraResolvedColors? = null
+    private var lastAppliedProgressStyle: ProgressVisualStyle? = null
+    private var lastAppliedSettingsAccent: Int? = null
+    private var lastAppliedSettingsState: com.example.theme.VeyraThemeState? = null
     private var isBottomNavVisible: Boolean = true
     private var scrollDeltaAccumulator: Int = 0
     private var currentAmbientPalette: ArtworkAmbientPalette = ArtworkColorExtractor.DEFAULT_PALETTE
     private var ambientColorAnimator: ValueAnimator? = null
     private val blurTransformation = SoftBlurTransformation()
+    private var cachedLibAllTracks: List<Track>? = null
+    private var cachedLibMostPlayed: List<Track>? = null
+    private var cachedLibSort: Int = -1
+    private var lastQuickDialSeedTracks: List<Track>? = null
+    private var lastQuickDialMostPlayed: List<Track>? = null
+    private var lastContinueAllTracks: List<Track>? = null
+    private var lastContinueMostPlayed: List<Track>? = null
+    private var lastRenderedCollectionKey: String? = null
 
     private val audioPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -185,15 +207,13 @@ class PlayerActivity : AppCompatActivity() {
         val contentRight = binding.playerContentContainer.paddingRight
         val contentBottom = binding.playerContentContainer.paddingBottom
 
-        val colLeft = binding.collectionDetailScroll.paddingLeft
-        val colTop = binding.collectionDetailScroll.paddingTop
-        val colRight = binding.collectionDetailScroll.paddingRight
-        val colBottom = binding.collectionDetailScroll.paddingBottom
+        val colHeaderLeft = binding.collectionHeaderContent.paddingLeft
+        val colHeaderTop = binding.collectionHeaderContent.paddingTop
+        val colHeaderRight = binding.collectionHeaderContent.paddingRight
 
-        val style2Left = binding.playerStyleTwoInclude.root.paddingLeft
-        val style2Top = binding.playerStyleTwoInclude.root.paddingTop
-        val style2Right = binding.playerStyleTwoInclude.root.paddingRight
-        val style2Bottom = binding.playerStyleTwoInclude.root.paddingBottom
+        val colRvLeft = binding.rvCollectionTracks.paddingLeft
+        val colRvRight = binding.rvCollectionTracks.paddingRight
+        val colRvBottom = binding.rvCollectionTracks.paddingBottom
 
         ViewCompat.setOnApplyWindowInsetsListener(binding.playerRoot) { _, insets ->
             val systemBars = insets.getInsets(
@@ -216,17 +236,23 @@ class PlayerActivity : AppCompatActivity() {
                 right = contentRight + systemBars.right,
                 bottom = contentBottom + systemBars.bottom
             )
-            binding.playerStyleTwoInclude.root.updatePadding(
-                left = style2Left + systemBars.left,
-                top = style2Top + systemBars.top,
-                right = style2Right + systemBars.right,
-                bottom = style2Bottom + systemBars.bottom
+            if (::style2Controller.isInitialized) {
+                style2Controller.applyEdgeToEdgeInsets(
+                    left = systemBars.left,
+                    top = systemBars.top,
+                    right = systemBars.right,
+                    bottom = systemBars.bottom
+                )
+            }
+            binding.collectionHeaderContent.updatePadding(
+                left = colHeaderLeft + systemBars.left,
+                top = colHeaderTop + systemBars.top,
+                right = colHeaderRight + systemBars.right
             )
-            binding.collectionDetailScroll.updatePadding(
-                left = colLeft + systemBars.left,
-                top = colTop + systemBars.top,
-                right = colRight + systemBars.right,
-                bottom = colBottom + systemBars.bottom
+            binding.rvCollectionTracks.updatePadding(
+                left = colRvLeft + systemBars.left,
+                right = colRvRight + systemBars.right,
+                bottom = colRvBottom + systemBars.bottom
             )
             insets
         }
@@ -274,9 +300,19 @@ class PlayerActivity : AppCompatActivity() {
             LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         binding.rvRecommendations.adapter = recommendationsAdapter
 
-        // Tab 1: Biblioteca list
+        // Tab 1: Biblioteca custom user playlists & tracks list
+        userPlaylistsAdapter = UserPlaylistsAdapter(
+            onOpenPlaylist = { playlist -> viewModel.openUserPlaylist(playlist) },
+            onPlayPlaylist = { playlist -> viewModel.playUserPlaylist(playlist) },
+            onEnqueuePlaylist = { playlist -> viewModel.enqueueUserPlaylist(playlist) }
+        )
+        binding.rvLibraryUserPlaylists.layoutManager =
+            LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        binding.rvLibraryUserPlaylists.adapter = userPlaylistsAdapter
+
         libraryAdapter = QueueAdapter(playHomeTrack)
         binding.rvLibraryTracks.layoutManager = LinearLayoutManager(this)
+        binding.rvLibraryTracks.setItemViewCacheSize(16)
         binding.rvLibraryTracks.adapter = libraryAdapter
 
         // Tab 2: Inline Buscar list (Songs, Albums & Playlists)
@@ -310,7 +346,14 @@ class PlayerActivity : AppCompatActivity() {
             }
         )
         binding.rvCollectionTracks.layoutManager = LinearLayoutManager(this)
+        binding.rvCollectionTracks.setItemViewCacheSize(16)
         binding.rvCollectionTracks.adapter = collectionTracksAdapter
+        binding.collectionAppBar.addOnOffsetChangedListener { _, verticalOffset ->
+            val hero = binding.collectionHeroStage
+            val heroHeight = (hero.height.takeIf { it > 0 } ?: 600).toFloat()
+            hero.translationY = verticalOffset * 0.55f
+            hero.alpha = (1f + verticalOffset / (heroHeight * 0.85f)).coerceIn(0f, 1f)
+        }
     }
 
     private fun setupControls() {
@@ -351,25 +394,34 @@ class PlayerActivity : AppCompatActivity() {
 
         // Collection Detail Overlay controls
         binding.btnCollectionBack.setOnClickListener { viewModel.closeCollectionDetail() }
-        binding.btnCollectionMore.setOnClickListener { viewModel.enqueueCollectionDetail() }
+        binding.btnCollectionMore.setOnClickListener { anchor ->
+            val detail = viewModel.collectionDetail.value
+            val userPlaylistId = detail?.userPlaylistId
+            if (userPlaylistId != null) {
+                showUserPlaylistOptionsMenu(anchor, userPlaylistId, detail.title)
+            } else {
+                viewModel.enqueueCollectionDetail()
+            }
+        }
         binding.btnCollectionEnqueueAll.setOnClickListener { viewModel.enqueueCollectionDetail() }
         binding.btnCollectionDownloadAll.setOnClickListener { viewModel.downloadCollectionDetailOffline() }
         binding.btnCollectionPlayAll.setOnClickListener { viewModel.playCollectionDetailAt(0) }
+        binding.btnCollectionAddTracks.setOnClickListener {
+            val playlistId = viewModel.collectionDetail.value?.userPlaylistId ?: return@setOnClickListener
+            showCreateOrEditPlaylistSheet(existingPlaylistId = playlistId)
+        }
 
         // Tab 1: Biblioteca controls
         binding.btnLibraryScanLocal.setOnClickListener { requestOrScanLocalAudio() }
-        binding.chipGroupLibraryFilter.setOnCheckedStateChangeListener { _, checkedIds ->
-            currentLibraryFilter = when (checkedIds.firstOrNull()) {
-                R.id.chipLibLocal -> 1
-                R.id.chipLibOffline -> 2
-                R.id.chipLibFavorites -> 3
-                else -> 0
-            }
-            renderLibraryTab(viewModel.uiState.value)
-        }
         binding.llLibrarySortToggle.setOnClickListener {
             librarySortMode = (librarySortMode + 1) % 3
             renderLibraryTab(viewModel.uiState.value)
+        }
+        binding.btnLibraryCreatePlaylist.setOnClickListener {
+            showCreateOrEditPlaylistSheet(existingPlaylistId = null)
+        }
+        binding.btnLibraryCreatePlaylistInline.setOnClickListener {
+            showCreateOrEditPlaylistSheet(existingPlaylistId = null)
         }
         binding.btnLibrarySearchShortcut.setOnClickListener {
             selectHomeTab(2, syncNavBar = true)
@@ -498,60 +550,90 @@ class PlayerActivity : AppCompatActivity() {
         // Full player top drag handle & header -> shrinks smoothly down to Home + Mini-player
         binding.btnCollapsePlayer.setOnClickListener { viewModel.collapsePlayer() }
         binding.playerDragIndicator.setOnClickListener { viewModel.collapsePlayer() }
-        val sharedPullDownListener = object : TopDragHandleLayout.OnPullDownListener {
-            override fun onPullProgress(offsetY: Float) {
-                val overlay = binding.fullPlayerOverlay
-                val heightPx = (overlay.height.takeIf { it > 0 } ?: 1000).toFloat()
-                val progress = (offsetY / (heightPx * 0.65f)).coerceIn(0f, 1f)
-                overlay.animate().cancel()
-                overlay.translationY = offsetY
-                val scale = 1f - 0.05f * progress
-                overlay.scaleX = scale
-                overlay.scaleY = scale
-                overlay.alpha = 1f - 0.25f * progress
-            }
+        fun createPullDownListener(
+            thresholdDp: Float,
+            maxFraction: Float,
+            velocityThreshold: Float,
+            minVelocityDistanceDp: Float
+        ): TopDragHandleLayout.OnPullDownListener {
+            return object : TopDragHandleLayout.OnPullDownListener {
+                override fun onPullProgress(offsetY: Float) {
+                    val overlay = binding.fullPlayerOverlay
+                    val heightPx = (overlay.height.takeIf { it > 0 } ?: 1000).toFloat()
+                    val progress = (offsetY / (heightPx * 0.65f)).coerceIn(0f, 1f)
+                    overlay.animate().cancel()
+                    overlay.translationY = offsetY
+                    val scale = 1f - 0.05f * progress
+                    overlay.scaleX = scale
+                    overlay.scaleY = scale
+                    overlay.alpha = 1f - 0.25f * progress
+                }
 
-            override fun onPullReleased(offsetY: Float, velocityY: Float) {
-                val overlay = binding.fullPlayerOverlay
-                val heightPx = (overlay.height.takeIf { it > 0 } ?: 1000).toFloat()
-                val thresholdPx =
-                    (88f * resources.displayMetrics.density).coerceAtMost(heightPx * 0.16f)
-                if (offsetY > thresholdPx || velocityY > 600f) {
-                    overlay.animate()
-                        .translationY(heightPx)
-                        .alpha(0f)
-                        .scaleX(0.94f)
-                        .scaleY(0.94f)
-                        .setDuration(200L)
-                        .setInterpolator(DecelerateInterpolator())
-                        .withEndAction {
-                            renderedExpandedState = false
-                            overlay.visibility = View.GONE
-                            overlay.translationY = 0f
-                            overlay.scaleX = 1f
-                            overlay.scaleY = 1f
-                            overlay.alpha = 1f
-                            viewModel.collapsePlayer()
-                        }
-                        .start()
-                } else {
-                    overlay.animate()
-                        .translationY(0f)
-                        .scaleX(1f)
-                        .scaleY(1f)
-                        .alpha(1f)
-                        .setDuration(200L)
-                        .setInterpolator(DecelerateInterpolator())
-                        .start()
+                override fun onPullReleased(offsetY: Float, velocityY: Float) {
+                    val overlay = binding.fullPlayerOverlay
+                    val heightPx = (overlay.height.takeIf { it > 0 } ?: 1000).toFloat()
+                    val shouldCollapse = PullDownGestureLogic.shouldCommitCollapse(
+                        offsetY = offsetY,
+                        velocityY = velocityY,
+                        containerHeightPx = heightPx,
+                        thresholdDp = thresholdDp,
+                        maxFraction = maxFraction,
+                        velocityThreshold = velocityThreshold,
+                        minVelocityDistanceDp = minVelocityDistanceDp,
+                        density = resources.displayMetrics.density
+                    )
+                    if (shouldCollapse) {
+                        overlay.animate()
+                            .translationY(heightPx)
+                            .alpha(0f)
+                            .scaleX(0.94f)
+                            .scaleY(0.94f)
+                            .setDuration(200L)
+                            .setInterpolator(DecelerateInterpolator())
+                            .withEndAction {
+                                renderedExpandedState = false
+                                overlay.visibility = View.GONE
+                                overlay.translationY = 0f
+                                overlay.scaleX = 1f
+                                overlay.scaleY = 1f
+                                overlay.alpha = 1f
+                                viewModel.collapsePlayer()
+                            }
+                            .start()
+                    } else {
+                        overlay.animate()
+                            .translationY(0f)
+                            .scaleX(1f)
+                            .scaleY(1f)
+                            .alpha(1f)
+                            .setDuration(220L)
+                            .setInterpolator(DecelerateInterpolator())
+                            .start()
+                    }
                 }
             }
         }
-        binding.playerTopDragZone.setOnPullDownListener(sharedPullDownListener)
+
+        binding.playerTopDragZone.setOnPullDownListener(
+            createPullDownListener(
+                thresholdDp = 88f,
+                maxFraction = 0.16f,
+                velocityThreshold = 600f,
+                minVelocityDistanceDp = 0f
+            )
+        )
+
+        val style2PullDownListener = createPullDownListener(
+            thresholdDp = 136f,
+            maxFraction = 0.22f,
+            velocityThreshold = 1150f,
+            minVelocityDistanceDp = 36f
+        )
 
         style2Controller = PlayerStyle2Controller(
             binding = binding.playerStyleTwoInclude,
             onCollapsePlayer = { viewModel.collapsePlayer() },
-            pullDownListener = sharedPullDownListener,
+            pullDownListener = style2PullDownListener,
             onTogglePlayPause = { viewModel.togglePlayPause() },
             onSkipPrevious = { viewModel.skipPrevious() },
             onSkipNext = { viewModel.skipNext() },
@@ -577,6 +659,9 @@ class PlayerActivity : AppCompatActivity() {
             onToggleDownloadTrack = { track -> viewModel.toggleDownloadOrRemoveTrack(track) },
             onOverlayVisibilityChanged = { updateBackCallbackState() }
         )
+        style2Controller.setArtworkDisplayStyle(viewModel.uiState.value.theme.artworkStyle)
+        style2Controller.applyAmbientPalette(currentAmbientPalette)
+        ViewCompat.requestApplyInsets(binding.playerRoot)
 
         binding.btnBottomQueue.setOnClickListener { showQueueBottomSheet() }
         binding.btnNextTrackPill.setOnClickListener { showQueueBottomSheet() }
@@ -638,8 +723,21 @@ class PlayerActivity : AppCompatActivity() {
             handleVerticalDelta(scrollY, scrollY - oldScrollY)
         }
         binding.homeScrollView.setOnScrollChangeListener(nestedListener)
-        binding.libraryViewContainer.setOnScrollChangeListener(nestedListener)
         binding.settingsViewContainer.setOnScrollChangeListener(nestedListener)
+
+        var lastLibAppBarOffset = 0
+        binding.libraryAppBar.addOnOffsetChangedListener { _, verticalOffset ->
+            val dy = lastLibAppBarOffset - verticalOffset
+            lastLibAppBarOffset = verticalOffset
+            val listOffset = binding.rvLibraryTracks.computeVerticalScrollOffset()
+            handleVerticalDelta((-verticalOffset) + listOffset, dy)
+        }
+        binding.rvLibraryTracks.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+                val totalOffset = (-lastLibAppBarOffset) + recyclerView.computeVerticalScrollOffset()
+                handleVerticalDelta(totalOffset, dy)
+            }
+        })
 
         binding.rvInlineSearchResults.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
@@ -876,9 +974,13 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun updateCacheUsageLabel() {
-        val bytes = CacheManager.getCacheSizeBytes(this)
-        val formatted = Formatter.formatShortFileSize(this, bytes)
-        binding.tvCacheUsage.text = getString(R.string.settings_cache_usage, formatted)
+        lifecycleScope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                CacheManager.getCacheSizeBytes(this@PlayerActivity)
+            }
+            val formatted = Formatter.formatShortFileSize(this@PlayerActivity, bytes)
+            binding.tvCacheUsage.text = getString(R.string.settings_cache_usage, formatted)
+        }
     }
 
     private fun applyDisplayMode(mode: VeyraDisplayMode) {
@@ -904,6 +1006,13 @@ class PlayerActivity : AppCompatActivity() {
                 launch {
                     viewModel.uiState.collect { state ->
                         renderState(state)
+                    }
+                }
+                launch {
+                    viewModel.userPlaylists.collect { playlists ->
+                        binding.libraryUserPlaylistsSection.visibility =
+                            if (playlists.isEmpty()) View.GONE else View.VISIBLE
+                        userPlaylistsAdapter.submitList(playlists)
                     }
                 }
                 launch {
@@ -974,34 +1083,41 @@ class PlayerActivity : AppCompatActivity() {
     private fun renderState(state: PlayerUiState) {
         val palette = VeyraThemeResolver.resolve(this, state.theme)
 
-        // Apply Veyra theme tokens across Home + Mini-Player + Full Player (seamless unified surface)
-        binding.playerRoot.setBackgroundColor(palette.background)
-        binding.homeContainer.setBackgroundColor(palette.background)
-        binding.homeTopGlow.visibility = View.GONE
-        binding.fullPlayerOverlay.setBackgroundColor(palette.background)
-        binding.collectionDetailOverlay.setBackgroundColor(palette.background)
-        binding.homeStatusDot.backgroundTintList = ColorStateList.valueOf(palette.accent)
-        binding.statusDot.backgroundTintList = ColorStateList.valueOf(palette.accent)
-        binding.btnLibraryGrantAudioPermission.setTextColor(palette.accent)
-        binding.btnRecRetry.setTextColor(palette.accent)
-        binding.miniProgressBar.progressTintList = ColorStateList.valueOf(palette.accent)
-        binding.morphingLoaderView.setAccentColor(palette.accent)
-        binding.miniMorphingLoader.setAccentColor(palette.accent)
-        binding.recMorphingLoader.setAccentColor(palette.accent)
-        binding.inlineSearchMorphingLoader.setAccentColor(palette.accent)
-        binding.collectionMorphingLoader.setAccentColor(palette.accent)
-        binding.lyricsMorphingLoader.setAccentColor(palette.accent)
-        binding.btnInlineSearchRetry.setTextColor(palette.accent)
-        binding.floatingNavBar.setAccentColor(palette.deepAccent)
-        binding.remainingTimeProgressView.setVisualStyle(state.theme.progressStyle)
-        binding.remainingTimeProgressView.setColors(
-            accent = palette.accent,
-            inactiveTrack = 0x4AF2F4F3,
-            bufferTrack = 0x73F2F4F3
-        )
-        mostPlayedAdapter.setAccentColor(palette.accent)
-        quickDialAdapter.setAccentColor(palette.accent)
-        recommendationsAdapter.setAccentColor(palette.accent)
+        if (lastAppliedThemePalette != palette) {
+            lastAppliedThemePalette = palette
+            // Apply Veyra theme tokens across Home + Mini-Player + Full Player (seamless unified surface)
+            binding.playerRoot.setBackgroundColor(palette.background)
+            binding.homeContainer.setBackgroundColor(palette.background)
+            binding.homeTopGlow.visibility = View.GONE
+            binding.fullPlayerOverlay.setBackgroundColor(palette.background)
+            binding.collectionDetailOverlay.setBackgroundColor(palette.background)
+            binding.homeStatusDot.backgroundTintList = ColorStateList.valueOf(palette.accent)
+            binding.statusDot.backgroundTintList = ColorStateList.valueOf(palette.accent)
+            binding.btnLibraryGrantAudioPermission.setTextColor(palette.accent)
+            binding.btnRecRetry.setTextColor(palette.accent)
+            binding.miniProgressBar.progressTintList = ColorStateList.valueOf(palette.accent)
+            binding.morphingLoaderView.setAccentColor(palette.accent)
+            binding.miniMorphingLoader.setAccentColor(palette.accent)
+            binding.recMorphingLoader.setAccentColor(palette.accent)
+            binding.inlineSearchMorphingLoader.setAccentColor(palette.accent)
+            binding.collectionMorphingLoader.setAccentColor(palette.accent)
+            binding.lyricsMorphingLoader.setAccentColor(palette.accent)
+            binding.btnInlineSearchRetry.setTextColor(palette.accent)
+            binding.floatingNavBar.setAccentColor(palette.deepAccent)
+            binding.remainingTimeProgressView.setColors(
+                accent = palette.accent,
+                inactiveTrack = 0x4AF2F4F3,
+                bufferTrack = 0x73F2F4F3
+            )
+            mostPlayedAdapter.setAccentColor(palette.accent)
+            quickDialAdapter.setAccentColor(palette.accent)
+            recommendationsAdapter.setAccentColor(palette.accent)
+            userPlaylistsAdapter.setAccentColor(palette.accent)
+        }
+        if (lastAppliedProgressStyle != state.theme.progressStyle) {
+            lastAppliedProgressStyle = state.theme.progressStyle
+            binding.remainingTimeProgressView.setVisualStyle(state.theme.progressStyle)
+        }
         collectionTracksAdapter.updateSelection(state.currentTrack?.id, palette.accent)
 
         // Sync settings visual cards, display mode, artwork style, player style & library tab
@@ -1046,29 +1162,41 @@ class PlayerActivity : AppCompatActivity() {
         binding.tvPlaybackStatus.text = statusLabel
         binding.tvHomeStatus.text = statusLabel
 
-        // Section 1: 3-column Quick Dial Grid (up to 8 top/library tracks + Shuffle tile)
-        val quickSeed = (state.mostPlayedTracks + state.allTracks)
-            .distinctBy { it.id }
-            .take(8)
-        if (quickSeed.isEmpty()) {
-            binding.rvQuickDial.visibility = View.GONE
-            binding.tvQuickDialEmpty.visibility = View.VISIBLE
-        } else {
-            binding.rvQuickDial.visibility = View.VISIBLE
-            binding.tvQuickDialEmpty.visibility = View.GONE
-            val dialItems = quickSeed.map { QuickDialItem.TrackTile(it) } + QuickDialItem.ShuffleTile
-            quickDialAdapter.submitList(dialItems)
+        // Section 1: 3-column Quick Dial Grid (memoized so 200ms ticks skip list diffing)
+        if (lastQuickDialMostPlayed !== state.mostPlayedTracks ||
+            lastQuickDialSeedTracks !== state.allTracks
+        ) {
+            lastQuickDialMostPlayed = state.mostPlayedTracks
+            lastQuickDialSeedTracks = state.allTracks
+            val quickSeed = (state.mostPlayedTracks + state.allTracks)
+                .distinctBy { it.id }
+                .take(8)
+            if (quickSeed.isEmpty()) {
+                binding.rvQuickDial.visibility = View.GONE
+                binding.tvQuickDialEmpty.visibility = View.VISIBLE
+            } else {
+                binding.rvQuickDial.visibility = View.VISIBLE
+                binding.tvQuickDialEmpty.visibility = View.GONE
+                val dialItems = quickSeed.map { QuickDialItem.TrackTile(it) } + QuickDialItem.ShuffleTile
+                quickDialAdapter.submitList(dialItems)
+            }
         }
 
-        // Section 2: Continue Listening horizontal carousel
-        val continueTracks = state.mostPlayedTracks.ifEmpty { state.allTracks.take(10) }
-        if (continueTracks.isEmpty()) {
-            binding.rvMostPlayed.visibility = View.GONE
-            binding.tvMostPlayedEmpty.visibility = View.VISIBLE
-        } else {
-            binding.rvMostPlayed.visibility = View.VISIBLE
-            binding.tvMostPlayedEmpty.visibility = View.GONE
-            mostPlayedAdapter.submitList(continueTracks)
+        // Section 2: Continue Listening horizontal carousel (memoized)
+        if (lastContinueMostPlayed !== state.mostPlayedTracks ||
+            lastContinueAllTracks !== state.allTracks
+        ) {
+            lastContinueMostPlayed = state.mostPlayedTracks
+            lastContinueAllTracks = state.allTracks
+            val continueTracks = state.mostPlayedTracks.ifEmpty { state.allTracks.take(10) }
+            if (continueTracks.isEmpty()) {
+                binding.rvMostPlayed.visibility = View.GONE
+                binding.tvMostPlayedEmpty.visibility = View.VISIBLE
+            } else {
+                binding.rvMostPlayed.visibility = View.VISIBLE
+                binding.tvMostPlayedEmpty.visibility = View.GONE
+                mostPlayedAdapter.submitList(continueTracks)
+            }
         }
 
         // Track metadata & artwork (Full Player + Mini-Player)
@@ -1159,19 +1287,24 @@ class PlayerActivity : AppCompatActivity() {
                 }
                 binding.ivAlbumArtwork.load(artUri) {
                     crossfade(240)
-                    allowHardware(false)
                     placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
                     error(R.drawable.artwork_vixy_placeholder_1796229770135)
-                    listener(
-                        onSuccess = { _, result ->
-                            val extracted = ArtworkColorExtractor.extractAmbientPalette(result.drawable)
+                }
+                val paletteRequest = ImageRequest.Builder(this)
+                    .data(artUri ?: R.drawable.artwork_vixy_placeholder_1796229770135)
+                    .size(128, 128)
+                    .allowHardware(false)
+                    .target(
+                        onSuccess = { drawable ->
+                            val extracted = ArtworkColorExtractor.extractAmbientPalette(drawable)
                             applyDynamicAmbientPalette(extracted)
                         },
-                        onError = { _, _ ->
+                        onError = { _ ->
                             applyDynamicAmbientPalette(ArtworkColorExtractor.DEFAULT_PALETTE)
                         }
                     )
-                }
+                    .build()
+                imageLoader.enqueue(paletteRequest)
                 binding.ivPlayerBlurredBg.load(artUri ?: R.drawable.artwork_vixy_placeholder_1796229770135) {
                     crossfade(360)
                     transformations(blurTransformation)
@@ -1268,6 +1401,11 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun syncSettingsAppearanceCards(state: PlayerUiState, @ColorInt accentColor: Int) {
+        if (lastAppliedSettingsState == state.theme && lastAppliedSettingsAccent == accentColor) {
+            return
+        }
+        lastAppliedSettingsState = state.theme
+        lastAppliedSettingsAccent = accentColor
         isSyncingSettingsUi = true
 
         val isFullscreen = state.theme.displayMode == VeyraDisplayMode.FULLSCREEN
@@ -1385,6 +1523,9 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun syncArtworkVisibilityForMode(style: ArtworkDisplayStyle) {
+        if (::style2Controller.isInitialized) {
+            style2Controller.setArtworkDisplayStyle(style)
+        }
         when (style) {
             ArtworkDisplayStyle.PHOTO_AMBIENT -> {
                 binding.cardCenterArtwork.visibility = if (isLyricsVisible) View.GONE else View.VISIBLE
@@ -1411,12 +1552,18 @@ class PlayerActivity : AppCompatActivity() {
 
         val overlay = binding.collectionDetailOverlay
         if (detail == null) {
+            lastRenderedCollectionKey = null
+            collectionTracksAdapter.setOnTrackLongClickListener(null)
             if (overlay.visibility == View.VISIBLE) {
                 overlay.visibility = View.GONE
                 binding.collectionMorphingLoader.setLoading(false)
             }
             return
         }
+
+        val collectionKey = detail.userPlaylistId ?: "${detail.title}|${detail.subtitle}|${detail.badge}"
+        val isNewCollection = lastRenderedCollectionKey != collectionKey || overlay.visibility != View.VISIBLE
+        lastRenderedCollectionKey = collectionKey
 
         if (overlay.visibility != View.VISIBLE) {
             overlay.alpha = 0f
@@ -1426,6 +1573,31 @@ class PlayerActivity : AppCompatActivity() {
                 .setDuration(220L)
                 .setInterpolator(DecelerateInterpolator())
                 .start()
+        }
+
+        if (isNewCollection) {
+            binding.collectionAppBar.setExpanded(true, false)
+            binding.collectionHeroStage.alpha = 1f
+            binding.collectionHeroStage.translationY = 0f
+            binding.rvCollectionTracks.scrollToPosition(0)
+        }
+
+        val userPlaylistId = detail.userPlaylistId
+        binding.btnCollectionAddTracks.visibility = if (userPlaylistId != null) View.VISIBLE else View.GONE
+        binding.btnCollectionMore.setImageResource(
+            if (userPlaylistId != null) R.drawable.ic_more_vert else R.drawable.ic_add_queue
+        )
+        if (userPlaylistId != null) {
+            collectionTracksAdapter.setOnTrackLongClickListener { track ->
+                MaterialAlertDialogBuilder(this)
+                    .setTitle(track.title)
+                    .setItems(arrayOf(getString(R.string.collection_remove_from_playlist))) { _, _ ->
+                        viewModel.removeTrackFromUserPlaylist(userPlaylistId, track.id)
+                    }
+                    .show()
+            }
+        } else {
+            collectionTracksAdapter.setOnTrackLongClickListener(null)
         }
 
         binding.tvCollectionTitle.text = detail.title
@@ -1562,6 +1734,9 @@ class PlayerActivity : AppCompatActivity() {
                 bottomOpaque
             )
         )
+        if (::style2Controller.isInitialized) {
+            style2Controller.applyAmbientPalette(palette)
+        }
     }
 
     private fun sortLibraryTracks(tracks: List<Track>): List<Track> {
@@ -1587,32 +1762,39 @@ class PlayerActivity : AppCompatActivity() {
         binding.tvLibrarySortLabel.setTextColor(palette.accent)
         binding.ivLibrarySortArrow.imageTintList = ColorStateList.valueOf(palette.accent)
 
-        // Update 2x2 smart collection tile counts and visibility
-        val favCount = state.allTracks.count { it.isFavorite }
-        val localCount = state.allTracks.count { it.sourceType == AudioSourceType.LOCAL }
-        val cachedCount = state.allTracks.count { it.isCachedOffline }
-        val top50Count = (state.mostPlayedTracks.ifEmpty { state.allTracks }).take(50).size
-
-        binding.tvLibFavoritesCount.text = getString(R.string.library_track_count_fmt, favCount)
-        binding.tvLibLocalCount.text = getString(R.string.library_track_count_fmt, localCount)
-        binding.tvLibCachedCount.text = getString(R.string.library_track_count_fmt, cachedCount)
-        binding.tvLibTop50Count.text = getString(R.string.library_track_count_fmt, top50Count)
-
         binding.librarySmartGrid.visibility = if (isLibraryGridVisible) View.VISIBLE else View.GONE
         binding.btnLibraryLayoutToggle.imageTintList = ColorStateList.valueOf(
             if (isLibraryGridVisible) Color.WHITE else palette.accent
         )
 
-        val baseFiltered: List<Track> = when (currentLibraryFilter) {
-            1 -> state.allTracks.filter { it.sourceType == AudioSourceType.LOCAL }
-            2 -> state.allTracks.filter { it.isCachedOffline }
-            3 -> state.allTracks.filter { it.isFavorite }
-            else -> state.allTracks
-        }
-        val filtered = sortLibraryTracks(baseFiltered)
-        libraryAdapter.submitList(filtered)
         libraryAdapter.updateSelection(state.currentTrack?.id, palette.accent)
-        if (filtered.isEmpty()) {
+
+        val tracksChanged = cachedLibAllTracks !== state.allTracks ||
+            cachedLibMostPlayed !== state.mostPlayedTracks
+        val sortChanged = cachedLibSort != librarySortMode
+        if (!tracksChanged && !sortChanged) {
+            return
+        }
+
+        cachedLibAllTracks = state.allTracks
+        cachedLibMostPlayed = state.mostPlayedTracks
+        cachedLibSort = librarySortMode
+
+        if (tracksChanged) {
+            val favCount = state.allTracks.count { it.isFavorite }
+            val localCount = state.allTracks.count { it.sourceType == AudioSourceType.LOCAL }
+            val cachedCount = state.allTracks.count { it.isCachedOffline }
+            val top50Count = (state.mostPlayedTracks.ifEmpty { state.allTracks }).take(50).size
+
+            binding.tvLibFavoritesCount.text = getString(R.string.library_track_count_fmt, favCount)
+            binding.tvLibLocalCount.text = getString(R.string.library_track_count_fmt, localCount)
+            binding.tvLibCachedCount.text = getString(R.string.library_track_count_fmt, cachedCount)
+            binding.tvLibTop50Count.text = getString(R.string.library_track_count_fmt, top50Count)
+        }
+
+        val sorted = sortLibraryTracks(state.allTracks)
+        libraryAdapter.submitList(sorted)
+        if (sorted.isEmpty()) {
             binding.rvLibraryTracks.visibility = View.GONE
             binding.tvLibraryEmpty.visibility = View.VISIBLE
         } else {
@@ -1889,8 +2071,6 @@ class PlayerActivity : AppCompatActivity() {
         }
         syncFavoriteIcon(track.isFavorite)
 
-        val cacheBytes = CacheManager.getCacheSizeBytes(this)
-        val cacheFormatted = Formatter.formatShortFileSize(this, cacheBytes)
         val isDownloadingTrack = track.id in viewModel.downloadingTrackIds.value
         sheet.ivOptCacheIcon.setImageResource(
             if (track.sourceType == AudioSourceType.LOCAL || track.isCachedOffline) R.drawable.ic_check
@@ -1899,11 +2079,27 @@ class PlayerActivity : AppCompatActivity() {
         sheet.ivOptCacheIcon.imageTintList = ColorStateList.valueOf(
             if (track.isCachedOffline) palette.accent else Color.WHITE
         )
-        sheet.tvOptCacheSub.text = when {
+        fun formatCacheSub(sizeLabel: String?): String = when {
             track.sourceType == AudioSourceType.LOCAL -> getString(R.string.style2_menu_local_available)
             isDownloadingTrack -> getString(R.string.player_option_download_busy)
-            track.isCachedOffline -> "${getString(R.string.player_option_download_ready)} · $cacheFormatted"
-            else -> "${getString(R.string.player_option_download_pending)} · $cacheFormatted"
+            track.isCachedOffline -> listOfNotNull(
+                getString(R.string.player_option_download_ready),
+                sizeLabel
+            ).joinToString(" · ")
+            else -> listOfNotNull(
+                getString(R.string.player_option_download_pending),
+                sizeLabel
+            ).joinToString(" · ")
+        }
+        sheet.tvOptCacheSub.text = formatCacheSub(null)
+        lifecycleScope.launch {
+            val cacheBytes = withContext(Dispatchers.IO) {
+                CacheManager.getCacheSizeBytes(this@PlayerActivity)
+            }
+            if (dialog.isShowing) {
+                val formatted = Formatter.formatShortFileSize(this@PlayerActivity, cacheBytes)
+                sheet.tvOptCacheSub.text = formatCacheSub(formatted)
+            }
         }
 
         val timerMin = viewModel.sleepTimerMinutes.value
@@ -1963,6 +2159,11 @@ class PlayerActivity : AppCompatActivity() {
                 binding.etInlineSearchQuery.setText(track.artist)
                 viewModel.submitSearchImmediate(track.artist)
             }
+        }
+
+        sheet.rowOptAddToPlaylist.setOnClickListener {
+            dialog.dismiss()
+            showAddTrackToPlaylistPickerDialog(track)
         }
 
         sheet.rowOptCacheStatus.setOnClickListener {
@@ -2098,6 +2299,187 @@ class PlayerActivity : AppCompatActivity() {
                 else -> 0
             }
             viewModel.setEqualizerPreset(presetIdx)
+        }
+
+        dialog.show()
+    }
+
+    private fun showUserPlaylistOptionsMenu(anchor: View, playlistId: String, title: String) {
+        val popup = PopupMenu(this, anchor)
+        popup.menu.add(0, 1, 0, R.string.library_playlist_add_tracks_title)
+        popup.menu.add(0, 2, 1, R.string.collection_enqueue_all)
+        popup.menu.add(0, 3, 2, R.string.library_playlist_rename)
+        popup.menu.add(0, 4, 3, R.string.library_playlist_delete)
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> showCreateOrEditPlaylistSheet(existingPlaylistId = playlistId)
+                2 -> viewModel.enqueueCollectionDetail()
+                3 -> showRenamePlaylistDialog(playlistId, title)
+                4 -> showDeletePlaylistConfirmDialog(playlistId, title)
+            }
+            true
+        }
+        popup.show()
+    }
+
+    private fun showRenamePlaylistDialog(playlistId: String, currentTitle: String) {
+        val density = resources.displayMetrics.density
+        val padPx = (20f * density).toInt()
+        val input = TextInputEditText(this).apply {
+            setText(currentTitle)
+            setSelection(currentTitle.length)
+            hint = getString(R.string.library_playlist_name_hint)
+            setTextColor(getColor(R.color.vixy_text_primary))
+            setHintTextColor(getColor(R.color.vixy_text_muted))
+            setPadding(padPx, (14f * density).toInt(), padPx, (14f * density).toInt())
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.library_playlist_rename)
+            .setView(input)
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.action_save) { _, _ ->
+                val newName = input.text?.toString()?.trim().orEmpty()
+                if (newName.isNotBlank()) {
+                    viewModel.renameUserPlaylist(playlistId, newName)
+                }
+            }
+            .show()
+    }
+
+    private fun showDeletePlaylistConfirmDialog(playlistId: String, title: String) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.library_playlist_delete)
+            .setMessage(getString(R.string.library_playlist_delete_confirm, title))
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.action_delete) { _, _ ->
+                viewModel.deleteUserPlaylist(playlistId)
+            }
+            .show()
+    }
+
+    private fun showAddTrackToPlaylistPickerDialog(track: Track) {
+        val playlists = viewModel.userPlaylists.value
+        if (playlists.isEmpty()) {
+            showCreateOrEditPlaylistSheet(
+                existingPlaylistId = null,
+                preselectedTracks = listOf(track)
+            )
+            return
+        }
+        val labels = (playlists.map { "${it.name} (${it.trackCount})" } +
+            getString(R.string.library_playlist_new_title)).toTypedArray()
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.player_option_add_to_playlist)
+            .setItems(labels) { _, which ->
+                if (which < playlists.size) {
+                    viewModel.addTracksToUserPlaylist(playlists[which].id, listOf(track))
+                } else {
+                    showCreateOrEditPlaylistSheet(
+                        existingPlaylistId = null,
+                        preselectedTracks = listOf(track)
+                    )
+                }
+            }
+            .show()
+    }
+
+    private fun showCreateOrEditPlaylistSheet(
+        existingPlaylistId: String?,
+        preselectedTracks: List<Track> = emptyList()
+    ) {
+        val state = viewModel.uiState.value
+        val palette = VeyraThemeResolver.resolve(this, state.theme)
+        val existingPlaylist: UserPlaylist? = existingPlaylistId?.let { id ->
+            viewModel.userPlaylists.value.firstOrNull { it.id == id }
+        }
+
+        val dialog = BottomSheetDialog(this, R.style.Theme_Vixy_BottomSheetDialog)
+        val sheet = BottomSheetCreatePlaylistBinding.inflate(layoutInflater)
+        dialog.setContentView(sheet.root)
+        dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        dialog.behavior.skipCollapsed = true
+
+        val existingIds = existingPlaylist?.tracks?.map { it.id }?.toSet().orEmpty()
+        val candidateTracks = if (existingPlaylist != null) {
+            state.allTracks.filter { it.id !in existingIds }
+        } else {
+            (preselectedTracks + state.allTracks).distinctBy { it.id }
+        }
+        val tracksById = candidateTracks.associateBy { it.id }
+
+        if (existingPlaylist != null) {
+            sheet.tvPlaylistSheetTitle.text = getString(R.string.library_playlist_add_tracks_title)
+            sheet.tilPlaylistName.visibility = View.GONE
+        } else {
+            sheet.tvPlaylistSheetTitle.text = getString(R.string.library_playlist_new_title)
+            sheet.tilPlaylistName.visibility = View.VISIBLE
+        }
+
+        fun updateSelectionLabels(selectedCount: Int) {
+            sheet.tvPlaylistSelectedCount.text = getString(R.string.library_playlist_selected_fmt, selectedCount)
+            sheet.btnConfirmPlaylistSheet.text = if (existingPlaylist != null) {
+                getString(R.string.library_playlist_add_tracks_cta, selectedCount)
+            } else {
+                getString(R.string.library_playlist_create_cta)
+            }
+            if (existingPlaylist != null) {
+                sheet.btnConfirmPlaylistSheet.isEnabled = selectedCount > 0
+                sheet.btnConfirmPlaylistSheet.alpha = if (selectedCount > 0) 1f else 0.5f
+            }
+        }
+
+        val initialSelected = preselectedTracks.map { it.id }.toSet()
+        val pickerAdapter = PlaylistTrackPickerAdapter(
+            accentColor = palette.accent,
+            initialSelectedIds = initialSelected,
+            onSelectionChanged = { selected ->
+                updateSelectionLabels(selected.size)
+            }
+        )
+        sheet.rvPlaylistPickerTracks.layoutManager = LinearLayoutManager(this)
+        sheet.rvPlaylistPickerTracks.setItemViewCacheSize(16)
+        sheet.rvPlaylistPickerTracks.adapter = pickerAdapter
+        pickerAdapter.submitList(candidateTracks)
+        sheet.tvPlaylistAvailableHint.text = getString(R.string.library_track_count_fmt, candidateTracks.size)
+        updateSelectionLabels(initialSelected.size)
+
+        sheet.etPlaylistTrackFilter.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                val query = s?.toString()?.trim()?.lowercase().orEmpty()
+                val filtered = if (query.isEmpty()) {
+                    candidateTracks
+                } else {
+                    candidateTracks.filter {
+                        it.title.lowercase().contains(query) ||
+                            it.artist.lowercase().contains(query)
+                    }
+                }
+                pickerAdapter.submitList(filtered)
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+
+        sheet.btnCancelPlaylistSheet.setOnClickListener { dialog.dismiss() }
+        sheet.btnConfirmPlaylistSheet.setOnClickListener {
+            val selectedTracks = pickerAdapter.getSelectedIds().mapNotNull { tracksById[it] }
+            if (existingPlaylist != null) {
+                if (selectedTracks.isNotEmpty()) {
+                    viewModel.addTracksToUserPlaylist(existingPlaylist.id, selectedTracks)
+                }
+                dialog.dismiss()
+            } else {
+                val rawName = sheet.etPlaylistName.text?.toString()?.trim().orEmpty()
+                val finalName = rawName.ifBlank {
+                    "Mi playlist ${viewModel.userPlaylists.value.size + 1}"
+                }
+                viewModel.createUserPlaylist(
+                    name = finalName,
+                    initialTracks = selectedTracks,
+                    openAfterCreate = true
+                )
+                dialog.dismiss()
+            }
         }
 
         dialog.show()

@@ -8,6 +8,10 @@ import com.example.data.repository.TrackRepository
 import com.example.data.source.LocalMediaStoreProvider
 import com.example.data.source.YoutubeOpenSourceProvider
 import com.example.playback.CacheManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * Lightweight Application container for Vixy (Veyra Team).
@@ -21,6 +25,8 @@ class VixyApp : Application() {
 
     lateinit var themePreferencesRepository: ThemePreferencesRepository
         private set
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
@@ -36,6 +42,10 @@ class VixyApp : Application() {
         )
 
         val remoteProviders = listOf(youtubeProvider)
+
+        appScope.launch {
+            CacheManager.warmUp(this@VixyApp)
+        }
 
         // Bridge lazy vixy-yt:// URIs into Media3 ResolvingDataSource with stale-URL invalidation
         CacheManager.registerUriResolver(
@@ -64,6 +74,7 @@ class VixyApp : Application() {
 
         trackRepository = TrackRepository(
             trackDao = database.trackDao(),
+            userPlaylistDao = database.userPlaylistDao(),
             localProvider = localProvider,
             remoteProviders = remoteProviders,
             isTrackCached = { cacheKey, uri -> CacheManager.isTrackCached(this, cacheKey, uri) },

@@ -427,64 +427,26 @@
                 <!-- ==================================================== -->
                 <!-- TAB 1: BIBLIOTECA (Image 1 Sort Bar + 2x2 Grid)      -->
                 <!-- ==================================================== -->
-                <androidx.core.widget.NestedScrollView
+                <androidx.coordinatorlayout.widget.CoordinatorLayout
                     android:id="@+id/libraryViewContainer"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:clipToPadding="false"
-                    android:paddingBottom="176dp"
                     android:visibility="gone">
 
-                    <LinearLayout
+                    <com.google.android.material.appbar.AppBarLayout
+                        android:id="@+id/libraryAppBar"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:paddingHorizontal="20dp">
+                        android:background="@android:color/transparent"
+                        app:elevation="0dp"
+                        app:liftOnScroll="false">
 
-                        <HorizontalScrollView
+                        <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:scrollbars="none">
-
-                            <com.google.android.material.chip.ChipGroup
-                                android:id="@+id/chipGroupLibraryFilter"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                app:chipSpacingHorizontal="8dp"
-                                app:selectionRequired="true"
-                                app:singleLine="true"
-                                app:singleSelection="true">
-
-                                <com.google.android.material.chip.Chip
-                                    android:id="@+id/chipLibAll"
-                                    style="@style/Widget.Vixy.SoftFilterChip"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:checked="true"
-                                    android:text="@string/library_filter_all" />
-
-                                <com.google.android.material.chip.Chip
-                                    android:id="@+id/chipLibLocal"
-                                    style="@style/Widget.Vixy.SoftFilterChip"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:text="@string/library_filter_local" />
-
-                                <com.google.android.material.chip.Chip
-                                    android:id="@+id/chipLibOffline"
-                                    style="@style/Widget.Vixy.SoftFilterChip"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:text="@string/library_filter_offline" />
-
-                                <com.google.android.material.chip.Chip
-                                    android:id="@+id/chipLibFavorites"
-                                    style="@style/Widget.Vixy.SoftFilterChip"
-                                    android:layout_width="wrap_content"
-                                    android:layout_height="wrap_content"
-                                    android:text="@string/library_filter_favorites" />
-                            </com.google.android.material.chip.ChipGroup>
-                        </HorizontalScrollView>
+                            android:orientation="vertical"
+                            android:paddingHorizontal="20dp"
+                            app:layout_scrollFlags="scroll">
 
                         <!-- LOCAL AUDIO PERMISSION BANNER (Strictly inside Biblioteca) -->
                         <LinearLayout
@@ -562,6 +524,17 @@
                                 android:layout_width="0dp"
                                 android:layout_height="1dp"
                                 android:layout_weight="1" />
+
+                            <ImageButton
+                                android:id="@+id/btnLibraryCreatePlaylist"
+                                android:layout_width="48dp"
+                                android:layout_height="48dp"
+                                android:background="?attr/selectableItemBackgroundBorderless"
+                                android:contentDescription="@string/cd_library_create_playlist"
+                                android:padding="12dp"
+                                android:scaleType="centerInside"
+                                android:src="@drawable/ic_plus"
+                                app:tint="@color/vixy_text_primary" />
 
                             <ImageButton
                                 android:id="@+id/btnLibrarySearchShortcut"
@@ -844,6 +817,56 @@
                             </LinearLayout>
                         </LinearLayout>
 
+                        <!-- Custom User Playlists Carousel -->
+                        <LinearLayout
+                            android:id="@+id/libraryUserPlaylistsSection"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="20dp"
+                            android:orientation="vertical"
+                            android:visibility="gone">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <TextView
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_weight="1"
+                                    android:fontFamily="@font/space_grotesk"
+                                    android:text="@string/library_user_playlists_header"
+                                    android:textColor="@color/vixy_text_primary"
+                                    android:textSize="17sp"
+                                    android:textStyle="bold" />
+
+                                <com.google.android.material.button.MaterialButton
+                                    android:id="@+id/btnLibraryCreatePlaylistInline"
+                                    style="@style/Widget.Material3.Button.TextButton"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:fontFamily="@font/space_grotesk"
+                                    android:minHeight="48dp"
+                                    android:text="@string/library_playlist_new_cta"
+                                    android:textColor="@color/vixy_text_secondary"
+                                    android:textSize="12.5sp"
+                                    app:icon="@drawable/ic_plus"
+                                    app:iconPadding="4dp"
+                                    app:iconSize="16dp"
+                                    app:iconTint="@color/vixy_text_secondary" />
+                            </LinearLayout>
+
+                            <androidx.recyclerview.widget.RecyclerView
+                                android:id="@+id/rvLibraryUserPlaylists"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="8dp"
+                                android:clipToPadding="false"
+                                tools:listitem="@layout/item_recommended_square_card" />
+                        </LinearLayout>
+
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnLibraryScanLocal"
                             style="@style/Widget.Material3.Button.OutlinedButton"
@@ -871,16 +894,20 @@
                             android:textSize="13sp"
                             android:visibility="gone" />
 
-                        <androidx.recyclerview.widget.RecyclerView
-                            android:id="@+id/rvLibraryTracks"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
-                            android:clipToPadding="false"
-                            android:nestedScrollingEnabled="false"
-                            tools:listitem="@layout/item_queue_track" />
-                    </LinearLayout>
-                </androidx.core.widget.NestedScrollView>
+                        </LinearLayout>
+                    </com.google.android.material.appbar.AppBarLayout>
+
+                    <androidx.recyclerview.widget.RecyclerView
+                        android:id="@+id/rvLibraryTracks"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:clipToPadding="false"
+                        android:paddingHorizontal="20dp"
+                        android:paddingTop="12dp"
+                        android:paddingBottom="176dp"
+                        app:layout_behavior="@string/appbar_scrolling_view_behavior"
+                        tools:listitem="@layout/item_queue_track" />
+                </androidx.coordinatorlayout.widget.CoordinatorLayout>
 
                 <!-- ==================================================== -->
                 <!-- TAB 2: BUSCAR (Swapped left of Settings!)            -->
@@ -2086,23 +2113,31 @@
                 android:background="@drawable/bg_player_artwork_bottom_fade" />
         </FrameLayout>
 
-        <androidx.core.widget.NestedScrollView
+        <androidx.coordinatorlayout.widget.CoordinatorLayout
             android:id="@+id/collectionDetailScroll"
             android:layout_width="0dp"
             android:layout_height="0dp"
-            android:clipToPadding="false"
-            android:paddingBottom="40dp"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent">
 
-            <LinearLayout
+            <com.google.android.material.appbar.AppBarLayout
+                android:id="@+id/collectionAppBar"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:paddingHorizontal="20dp"
-                android:paddingTop="14dp">
+                android:background="@android:color/transparent"
+                app:elevation="0dp"
+                app:liftOnScroll="false">
+
+                <LinearLayout
+                    android:id="@+id/collectionHeaderContent"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="20dp"
+                    android:paddingTop="14dp"
+                    app:layout_scrollFlags="scroll">
 
                 <!-- Top Navigation Bar (< Back / ... More) -->
                 <LinearLayout
@@ -2239,6 +2274,25 @@
                             android:textSize="14sp"
                             android:textStyle="bold" />
                     </LinearLayout>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnCollectionAddTracks"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="match_parent"
+                        android:layout_height="48dp"
+                        android:layout_marginTop="10dp"
+                        android:fontFamily="@font/space_grotesk"
+                        android:text="@string/library_playlist_add_tracks_title"
+                        android:textColor="@color/vixy_text_primary"
+                        android:textSize="13.5sp"
+                        android:visibility="gone"
+                        app:cornerRadius="100dp"
+                        app:icon="@drawable/ic_plus"
+                        app:iconGravity="textStart"
+                        app:iconPadding="6dp"
+                        app:iconSize="17dp"
+                        app:iconTint="@color/vixy_text_primary"
+                        app:strokeColor="@color/vixy_soft_border" />
                 </LinearLayout>
 
                 <TextView
@@ -2279,15 +2333,20 @@
                     android:textSize="13sp"
                     android:visibility="gone" />
 
-                <androidx.recyclerview.widget.RecyclerView
-                    android:id="@+id/rvCollectionTracks"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:nestedScrollingEnabled="false"
-                    tools:listitem="@layout/item_collection_track" />
-            </LinearLayout>
-        </androidx.core.widget.NestedScrollView>
+                </LinearLayout>
+            </com.google.android.material.appbar.AppBarLayout>
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvCollectionTracks"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:paddingHorizontal="20dp"
+                android:paddingTop="8dp"
+                android:paddingBottom="40dp"
+                app:layout_behavior="@string/appbar_scrolling_view_behavior"
+                tools:listitem="@layout/item_collection_track" />
+        </androidx.coordinatorlayout.widget.CoordinatorLayout>
     </androidx.constraintlayout.widget.ConstraintLayout>
 
     <!-- ================================================================ -->

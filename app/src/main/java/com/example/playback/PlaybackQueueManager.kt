@@ -56,6 +56,40 @@ object PlaybackQueueManager {
             .build()
     }
 
+    const val MAX_PLAYER_QUEUE_WINDOW = 60
+
+    data class QueueWindow(
+        val windowTracks: List<Track>,
+        val windowStartIndex: Int,
+        val targetIndexInWindow: Int
+    )
+
+    fun buildQueueWindow(
+        tracks: List<Track>,
+        targetIndex: Int,
+        maxItems: Int = MAX_PLAYER_QUEUE_WINDOW
+    ): QueueWindow {
+        if (tracks.isEmpty()) return QueueWindow(emptyList(), 0, 0)
+        val safeMax = maxItems.coerceAtLeast(1)
+        val safeTarget = targetIndex.coerceIn(0, tracks.lastIndex)
+        if (tracks.size <= safeMax) {
+            return QueueWindow(
+                windowTracks = tracks,
+                windowStartIndex = 0,
+                targetIndexInWindow = safeTarget
+            )
+        }
+        val lookbehind = (safeMax / 6).coerceAtMost(10)
+        val maxStart = (tracks.size - safeMax).coerceAtLeast(0)
+        val start = (safeTarget - lookbehind).coerceIn(0, maxStart)
+        val endExclusive = (start + safeMax).coerceAtMost(tracks.size)
+        return QueueWindow(
+            windowTracks = tracks.subList(start, endExclusive),
+            windowStartIndex = start,
+            targetIndexInWindow = safeTarget - start
+        )
+    }
+
     fun toMediaItems(tracks: List<Track>): List<MediaItem> = tracks.map(::toMediaItem)
 
     fun toTrack(mediaItem: MediaItem?): Track? {

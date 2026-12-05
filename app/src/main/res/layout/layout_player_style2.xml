@@ -5,18 +5,44 @@
     android:id="@+id/playerStyleTwoContainer"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:paddingHorizontal="16dp"
-    android:paddingTop="8dp"
-    android:paddingBottom="10dp"
     android:visibility="gone">
+
+    <!-- FULL-BLEED 75% ARTWORK STAGE (Matches ArtworkDisplayStyle.EXPANDED_75_FADE) -->
+    <FrameLayout
+        android:id="@+id/style2Artwork75Stage"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:visibility="gone"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintHeight_percent="0.75"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <ImageView
+            android:id="@+id/ivStyle2Artwork75"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@string/cd_album_art"
+            android:scaleType="centerCrop"
+            android:src="@drawable/artwork_vixy_placeholder_1796229770135" />
+
+        <View
+            android:id="@+id/viewStyle2Artwork75Fade"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/bg_player_artwork_bottom_fade" />
+    </FrameLayout>
 
     <!-- TOP BAR: [v] | [Cola | Cantar | Letra] | (···) — NO external banner -->
     <com.example.ui.views.TopDragHandleLayout
         android:id="@+id/style2TopBar"
         android:layout_width="0dp"
-        android:layout_height="56dp"
+        android:layout_height="wrap_content"
         android:gravity="center_vertical"
+        android:minHeight="64dp"
         android:orientation="horizontal"
+        android:paddingHorizontal="16dp"
+        android:paddingTop="8dp"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent">
@@ -119,11 +145,13 @@
             app:tint="@color/vixy_text_primary" />
     </com.example.ui.views.TopDragHandleLayout>
 
-    <!-- STYLE 2 MAIN PLAYBACK STAGE -->
-    <androidx.constraintlayout.widget.ConstraintLayout
+    <!-- STYLE 2 MAIN PLAYBACK STAGE (Supports 70% upper-zone intentional swipe-down) -->
+    <com.example.ui.views.PullDownConstraintLayout
         android:id="@+id/style2MainStage"
         android:layout_width="0dp"
         android:layout_height="0dp"
+        android:paddingHorizontal="16dp"
+        android:paddingBottom="10dp"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
@@ -157,24 +185,29 @@
                 android:contentDescription="@string/cd_album_art"
                 android:scaleType="centerCrop"
                 android:src="@drawable/artwork_vixy_placeholder_1796229770135" />
-
-            <FrameLayout
-                android:id="@+id/style2LoaderOverlay"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:background="#55000000"
-                android:visibility="gone">
-
-                <com.example.ui.views.MorphingLoaderView
-                    android:id="@+id/style2MorphingLoader"
-                    android:layout_width="52dp"
-                    android:layout_height="52dp"
-                    android:layout_gravity="center"
-                    app:vixyAccentColor="@color/vixy_text_primary"
-                    app:vixyLobeCount="7"
-                    app:vixyStrokeWidth="2.5dp" />
-            </FrameLayout>
         </com.google.android.material.card.MaterialCardView>
+
+        <FrameLayout
+            android:id="@+id/style2LoaderOverlay"
+            android:layout_width="74dp"
+            android:layout_height="74dp"
+            android:background="@drawable/bg_style2_circle_dark"
+            android:elevation="18dp"
+            android:visibility="gone"
+            app:layout_constraintBottom_toBottomOf="@id/cardStyle2Artwork"
+            app:layout_constraintEnd_toEndOf="@id/cardStyle2Artwork"
+            app:layout_constraintStart_toStartOf="@id/cardStyle2Artwork"
+            app:layout_constraintTop_toTopOf="@id/cardStyle2Artwork">
+
+            <com.example.ui.views.MorphingLoaderView
+                android:id="@+id/style2MorphingLoader"
+                android:layout_width="50dp"
+                android:layout_height="50dp"
+                android:layout_gravity="center"
+                app:vixyAccentColor="@color/vixy_text_primary"
+                app:vixyLobeCount="7"
+                app:vixyStrokeWidth="2.5dp" />
+        </FrameLayout>
 
         <!-- Title & Artist (Left) + Add & Favorite (Right) -->
         <LinearLayout
@@ -475,15 +508,16 @@
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent" />
-    </androidx.constraintlayout.widget.ConstraintLayout>
+    </com.example.ui.views.PullDownConstraintLayout>
 
     <!-- STYLE 2 LETRA VIEW (Keeps Top Bar + Vixy lyrics & - 0.0s + Bar) -->
     <androidx.constraintlayout.widget.ConstraintLayout
         android:id="@+id/style2LyricsStage"
         android:layout_width="0dp"
         android:layout_height="0dp"
-        android:paddingHorizontal="8dp"
+        android:paddingHorizontal="24dp"
         android:paddingTop="12dp"
+        android:paddingBottom="10dp"
         android:visibility="gone"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
@@ -636,7 +670,9 @@
         android:background="#66000000"
         android:clickable="true"
         android:focusable="true"
-        android:paddingHorizontal="8dp"
+        android:paddingHorizontal="24dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="10dp"
         android:visibility="gone"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
@@ -830,7 +866,9 @@
         android:id="@+id/style2QueueOverlay"
         android:layout_width="0dp"
         android:layout_height="0dp"
+        android:layout_marginHorizontal="16dp"
         android:layout_marginTop="10dp"
+        android:layout_marginBottom="10dp"
         android:background="@drawable/bg_style2_glass_panel"
         android:clickable="true"
         android:focusable="true"
@@ -995,6 +1033,9 @@
         android:layout_height="0dp"
         android:clickable="true"
         android:focusable="true"
+        android:paddingHorizontal="16dp"
+        android:paddingTop="8dp"
+        android:paddingBottom="10dp"
         android:visibility="gone"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"

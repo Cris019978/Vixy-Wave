@@ -246,4 +246,25 @@
     <string name="player_option_download_ready">Descargada en caché · Toca para quitar</string>
     <string name="player_option_download_pending">Toca para descargar sin conexión</string>
     <string name="player_option_download_busy">Descargando en caché…</string>
+
+    <!-- Custom User Playlists in Biblioteca -->
+    <string name="cd_library_create_playlist">Crear nueva playlist</string>
+    <string name="library_user_playlists_header">Tus playlists</string>
+    <string name="library_playlist_new_cta">Nueva</string>
+    <string name="library_playlist_new_title">Nueva playlist</string>
+    <string name="library_playlist_name_hint">Nombre de la playlist</string>
+    <string name="library_playlist_search_hint">Filtrar canciones de tu biblioteca…</string>
+    <string name="library_playlist_selected_fmt">%1$d seleccionadas</string>
+    <string name="library_playlist_create_cta">Crear playlist</string>
+    <string name="library_playlist_add_tracks_title">Añadir canciones</string>
+    <string name="library_playlist_add_tracks_cta">Añadir (%1$d)</string>
+    <string name="library_playlist_rename">Renombrar playlist</string>
+    <string name="library_playlist_delete">Eliminar playlist</string>
+    <string name="library_playlist_delete_confirm">¿Eliminar \"%1$s\"? Las canciones seguirán en tu biblioteca.</string>
+    <string name="collection_remove_from_playlist">Quitar de esta playlist</string>
+    <string name="player_option_add_to_playlist">Añadir a playlist</string>
+    <string name="player_option_add_to_playlist_sub">Guardar en una playlist personalizada</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_save">Guardar</string>
+    <string name="action_delete">Eliminar</string>
 </resources>

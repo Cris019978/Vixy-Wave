@@ -24,19 +24,28 @@ class CollectionTracksAdapter(
     private var accentColor: Int = 0xFFA32D44.toInt()
     private var activeTrackId: String? = null
     private var downloadingTrackIds: Set<String> = emptySet()
+    private var onTrackLongClick: ((Track) -> Unit)? = null
+
+    fun setOnTrackLongClickListener(listener: ((Track) -> Unit)?) {
+        onTrackLongClick = listener
+    }
 
     fun updateSelection(trackId: String?, @ColorInt accent: Int) {
         if (activeTrackId != trackId || accentColor != accent) {
             activeTrackId = trackId
             accentColor = accent
-            notifyDataSetChanged()
+            if (itemCount > 0) {
+                notifyItemRangeChanged(0, itemCount, PAYLOAD_STATUS_OR_SELECTION)
+            }
         }
     }
 
     fun updateDownloadingIds(ids: Set<String>) {
         if (downloadingTrackIds != ids) {
             downloadingTrackIds = ids
-            notifyDataSetChanged()
+            if (itemCount > 0) {
+                notifyItemRangeChanged(0, itemCount, PAYLOAD_STATUS_OR_SELECTION)
+            }
         }
     }
 
@@ -50,14 +59,26 @@ class CollectionTracksAdapter(
     }
 
     override fun onBindViewHolder(holder: CollectionTrackViewHolder, position: Int) {
-        holder.bind(getItem(position), position)
+        holder.bind(getItem(position), position, fullBind = true)
+    }
+
+    override fun onBindViewHolder(
+        holder: CollectionTrackViewHolder,
+        position: Int,
+        payloads: MutableList<Any>
+    ) {
+        if (payloads.contains(PAYLOAD_STATUS_OR_SELECTION)) {
+            holder.bind(getItem(position), position, fullBind = false)
+        } else {
+            super.onBindViewHolder(holder, position, payloads)
+        }
     }
 
     inner class CollectionTrackViewHolder(
         private val binding: ItemCollectionTrackBinding
     ) : RecyclerView.ViewHolder(binding.root) {
 
-        fun bind(track: Track, index: Int) {
+        fun bind(track: Track, index: Int, fullBind: Boolean = true) {
             val isCurrent = track.id == activeTrackId
             val isDownloading = track.id in downloadingTrackIds
             val isLocal = track.sourceType == AudioSourceType.LOCAL
@@ -67,18 +88,30 @@ class CollectionTracksAdapter(
             binding.tvCollectionIndex.setTextColor(
                 if (isCurrent) accentColor else 0xFFB5B0AE.toInt()
             )
-            binding.tvCollectionTrackTitle.text = track.title
             binding.tvCollectionTrackTitle.setTextColor(
                 if (isCurrent) accentColor else 0xFFF2F4F3.toInt()
             )
-            binding.tvCollectionTrackArtist.text = track.artist
-            binding.tvCollectionTrackDuration.text =
-                if (track.durationMs > 0L) VeyraTimeFormatter.formatElapsed(track.durationMs) else "--:--"
 
-            binding.ivCollectionTrackArt.load(track.parsedArtworkUri()) {
-                crossfade(180)
-                placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
-                error(R.drawable.artwork_vixy_placeholder_1796229770135)
+            if (fullBind) {
+                binding.tvCollectionTrackTitle.text = track.title
+                binding.tvCollectionTrackArtist.text = track.artist
+                binding.tvCollectionTrackDuration.text =
+                    if (track.durationMs > 0L) VeyraTimeFormatter.formatElapsed(track.durationMs) else "--:--"
+
+                binding.ivCollectionTrackArt.load(track.parsedArtworkUri()) {
+                    size(128, 128)
+                    crossfade(160)
+                    placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
+                    error(R.drawable.artwork_vixy_placeholder_1796229770135)
+                }
+
+                binding.root.setOnClickListener { onPlayTrackAt(index) }
+                binding.root.setOnLongClickListener {
+                    val listener = onTrackLongClick ?: return@setOnLongClickListener false
+                    listener.invoke(track)
+                    true
+                }
+                binding.btnCollectionTrackAddQueue.setOnClickListener { onEnqueueTrack(track) }
             }
 
             when {
@@ -112,10 +145,12 @@ class CollectionTracksAdapter(
                 }
             }
 
-            binding.root.setOnClickListener { onPlayTrackAt(index) }
             binding.btnCollectionTrackDownload.setOnClickListener { onDownloadTrack(track) }
-            binding.btnCollectionTrackAddQueue.setOnClickListener { onEnqueueTrack(track) }
         }
+    }
+
+    private companion object {
+        private const val PAYLOAD_STATUS_OR_SELECTION = "payload_status_or_selection"
     }
 
     private object TrackDiffCallback : DiffUtil.ItemCallback<Track>() {

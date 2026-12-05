@@ -58,7 +58,11 @@ class PlaybackController(
 
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
-            syncFromPlayer(player)
+            val queueChanged = events.containsAny(
+                Player.EVENT_TIMELINE_CHANGED,
+                Player.EVENT_MEDIA_ITEM_TRANSITION
+            )
+            syncFromPlayer(player, refreshQueue = queueChanged)
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -145,12 +149,12 @@ class PlaybackController(
     fun setQueueAndPlay(tracks: List<Track>, startIndex: Int, startPositionMs: Long = 0L, autoPlay: Boolean = true) {
         val mediaController = controller ?: return
         if (tracks.isEmpty()) return
-        val safeIndex = startIndex.coerceIn(0, tracks.lastIndex)
-        val items = PlaybackQueueManager.toMediaItems(tracks)
-        mediaController.setMediaItems(items, safeIndex, startPositionMs.coerceAtLeast(0L))
+        val window = PlaybackQueueManager.buildQueueWindow(tracks, startIndex)
+        val items = PlaybackQueueManager.toMediaItems(window.windowTracks)
+        mediaController.setMediaItems(items, window.targetIndexInWindow, startPositionMs.coerceAtLeast(0L))
         mediaController.prepare()
         mediaController.playWhenReady = autoPlay
-        syncFromPlayer(mediaController)
+        syncFromPlayer(mediaController, refreshQueue = true)
     }
 
     /**
@@ -199,16 +203,28 @@ class PlaybackController(
     }
 
     fun enqueueTrack(track: Track) {
+        enqueueTracks(listOf(track))
+    }
+
+    fun enqueueTracks(tracks: List<Track>) {
         val mediaController = controller ?: return
-        val alreadyQueued = (0 until mediaController.mediaItemCount).any { idx ->
-            mediaController.getMediaItemAt(idx).mediaId == track.id
-        }
-        if (!alreadyQueued) {
-            mediaController.addMediaItem(PlaybackQueueManager.toMediaItem(track))
+        if (tracks.isEmpty()) return
+        val existingIds = (0 until mediaController.mediaItemCount)
+            .map { mediaController.getMediaItemAt(it).mediaId }
+            .toHashSet()
+        val roomRemaining = (PlaybackQueueManager.MAX_PLAYER_QUEUE_WINDOW - existingIds.size).coerceAtLeast(0)
+        if (roomRemaining == 0) return
+        val toAdd = tracks.asSequence()
+            .filter { existingIds.add(it.id) }
+            .take(roomRemaining)
+            .map { PlaybackQueueManager.toMediaItem(it) }
+            .toList()
+        if (toAdd.isNotEmpty()) {
+            mediaController.addMediaItems(toAdd)
             if (mediaController.playbackState == Player.STATE_IDLE) {
                 mediaController.prepare()
             }
-            syncFromPlayer(mediaController)
+            syncFromPlayer(mediaController, refreshQueue = true)
         }
     }
 
@@ -326,15 +342,19 @@ class PlaybackController(
 
     fun currentQueueCount(): Int = controller?.mediaItemCount ?: 0
 
-    private fun syncFromPlayer(player: Player) {
+    private fun syncFromPlayer(player: Player, refreshQueue: Boolean = true) {
         val playing = player.isPlaying
         val ready = player.playbackState == Player.STATE_READY
         val buffering = player.playbackState == Player.STATE_BUFFERING
         val duration = player.duration.takeIf { it > 0L } ?: 0L
         val position = player.currentPosition.coerceAtLeast(0L)
         val buffered = player.bufferedPosition.coerceAtLeast(0L)
-        val liveQueue = (0 until player.mediaItemCount).mapNotNull { idx ->
-            PlaybackQueueManager.toTrack(player.getMediaItemAt(idx))
+        val liveQueue = if (refreshQueue || _state.value.queueTracks.size != player.mediaItemCount) {
+            (0 until player.mediaItemCount).mapNotNull { idx ->
+                PlaybackQueueManager.toTrack(player.getMediaItemAt(idx))
+            }
+        } else {
+            _state.value.queueTracks
         }
 
         _state.update {

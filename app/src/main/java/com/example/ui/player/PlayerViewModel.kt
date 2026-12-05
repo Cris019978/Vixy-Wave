@@ -11,6 +11,7 @@ import com.example.data.model.RemoteMusicCollection
 import com.example.data.model.RemoteSearchFilter
 import com.example.data.model.SearchResultPage
 import com.example.data.model.Track
+import com.example.data.model.UserPlaylist
 import com.example.data.repository.LyricsRepository
 import com.example.data.repository.RecommendationTopic
 import com.example.data.repository.TrackLyrics
@@ -25,6 +26,7 @@ import com.example.theme.VeyraDisplayMode
 import com.example.theme.VeyraSurfaceMode
 import com.example.theme.VeyraThemeState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -37,6 +39,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -54,7 +57,8 @@ data class CollectionDetailState(
     val artworkUri: String? = null,
     val tracks: List<Track> = emptyList(),
     val isLoading: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val userPlaylistId: String? = null
 )
 
 sealed interface LyricsLoadState {
@@ -155,6 +159,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var lastSearchQuery: String = ""
     private var lastRecordedPlayTrackId: String? = null
 
+    val userPlaylists: StateFlow<List<UserPlaylist>> = trackRepository.observeUserPlaylists()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = emptyList()
+        )
+
+    private var lastCombineTracksRef: List<Track>? = null
+    private var cachedCombineTracksById: Map<String, Track> = emptyMap()
+    private var lastCombineFilter: QueueFilter? = null
+    private var cachedCombineFiltered: List<Track> = emptyList()
+
     val uiState: StateFlow<PlayerUiState> = combine(
         trackRepository.observeAllTracks(),
         trackRepository.observeMostPlayed(),
@@ -180,15 +196,26 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val expanded = values[8] as Boolean
         val topic = values[9] as RecommendationTopic
 
-        val tracksById = tracks.associateBy { it.id }
-        val filtered = when (filter) {
-            QueueFilter.ALL -> tracks
-            QueueFilter.LOCAL -> tracks.filter { it.sourceType == AudioSourceType.LOCAL }
-            QueueFilter.REMOTE_FREE -> tracks.filter { it.sourceType == AudioSourceType.REMOTE_FREE }
+        val tracksChanged = lastCombineTracksRef !== tracks
+        if (tracksChanged) {
+            lastCombineTracksRef = tracks
+            cachedCombineTracksById = tracks.associateBy { it.id }
         }
+        if (tracksChanged || lastCombineFilter != filter) {
+            lastCombineFilter = filter
+            cachedCombineFiltered = when (filter) {
+                QueueFilter.ALL -> tracks
+                QueueFilter.LOCAL -> tracks.filter { it.sourceType == AudioSourceType.LOCAL }
+                QueueFilter.REMOTE_FREE -> tracks.filter { it.sourceType == AudioSourceType.REMOTE_FREE }
+            }
+        }
+        val tracksById = cachedCombineTracksById
+        val filtered = cachedCombineFiltered
 
-        val hydratedLiveQueue = playback.queueTracks.map { item ->
-            tracksById[item.id] ?: item
+        val hydratedLiveQueue = if (playback.queueTracks.isEmpty()) {
+            emptyList()
+        } else {
+            playback.queueTracks.map { item -> tracksById[item.id] ?: item }
         }
         val activeQueue = if (hydratedLiveQueue.isNotEmpty()) hydratedLiveQueue else filtered
 
@@ -202,13 +229,6 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             playback.currentIndex
         } else {
             activeQueue.indexOfFirst { it.id == currentTrack?.id }
-        }
-
-        if (!initialQueueSeeded && playback.isConnected && tracks.isNotEmpty() &&
-            playbackController.currentQueueCount() == 0
-        ) {
-            initialQueueSeeded = true
-            seedInitialQueue(tracks)
         }
 
         PlayerUiState(
@@ -227,17 +247,68 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             isPlayerExpanded = expanded,
             selectedTopic = topic
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = PlayerUiState(hasAudioPermission = trackRepository.hasLocalAudioPermission())
-    )
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = PlayerUiState(hasAudioPermission = trackRepository.hasLocalAudioPermission())
+        )
 
     init {
         refreshCatalogs()
         loadRecommendations(RecommendationTopic.FOR_YOU)
+        observeInitialQueueSeed()
+        observeUserPlaylistsSync()
         observeActivePlaybackForPlayCounts()
         observePlaybackErrors()
+    }
+
+    private fun observeInitialQueueSeed() {
+        viewModelScope.launch {
+            combine(
+                trackRepository.observeAllTracks(),
+                playbackController.state.map { it.isConnected }.distinctUntilChanged()
+            ) { tracks, isConnected -> tracks to isConnected }
+                .collect { (tracks, isConnected) ->
+                    if (!initialQueueSeeded && isConnected && tracks.isNotEmpty() &&
+                        playbackController.currentQueueCount() == 0
+                    ) {
+                        initialQueueSeeded = true
+                        seedInitialQueue(tracks)
+                    }
+                }
+        }
+    }
+
+    private fun observeUserPlaylistsSync() {
+        viewModelScope.launch {
+            userPlaylists.collect { playlists ->
+                val openId = _collectionDetail.value?.userPlaylistId ?: return@collect
+                val updated = playlists.firstOrNull { it.id == openId }
+                if (updated == null) {
+                    _collectionDetail.value = null
+                } else {
+                    _collectionDetail.value = buildUserPlaylistDetailState(updated)
+                }
+            }
+        }
+    }
+
+    private fun buildUserPlaylistDetailState(playlist: UserPlaylist): CollectionDetailState {
+        val countLabel = if (playlist.trackCount == 1) "1 pista" else "${playlist.trackCount} pistas"
+        return CollectionDetailState(
+            title = playlist.name,
+            subtitle = countLabel,
+            badge = "MI PLAYLIST",
+            artworkUri = playlist.artworkUri,
+            tracks = playlist.tracks,
+            isLoading = false,
+            errorMessage = if (playlist.tracks.isEmpty()) {
+                "Esta playlist aún no tiene canciones. Usa «Añadir canciones» en el menú superior."
+            } else null,
+            userPlaylistId = playlist.id
+        )
     }
 
     private fun observePlaybackErrors() {
@@ -532,12 +603,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 if (pool.isEmpty()) {
                     _events.tryEmit("No hay suficientes pistas para iniciar un mix.")
                 } else {
-                    pool.forEach { t ->
-                        if (t.sourceType == AudioSourceType.REMOTE_FREE) {
-                            trackRepository.saveRemoteTrackToLibrary(t)
-                        }
-                        playbackController.enqueueTrack(t)
-                    }
+                    trackRepository.saveRemoteTracksToLibrary(pool)
+                    playbackController.enqueueTracks(pool)
                     _events.tryEmit("Mix similar añadido: ${pool.size} pistas siguientes")
                 }
             } finally {
@@ -634,11 +701,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 val preparedFirst = trackRepository.prepareTrackForPlayback(firstTrack)
                 preparedFirst.onSuccess { readyFirst ->
                     val rest = playlist.tracks.drop(1)
-                    rest.forEach { track ->
-                        if (track.sourceType == AudioSourceType.REMOTE_FREE) {
-                            trackRepository.saveRemoteTrackToLibrary(track)
-                        }
-                    }
+                    trackRepository.saveRemoteTracksToLibrary(rest)
                     val fullQueue = listOf(readyFirst) + rest
                     playbackController.setQueueAndPlay(
                         tracks = fullQueue,
@@ -663,12 +726,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun enqueueRecommendedPlaylist(playlist: RecommendedPlaylist) {
         if (playlist.tracks.isEmpty()) return
         viewModelScope.launch {
-            playlist.tracks.forEach { track ->
-                if (track.sourceType == AudioSourceType.REMOTE_FREE) {
-                    trackRepository.saveRemoteTrackToLibrary(track)
-                }
-                playbackController.enqueueTrack(track)
-            }
+            trackRepository.saveRemoteTracksToLibrary(playlist.tracks)
+            playbackController.enqueueTracks(playlist.tracks)
             _events.tryEmit("Playlist en cola: ${playlist.title} (${playlist.trackCount} pistas)")
         }
     }
@@ -684,11 +743,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     val preparedFirst = trackRepository.prepareTrackForPlayback(first)
                     preparedFirst.onSuccess { readyFirst ->
                         val rest = tracks.drop(1)
-                        rest.forEach { t ->
-                            if (t.sourceType == AudioSourceType.REMOTE_FREE) {
-                                trackRepository.saveRemoteTrackToLibrary(t)
-                            }
-                        }
+                        trackRepository.saveRemoteTracksToLibrary(rest)
                         val fullQueue = listOf(readyFirst) + rest
                         playbackController.setQueueAndPlay(
                             tracks = fullQueue,
@@ -773,6 +828,78 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun openUserPlaylist(playlist: UserPlaylist) {
+        collectionDetailJob?.cancel()
+        _collectionDetail.value = buildUserPlaylistDetailState(playlist)
+    }
+
+    fun createUserPlaylist(
+        name: String,
+        initialTracks: List<Track> = emptyList(),
+        openAfterCreate: Boolean = true
+    ) {
+        viewModelScope.launch {
+            val created = trackRepository.createUserPlaylist(name, initialTracks)
+            _events.tryEmit("Playlist creada: ${created.name}")
+            if (openAfterCreate) {
+                openUserPlaylist(created)
+            }
+        }
+    }
+
+    fun addTracksToUserPlaylist(playlistId: String, tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        viewModelScope.launch {
+            trackRepository.addTracksToUserPlaylist(playlistId, tracks)
+            _events.tryEmit("Añadidas ${tracks.size} canciones a la playlist")
+        }
+    }
+
+    fun removeTrackFromUserPlaylist(playlistId: String, trackId: String) {
+        viewModelScope.launch {
+            trackRepository.removeTrackFromUserPlaylist(playlistId, trackId)
+            _events.tryEmit("Canción quitada de la playlist")
+        }
+    }
+
+    fun renameUserPlaylist(playlistId: String, newName: String) {
+        viewModelScope.launch {
+            trackRepository.renameUserPlaylist(playlistId, newName)
+            _events.tryEmit("Playlist renombrada")
+        }
+    }
+
+    fun deleteUserPlaylist(playlistId: String) {
+        viewModelScope.launch {
+            trackRepository.deleteUserPlaylist(playlistId)
+            if (_collectionDetail.value?.userPlaylistId == playlistId) {
+                _collectionDetail.value = null
+            }
+            _events.tryEmit("Playlist eliminada")
+        }
+    }
+
+    fun playUserPlaylist(playlist: UserPlaylist) {
+        if (playlist.tracks.isEmpty()) {
+            openUserPlaylist(playlist)
+            return
+        }
+        openUserPlaylist(playlist)
+        playCollectionDetailAt(0)
+    }
+
+    fun enqueueUserPlaylist(playlist: UserPlaylist) {
+        if (playlist.tracks.isEmpty()) {
+            _events.tryEmit("Esta playlist no tiene pistas todavía.")
+            return
+        }
+        viewModelScope.launch {
+            trackRepository.saveRemoteTracksToLibrary(playlist.tracks)
+            playbackController.enqueueTracks(playlist.tracks)
+            _events.tryEmit("Playlist en cola: ${playlist.name} (${playlist.trackCount} pistas)")
+        }
+    }
+
     fun closeCollectionDetail() {
         collectionDetailJob?.cancel()
         _collectionDetail.value = null
@@ -793,11 +920,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 val preparedFirst = trackRepository.prepareTrackForPlayback(firstTrack)
                 preparedFirst.onSuccess { readyFirst ->
                     val rest = reordered.drop(1)
-                    rest.forEach { t ->
-                        if (t.sourceType == AudioSourceType.REMOTE_FREE) {
-                            trackRepository.saveRemoteTrackToLibrary(t)
-                        }
-                    }
+                    trackRepository.saveRemoteTracksToLibrary(rest)
                     val fullQueue = listOf(readyFirst) + rest
                     playbackController.setQueueAndPlay(
                         tracks = fullQueue,
@@ -824,12 +947,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val tracks = detail.tracks
         if (tracks.isEmpty()) return
         viewModelScope.launch {
-            tracks.forEach { t ->
-                if (t.sourceType == AudioSourceType.REMOTE_FREE) {
-                    trackRepository.saveRemoteTrackToLibrary(t)
-                }
-                playbackController.enqueueTrack(t)
-            }
+            trackRepository.saveRemoteTracksToLibrary(tracks)
+            playbackController.enqueueTracks(tracks)
             _events.tryEmit("Añadida a la cola: ${detail.title} (${tracks.size} pistas)")
         }
     }
@@ -838,12 +957,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val result = trackRepository.fetchCollectionTracks(collection)
             result.onSuccess { tracks ->
-                tracks.forEach { t ->
-                    if (t.sourceType == AudioSourceType.REMOTE_FREE) {
-                        trackRepository.saveRemoteTrackToLibrary(t)
-                    }
-                    playbackController.enqueueTrack(t)
-                }
+                trackRepository.saveRemoteTracksToLibrary(tracks)
+                playbackController.enqueueTracks(tracks)
                 _events.tryEmit("${collection.kind.labelEs} en cola: ${collection.title} (${tracks.size} pistas)")
             }.onFailure { err ->
                 _events.tryEmit(err.localizedMessage ?: "No se pudo añadir ${collection.title}.")

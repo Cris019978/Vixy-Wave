@@ -6,121 +6,193 @@ import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.widget.LinearLayout
 import kotlin.math.abs
 
-/**
- * Top header container for the Full Player overlay.
- * Only downward drags initiated inside this top zone collapse the player,
- * keeping lower controls, seek bar, and artwork completely free from accidental swipe dismissal.
- */
-class TopDragHandleLayout @JvmOverloads constructor(
-    context: Context,
-    attrs: AttributeSet? = null,
-    defStyleAttr: Int = 0
-) : LinearLayout(context, attrs, defStyleAttr) {
+data class PullDownConfig(
+    val touchSlopMultiplier: Float = 0.75f,
+    val verticalBiasRatio: Float = 1.1f
+)
 
-    interface OnPullDownListener {
-        fun onPullProgress(offsetY: Float)
-        fun onPullReleased(offsetY: Float, velocityY: Float)
+object PullDownGestureLogic {
+    fun shouldStartPull(
+        dy: Float,
+        absDx: Float,
+        touchSlopPx: Int,
+        config: PullDownConfig
+    ): Boolean {
+        return dy > touchSlopPx * config.touchSlopMultiplier &&
+            dy > absDx * config.verticalBiasRatio
     }
 
-    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    fun shouldAbandonPullCandidate(
+        dy: Float,
+        absDx: Float,
+        touchSlopPx: Int
+    ): Boolean {
+        val cancelSlop = touchSlopPx * 1.15f
+        return dy < -cancelSlop || (absDx > cancelSlop && absDx > abs(dy) * 1.15f)
+    }
+
+    fun isInsideUpperZone(
+        localY: Float,
+        containerHeightPx: Int,
+        maxFraction: Float = 0.70f,
+        explicitMaxYPx: Float? = null
+    ): Boolean {
+        if (containerHeightPx <= 0 && (explicitMaxYPx == null || explicitMaxYPx <= 0f)) return false
+        val limit = explicitMaxYPx?.takeIf { it > 0f } ?: (containerHeightPx * maxFraction)
+        return localY in 0f..limit
+    }
+
+    fun shouldCommitCollapse(
+        offsetY: Float,
+        velocityY: Float,
+        containerHeightPx: Float,
+        thresholdDp: Float,
+        maxFraction: Float,
+        velocityThreshold: Float,
+        minVelocityDistanceDp: Float,
+        density: Float
+    ): Boolean {
+        val thresholdPx = (thresholdDp * density).coerceAtMost(containerHeightPx * maxFraction)
+        val minVelocityDistancePx = minVelocityDistanceDp * density
+        return offsetY > thresholdPx ||
+            (velocityY > velocityThreshold && offsetY >= minVelocityDistancePx)
+    }
+}
+
+internal class PullDownTouchController(
+    private val host: ViewGroup,
+    var config: PullDownConfig = PullDownConfig()
+) {
+    private val touchSlop = ViewConfiguration.get(host.context).scaledTouchSlop
     private var activePointerId = MotionEvent.INVALID_POINTER_ID
-    private var startRawY = 0f
     private var startRawX = 0f
+    private var startRawY = 0f
+    private var dragOriginRawY = 0f
+    private var eligibleForPull = false
     private var isDragging = false
     private var velocityTracker: VelocityTracker? = null
-    private var listener: OnPullDownListener? = null
 
-    fun setOnPullDownListener(pullListener: OnPullDownListener) {
-        listener = pullListener
-    }
+    var listener: TopDragHandleLayout.OnPullDownListener? = null
+    var canStartPull: ((localX: Float, localY: Float) -> Boolean)? = null
 
-    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+    fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 activePointerId = ev.getPointerId(0)
                 startRawX = ev.rawX
                 startRawY = ev.rawY
+                dragOriginRawY = ev.rawY
                 isDragging = false
+                eligibleForPull = canStartPull?.invoke(ev.x, ev.y) ?: true
                 velocityTracker?.recycle()
-                velocityTracker = VelocityTracker.obtain().apply {
-                    addMovement(ev)
+                velocityTracker = if (eligibleForPull) {
+                    VelocityTracker.obtain().apply { addMovement(ev) }
+                } else {
+                    null
                 }
                 return false
             }
             MotionEvent.ACTION_MOVE -> {
+                if (!eligibleForPull) return false
                 val pointerIndex = ev.findPointerIndex(activePointerId)
                 if (pointerIndex < 0) return false
                 velocityTracker?.addMovement(ev)
-                val dy = currentRawY(ev, pointerIndex) - startRawY
-                val dx = abs(currentRawX(ev, pointerIndex) - startRawX)
-                if (dy > touchSlop * 0.75f && dy > dx * 1.1f) {
+                val rawY = currentRawY(ev, pointerIndex)
+                val rawX = currentRawX(ev, pointerIndex)
+                val dy = rawY - startRawY
+                val absDx = abs(rawX - startRawX)
+                if (PullDownGestureLogic.shouldAbandonPullCandidate(dy, absDx, touchSlop)) {
+                    eligibleForPull = false
+                    return false
+                }
+                if (PullDownGestureLogic.shouldStartPull(dy, absDx, touchSlop, config)) {
                     isDragging = true
-                    parent?.requestDisallowInterceptTouchEvent(true)
+                    dragOriginRawY = rawY
+                    host.parent?.requestDisallowInterceptTouchEvent(true)
                     return true
                 }
             }
-            MotionEvent.ACTION_POINTER_UP -> {
-                handlePointerUp(ev)
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                resetGesture()
-            }
+            MotionEvent.ACTION_POINTER_UP -> handlePointerUp(ev)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> resetGesture()
         }
         return false
     }
 
-    @SuppressLint("ClickableViewAccessibility")
-    override fun onTouchEvent(event: MotionEvent): Boolean {
+    fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                eligibleForPull = canStartPull?.invoke(event.x, event.y) ?: true
+                if (!eligibleForPull) return false
                 activePointerId = event.getPointerId(0)
                 startRawX = event.rawX
                 startRawY = event.rawY
+                dragOriginRawY = event.rawY
                 isDragging = false
                 velocityTracker?.recycle()
-                velocityTracker = VelocityTracker.obtain().apply {
-                    addMovement(event)
-                }
+                velocityTracker = VelocityTracker.obtain().apply { addMovement(event) }
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (!eligibleForPull && !isDragging) return false
                 val pointerIndex = event.findPointerIndex(activePointerId)
-                if (pointerIndex < 0) return true
+                if (pointerIndex < 0) return isDragging
                 velocityTracker?.addMovement(event)
-                val rawDy = currentRawY(event, pointerIndex) - startRawY
-                val absDx = abs(currentRawX(event, pointerIndex) - startRawX)
-                if (!isDragging && rawDy > touchSlop * 0.75f && rawDy > absDx * 1.1f) {
-                    isDragging = true
-                    parent?.requestDisallowInterceptTouchEvent(true)
+                val rawY = currentRawY(event, pointerIndex)
+                val rawX = currentRawX(event, pointerIndex)
+                val rawDy = rawY - startRawY
+                val absDx = abs(rawX - startRawX)
+                if (!isDragging) {
+                    if (PullDownGestureLogic.shouldAbandonPullCandidate(rawDy, absDx, touchSlop)) {
+                        eligibleForPull = false
+                        return false
+                    }
+                    if (PullDownGestureLogic.shouldStartPull(rawDy, absDx, touchSlop, config)) {
+                        isDragging = true
+                        dragOriginRawY = rawY
+                        host.parent?.requestDisallowInterceptTouchEvent(true)
+                    }
                 }
                 if (isDragging) {
-                    listener?.onPullProgress(rawDy.coerceAtLeast(0f))
+                    listener?.onPullProgress((rawY - dragOriginRawY).coerceAtLeast(0f))
                 }
                 return true
             }
             MotionEvent.ACTION_POINTER_UP -> {
                 handlePointerUp(event)
-                return true
+                return isDragging || eligibleForPull
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 val pointerIndex = event.findPointerIndex(activePointerId).takeIf { it >= 0 } ?: 0
                 velocityTracker?.addMovement(event)
                 velocityTracker?.computeCurrentVelocity(1000)
                 val velocityY = velocityTracker?.yVelocity ?: 0f
-                val dy = (currentRawY(event, pointerIndex) - startRawY).coerceAtLeast(0f)
+                val offsetY = if (isDragging) {
+                    (currentRawY(event, pointerIndex) - dragOriginRawY).coerceAtLeast(0f)
+                } else {
+                    0f
+                }
                 val wasDragging = isDragging
                 resetGesture()
                 if (wasDragging) {
-                    listener?.onPullReleased(dy, velocityY)
+                    listener?.onPullReleased(offsetY, velocityY)
                     return true
                 }
-                return true
+                return false
             }
         }
-        return super.onTouchEvent(event)
+        return false
+    }
+
+    fun resetGesture() {
+        velocityTracker?.recycle()
+        velocityTracker = null
+        activePointerId = MotionEvent.INVALID_POINTER_ID
+        isDragging = false
+        eligibleForPull = false
     }
 
     private fun handlePointerUp(ev: MotionEvent) {
@@ -130,8 +202,14 @@ class TopDragHandleLayout @JvmOverloads constructor(
             val newIndex = if (actionIndex == 0) 1 else 0
             if (newIndex < ev.pointerCount) {
                 activePointerId = ev.getPointerId(newIndex)
-                startRawX = currentRawX(ev, newIndex)
-                startRawY = currentRawY(ev, newIndex)
+                val newX = currentRawX(ev, newIndex)
+                val newY = currentRawY(ev, newIndex)
+                val delta = newY - dragOriginRawY
+                startRawX = newX
+                startRawY = newY
+                if (isDragging) {
+                    dragOriginRawY = newY - delta.coerceAtLeast(0f)
+                }
             } else {
                 activePointerId = MotionEvent.INVALID_POINTER_ID
             }
@@ -145,16 +223,49 @@ class TopDragHandleLayout @JvmOverloads constructor(
     private fun currentRawY(ev: MotionEvent, pointerIndex: Int): Float {
         return ev.getY(pointerIndex) + (ev.rawY - ev.y)
     }
+}
 
-    private fun resetGesture() {
-        velocityTracker?.recycle()
-        velocityTracker = null
-        activePointerId = MotionEvent.INVALID_POINTER_ID
-        isDragging = false
+/**
+ * Top header container for the Full Player overlay.
+ * Only downward drags initiated inside allowed top zones collapse the player,
+ * keeping lower controls, seek bar, and overlays free from accidental swipe dismissal.
+ */
+class TopDragHandleLayout @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+    defStyleAttr: Int = 0
+) : LinearLayout(context, attrs, defStyleAttr) {
+
+    interface OnPullDownListener {
+        fun onPullProgress(offsetY: Float)
+        fun onPullReleased(offsetY: Float, velocityY: Float)
+    }
+
+    private val controller = PullDownTouchController(this)
+
+    fun setOnPullDownListener(pullListener: OnPullDownListener) {
+        controller.listener = pullListener
+    }
+
+    fun setPullDownConfig(config: PullDownConfig) {
+        controller.config = config
+    }
+
+    fun setCanStartPullPredicate(predicate: ((localX: Float, localY: Float) -> Boolean)?) {
+        controller.canStartPull = predicate
+    }
+
+    override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+        return controller.onInterceptTouchEvent(ev)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        return controller.onTouchEvent(event) || super.onTouchEvent(event)
     }
 
     override fun onDetachedFromWindow() {
-        resetGesture()
+        controller.resetGesture()
         super.onDetachedFromWindow()
     }
 }

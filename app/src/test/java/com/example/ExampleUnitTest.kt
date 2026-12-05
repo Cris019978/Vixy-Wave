@@ -1,11 +1,13 @@
 package com.example
 
+import com.example.data.local.UserPlaylistCodec
 import com.example.data.model.AudioSourceType
 import com.example.data.model.RecommendedPlaylist
 import com.example.data.model.RemoteCollectionKind
 import com.example.data.model.RemoteSearchFilter
 import com.example.data.model.ResolvedAudioStream
 import com.example.data.model.Track
+import com.example.data.model.UserPlaylist
 import com.example.data.source.YoutubeOpenSourceProvider
 import com.example.data.source.innertube.AudioStreamResolver
 import com.example.data.source.innertube.InnerTubeStreamResolver
@@ -14,6 +16,7 @@ import com.example.data.source.newpipe.NewPipeCatalogClient
 import com.example.data.source.newpipe.NewPipeStreamResolver
 import com.example.data.repository.LyricsRepository
 import com.example.data.repository.SyncedLyricLine
+import com.example.playback.PlaybackQueueManager
 import com.example.playback.PlaybackStateSnapshot
 import com.example.theme.ArtworkDisplayStyle
 import com.example.theme.PlayerVisualStyle
@@ -716,5 +719,159 @@ class ExampleUnitTest {
         assertEquals("OPUS · 160 kbps", PlayerStyle2Controller.formatStyle2AudioSpec(cachedRemote))
         assertTrue(cachedRemote.isCachedOffline)
         assertTrue(cachedRemote.isLazyResolvable())
+    }
+
+    @Test
+    fun `style 2 pull down gesture requires 70 percent zone and deliberate downward travel`() {
+        val style2Config = com.example.ui.views.PullDownConfig(
+            touchSlopMultiplier = 2.35f,
+            verticalBiasRatio = 1.75f
+        )
+        val touchSlop = 24
+
+        // Small jitter or diagonal touch must NOT start collapse
+        assertFalse(
+            com.example.ui.views.PullDownGestureLogic.shouldStartPull(
+                dy = 36f,
+                absDx = 4f,
+                touchSlopPx = touchSlop,
+                config = style2Config
+            )
+        )
+        assertFalse(
+            com.example.ui.views.PullDownGestureLogic.shouldStartPull(
+                dy = 70f,
+                absDx = 50f,
+                touchSlopPx = touchSlop,
+                config = style2Config
+            )
+        )
+        // Deliberate downward drag passes threshold
+        assertTrue(
+            com.example.ui.views.PullDownGestureLogic.shouldStartPull(
+                dy = 72f,
+                absDx = 12f,
+                touchSlopPx = touchSlop,
+                config = style2Config
+            )
+        )
+
+        // Upward or horizontal scroll intent abandons pull candidate immediately
+        assertTrue(
+            com.example.ui.views.PullDownGestureLogic.shouldAbandonPullCandidate(
+                dy = -32f,
+                absDx = 4f,
+                touchSlopPx = touchSlop
+            )
+        )
+        assertTrue(
+            com.example.ui.views.PullDownGestureLogic.shouldAbandonPullCandidate(
+                dy = 8f,
+                absDx = 35f,
+                touchSlopPx = touchSlop
+            )
+        )
+
+        // 70% upper zone includes title row (~700px of 1000px) and excludes scrubber below (~760px)
+        assertTrue(
+            com.example.ui.views.PullDownGestureLogic.isInsideUpperZone(
+                localY = 690f,
+                containerHeightPx = 1000,
+                maxFraction = 0.70f
+            )
+        )
+        assertFalse(
+            com.example.ui.views.PullDownGestureLogic.isInsideUpperZone(
+                localY = 760f,
+                containerHeightPx = 1000,
+                maxFraction = 0.70f
+            )
+        )
+
+        // Small pull release snaps back; deep deliberate pull or fast downward fling commits collapse
+        assertFalse(
+            com.example.ui.views.PullDownGestureLogic.shouldCommitCollapse(
+                offsetY = 140f,
+                velocityY = 400f,
+                containerHeightPx = 2400f,
+                thresholdDp = 136f,
+                maxFraction = 0.22f,
+                velocityThreshold = 1150f,
+                minVelocityDistanceDp = 36f,
+                density = 3f
+            )
+        )
+        assertTrue(
+            com.example.ui.views.PullDownGestureLogic.shouldCommitCollapse(
+                offsetY = 420f,
+                velocityY = 200f,
+                containerHeightPx = 2400f,
+                thresholdDp = 136f,
+                maxFraction = 0.22f,
+                velocityThreshold = 1150f,
+                minVelocityDistanceDp = 36f,
+                density = 3f
+            )
+        )
+    }
+
+    @Test
+    fun `playback queue windowing caps large libraries at 60 items while preserving target track`() {
+        val tracks = (0 until 698).map { i ->
+            Track(
+                id = "t_$i",
+                title = "Track $i",
+                artist = "Artist",
+                album = "Album",
+                durationMs = 180_000L,
+                uri = "file:///music/$i.mp3",
+                sourceType = AudioSourceType.LOCAL
+            )
+        }
+
+        // Start of large library
+        val startWin = PlaybackQueueManager.buildQueueWindow(tracks, targetIndex = 0)
+        assertEquals(60, startWin.windowTracks.size)
+        assertEquals(0, startWin.windowStartIndex)
+        assertEquals(0, startWin.targetIndexInWindow)
+        assertEquals("t_0", startWin.windowTracks[startWin.targetIndexInWindow].id)
+
+        // Middle of large library keeps lookbehind & target exact
+        val midWin = PlaybackQueueManager.buildQueueWindow(tracks, targetIndex = 350)
+        assertEquals(60, midWin.windowTracks.size)
+        assertEquals("t_350", midWin.windowTracks[midWin.targetIndexInWindow].id)
+
+        // End of large library clamps window start to tracks.size - 60
+        val endWin = PlaybackQueueManager.buildQueueWindow(tracks, targetIndex = 695)
+        assertEquals(60, endWin.windowTracks.size)
+        assertEquals(638, endWin.windowStartIndex)
+        assertEquals("t_695", endWin.windowTracks[endWin.targetIndexInWindow].id)
+
+        // Small queue remains unwindowed
+        val smallTracks = tracks.take(12)
+        val smallWin = PlaybackQueueManager.buildQueueWindow(smallTracks, targetIndex = 5)
+        assertEquals(12, smallWin.windowTracks.size)
+        assertEquals(0, smallWin.windowStartIndex)
+        assertEquals(5, smallWin.targetIndexInWindow)
+    }
+
+    @Test
+    fun `user playlist codec deduplicates track ids, handles blanks, and derives artwork`() {
+        val encoded = UserPlaylistCodec.encodeTrackIds(listOf("t1", "t2", "t1", "t3"))
+        assertEquals(listOf("t1", "t2", "t3"), UserPlaylistCodec.decodeTrackIds(encoded))
+        assertTrue(UserPlaylistCodec.decodeTrackIds("").isEmpty())
+        assertTrue(UserPlaylistCodec.decodeTrackIds("not-json").isEmpty())
+
+        val trackNoArt = Track("1", "Uno", "A", "Alb", 1000L, "u1", artworkUri = null, sourceType = AudioSourceType.LOCAL)
+        val trackWithArt = Track("2", "Dos", "A", "Alb", 1000L, "u2", artworkUri = "https://example.com/art.jpg", sourceType = AudioSourceType.LOCAL)
+        val playlist = UserPlaylist(
+            id = "pl_1",
+            name = "Mi Mix",
+            tracks = listOf(trackNoArt, trackWithArt),
+            createdAtMs = 10L,
+            updatedAtMs = 20L
+        )
+        assertEquals(2, playlist.trackCount)
+        assertEquals("https://example.com/art.jpg", playlist.artworkUri)
     }
 }

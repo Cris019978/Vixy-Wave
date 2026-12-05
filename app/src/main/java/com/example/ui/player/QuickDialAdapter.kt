@@ -84,6 +84,7 @@ class QuickDialAdapter(
             }
 
             binding.ivQuickDialArt.load(track.parsedArtworkUri()) {
+                size(256, 256)
                 crossfade(180)
                 placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
                 error(R.drawable.artwork_vixy_placeholder_1796229770135)

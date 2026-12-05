@@ -2,6 +2,9 @@ package com.example.data.repository
 
 import com.example.data.local.TrackDao
 import com.example.data.local.TrackEntity
+import com.example.data.local.UserPlaylistCodec
+import com.example.data.local.UserPlaylistDao
+import com.example.data.local.UserPlaylistEntity
 import com.example.data.model.AudioSourceType
 import com.example.data.model.RecommendedPlaylist
 import com.example.data.model.RemoteLoadState
@@ -10,6 +13,7 @@ import com.example.data.model.RemoteSearchFilter
 import com.example.data.model.RemoteSourceError
 import com.example.data.model.SearchResultPage
 import com.example.data.model.Track
+import com.example.data.model.UserPlaylist
 import com.example.data.source.AudioSourceProvider
 import com.example.data.source.LocalMediaStoreProvider
 import kotlinx.coroutines.CancellationException
@@ -18,8 +22,12 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import java.util.UUID
 
 enum class RecommendationTopic(val label: String) {
     FOR_YOU("Para ti"),
@@ -39,23 +47,135 @@ class TrackRepository(
     private val remoteProviders: List<AudioSourceProvider>,
     private val isTrackCached: (cacheKey: String, uri: String) -> Boolean,
     private val downloadTrackToCache: suspend (track: Track, onProgress: (Float) -> Unit) -> Unit = { _, _ -> },
-    private val removeTrackFromCache: (cacheKey: String) -> Unit = {}
+    private val removeTrackFromCache: (cacheKey: String) -> Unit = {},
+    private val userPlaylistDao: UserPlaylistDao? = null
 ) {
 
     fun observeAllTracks(): Flow<List<Track>> =
-        trackDao.observeAllTracks().map { entities ->
-            entities.map(::hydrateCacheFlag)
-        }
+        trackDao.observeAllTracks()
+            .map { entities -> entities.map(::hydrateCacheFlag) }
+            .flowOn(Dispatchers.IO)
 
     fun observeMostPlayed(limit: Int = 12): Flow<List<Track>> =
-        trackDao.observeMostPlayed(limit).map { entities ->
-            entities.map(::hydrateCacheFlag)
+        trackDao.observeMostPlayed(limit)
+            .map { entities -> entities.map(::hydrateCacheFlag) }
+            .flowOn(Dispatchers.IO)
+
+    fun observeUserPlaylists(): Flow<List<UserPlaylist>> {
+        val dao = userPlaylistDao ?: return flowOf(emptyList())
+        return combine(
+            dao.observeAllPlaylists(),
+            trackDao.observeAllTracks()
+        ) { playlistEntities, trackEntities ->
+            val tracksById = trackEntities.associate { entity ->
+                val domain = hydrateCacheFlag(entity)
+                domain.id to domain
+            }
+            playlistEntities.map { entity ->
+                val ids = UserPlaylistCodec.decodeTrackIds(entity.trackIdsJson)
+                val resolvedTracks = ids.mapNotNull { id -> tracksById[id] }
+                UserPlaylist(
+                    id = entity.id,
+                    name = entity.name,
+                    tracks = resolvedTracks,
+                    createdAtMs = entity.createdAtMs,
+                    updatedAtMs = entity.updatedAtMs
+                )
+            }
+        }.flowOn(Dispatchers.IO)
+    }
+
+    suspend fun createUserPlaylist(
+        name: String,
+        initialTracks: List<Track> = emptyList()
+    ): UserPlaylist = withContext(Dispatchers.IO) {
+        val dao = userPlaylistDao
+            ?: throw IllegalStateException("UserPlaylistDao not configured")
+        val trimmed = name.trim().ifBlank { "Mi playlist" }
+        val remoteTracks = initialTracks.filter { it.sourceType == AudioSourceType.REMOTE_FREE }
+        if (remoteTracks.isNotEmpty()) {
+            saveRemoteTracksToLibrary(remoteTracks)
         }
+        val now = System.currentTimeMillis()
+        val id = "upl_${UUID.randomUUID().toString().take(12)}"
+        val uniqueTracks = initialTracks.distinctBy { it.id }
+        val entity = UserPlaylistEntity(
+            id = id,
+            name = trimmed,
+            trackIdsJson = UserPlaylistCodec.encodeTrackIds(uniqueTracks.map { it.id }),
+            createdAtMs = now,
+            updatedAtMs = now
+        )
+        dao.upsertPlaylist(entity)
+        UserPlaylist(
+            id = id,
+            name = trimmed,
+            tracks = uniqueTracks,
+            createdAtMs = now,
+            updatedAtMs = now
+        )
+    }
+
+    suspend fun addTracksToUserPlaylist(
+        playlistId: String,
+        tracksToAdd: List<Track>
+    ) = withContext(Dispatchers.IO) {
+        val dao = userPlaylistDao ?: return@withContext
+        val existing = dao.getPlaylistById(playlistId) ?: return@withContext
+        val remoteTracks = tracksToAdd.filter { it.sourceType == AudioSourceType.REMOTE_FREE }
+        if (remoteTracks.isNotEmpty()) {
+            saveRemoteTracksToLibrary(remoteTracks)
+        }
+        val mergedIds = (UserPlaylistCodec.decodeTrackIds(existing.trackIdsJson) +
+            tracksToAdd.map { it.id }).distinct()
+        dao.upsertPlaylist(
+            existing.copy(
+                trackIdsJson = UserPlaylistCodec.encodeTrackIds(mergedIds),
+                updatedAtMs = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun removeTrackFromUserPlaylist(
+        playlistId: String,
+        trackId: String
+    ) = withContext(Dispatchers.IO) {
+        val dao = userPlaylistDao ?: return@withContext
+        val existing = dao.getPlaylistById(playlistId) ?: return@withContext
+        val updatedIds = UserPlaylistCodec.decodeTrackIds(existing.trackIdsJson)
+            .filterNot { it == trackId }
+        dao.upsertPlaylist(
+            existing.copy(
+                trackIdsJson = UserPlaylistCodec.encodeTrackIds(updatedIds),
+                updatedAtMs = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun renameUserPlaylist(
+        playlistId: String,
+        newName: String
+    ) = withContext(Dispatchers.IO) {
+        val dao = userPlaylistDao ?: return@withContext
+        val trimmed = newName.trim()
+        if (trimmed.isBlank()) return@withContext
+        val existing = dao.getPlaylistById(playlistId) ?: return@withContext
+        dao.upsertPlaylist(
+            existing.copy(
+                name = trimmed,
+                updatedAtMs = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun deleteUserPlaylist(playlistId: String) = withContext(Dispatchers.IO) {
+        userPlaylistDao?.deletePlaylistById(playlistId)
+    }
 
     fun hasLocalAudioPermission(): Boolean = localProvider.hasAudioPermission()
 
-    suspend fun refreshLocalLibrary(): Int {
-        if (!localProvider.hasAudioPermission()) return 0
+    suspend fun refreshLocalLibrary(): Int = withContext(Dispatchers.IO) {
+        if (!localProvider.hasAudioPermission()) return@withContext 0
         val existingMap = trackDao.getTracksBySourceSnapshot(AudioSourceType.LOCAL.name)
             .associateBy { it.id }
 
@@ -76,10 +196,10 @@ class TrackRepository(
         if (localTracks.isNotEmpty()) {
             trackDao.upsertTracks(localTracks.map(TrackEntity::fromDomain))
         }
-        return localTracks.size
+        localTracks.size
     }
 
-    suspend fun refreshRemoteProviders(): Int {
+    suspend fun refreshRemoteProviders(): Int = withContext(Dispatchers.IO) {
         trackDao.deleteLegacyDemoTracks()
         val existingMap = trackDao.getTracksBySourceSnapshot(AudioSourceType.REMOTE_FREE.name)
             .associateBy { it.id }
@@ -98,14 +218,14 @@ class TrackRepository(
         if (remoteTracks.isNotEmpty()) {
             trackDao.upsertTracks(remoteTracks.map(TrackEntity::fromDomain))
         }
-        return remoteTracks.size
+        remoteTracks.size
     }
 
-    suspend fun recordTrackPlay(trackId: String) {
+    suspend fun recordTrackPlay(trackId: String) = withContext(Dispatchers.IO) {
         trackDao.incrementPlayCount(trackId, System.currentTimeMillis())
     }
 
-    suspend fun toggleFavorite(track: Track): Boolean {
+    suspend fun toggleFavorite(track: Track): Boolean = withContext(Dispatchers.IO) {
         val existing = trackDao.getTrackById(track.id)
         val nextFavorite = !(existing?.isFavorite ?: track.isFavorite)
         if (existing == null) {
@@ -113,7 +233,7 @@ class TrackRepository(
         } else {
             trackDao.setFavorite(track.id, nextFavorite)
         }
-        return nextFavorite
+        nextFavorite
     }
 
     /**
@@ -459,14 +579,14 @@ class TrackRepository(
         query: String,
         filter: RemoteSearchFilter = RemoteSearchFilter.ALL,
         pageToken: String? = null
-    ): RemoteLoadState<SearchResultPage> {
+    ): RemoteLoadState<SearchResultPage> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
-        if (trimmed.isEmpty()) return RemoteLoadState.Idle
+        if (trimmed.isEmpty()) return@withContext RemoteLoadState.Idle
 
         val searchProvider = remoteProviders.firstOrNull { it.supportsRemoteSearch }
-            ?: return RemoteLoadState.Empty(trimmed)
+            ?: return@withContext RemoteLoadState.Empty(trimmed)
 
-        return try {
+        return@withContext try {
             val catalog = searchProvider.searchCatalog(trimmed, filter, pageToken)
             val hydratedSongs = catalog.songs.map { track ->
                 track.copy(isCachedOffline = isTrackCached(track.id, track.uri))
@@ -493,31 +613,32 @@ class TrackRepository(
         }
     }
 
-    suspend fun fetchCollectionTracks(collection: RemoteMusicCollection): Result<List<Track>> {
-        val provider = remoteProviders.firstOrNull { it.providerId == collection.providerId }
-            ?: remoteProviders.firstOrNull { it.supportsRemoteSearch }
-            ?: return Result.failure(RemoteSourceError.NoPlayableStream())
-        return try {
-            val tracks = provider.fetchCollectionTracks(collection.browseId).map { track ->
-                track.copy(
-                    artworkUri = track.artworkUri ?: collection.artworkUri,
-                    isCachedOffline = isTrackCached(track.id, track.uri)
-                )
+    suspend fun fetchCollectionTracks(collection: RemoteMusicCollection): Result<List<Track>> =
+        withContext(Dispatchers.IO) {
+            val provider = remoteProviders.firstOrNull { it.providerId == collection.providerId }
+                ?: remoteProviders.firstOrNull { it.supportsRemoteSearch }
+                ?: return@withContext Result.failure(RemoteSourceError.NoPlayableStream())
+            return@withContext try {
+                val tracks = provider.fetchCollectionTracks(collection.browseId).map { track ->
+                    track.copy(
+                        artworkUri = track.artworkUri ?: collection.artworkUri,
+                        isCachedOffline = isTrackCached(track.id, track.uri)
+                    )
+                }
+                if (tracks.isEmpty()) {
+                    Result.failure(RemoteSourceError.NoPlayableStream())
+                } else {
+                    Result.success(tracks)
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (t: Throwable) {
+                Result.failure(t)
             }
-            if (tracks.isEmpty()) {
-                Result.failure(RemoteSourceError.NoPlayableStream())
-            } else {
-                Result.success(tracks)
-            }
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (t: Throwable) {
-            Result.failure(t)
         }
-    }
 
-    suspend fun prepareTrackForPlayback(track: Track): Result<Track> {
-        return try {
+    suspend fun prepareTrackForPlayback(track: Track): Result<Track> = withContext(Dispatchers.IO) {
+        return@withContext try {
             val existing = trackDao.getTrackById(track.id)
             val cached = isTrackCached(track.id, track.uri)
             val updatedTrack = if (track.isLazyResolvable() && !cached) {
@@ -563,18 +684,30 @@ class TrackRepository(
     }
 
     suspend fun saveRemoteTrackToLibrary(track: Track) {
-        val existing = trackDao.getTrackById(track.id)
-        val cached = isTrackCached(track.id, track.uri)
-        val merged = track.copy(
-            isCachedOffline = cached,
-            playCount = existing?.playCount ?: track.playCount,
-            lastPlayedAtMs = existing?.lastPlayedAtMs ?: track.lastPlayedAtMs,
-            isFavorite = existing?.isFavorite ?: track.isFavorite
-        )
-        trackDao.upsertTracks(listOf(TrackEntity.fromDomain(merged)))
+        saveRemoteTracksToLibrary(listOf(track))
     }
 
-    suspend fun markTrackCached(trackId: String, cached: Boolean) {
+    suspend fun saveRemoteTracksToLibrary(tracks: List<Track>) = withContext(Dispatchers.IO) {
+        val remoteOnly = tracks.filter { it.sourceType == AudioSourceType.REMOTE_FREE }.distinctBy { it.id }
+        if (remoteOnly.isEmpty()) return@withContext
+        val existingById = remoteOnly.chunked(250)
+            .flatMap { chunk -> trackDao.getTracksByIds(chunk.map { it.id }) }
+            .associateBy { it.id }
+        val entities = remoteOnly.map { track ->
+            val existing = existingById[track.id]
+            val cached = isTrackCached(track.id, track.uri)
+            val merged = track.copy(
+                isCachedOffline = cached,
+                playCount = existing?.playCount ?: track.playCount,
+                lastPlayedAtMs = existing?.lastPlayedAtMs ?: track.lastPlayedAtMs,
+                isFavorite = existing?.isFavorite ?: track.isFavorite
+            )
+            TrackEntity.fromDomain(merged)
+        }
+        trackDao.upsertTracks(entities)
+    }
+
+    suspend fun markTrackCached(trackId: String, cached: Boolean) = withContext(Dispatchers.IO) {
         trackDao.updateCachedState(trackId, cached)
     }
 
@@ -614,7 +747,7 @@ class TrackRepository(
         trackDao.updateCachedState(track.id, false)
     }
 
-    suspend fun clearRemoteCacheFlags() {
+    suspend fun clearRemoteCacheFlags() = withContext(Dispatchers.IO) {
         trackDao.clearRemoteCachedFlags()
     }
 

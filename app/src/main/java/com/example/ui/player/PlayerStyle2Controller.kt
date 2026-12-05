@@ -2,14 +2,14 @@ package com.example.ui.player
 
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.view.View
+import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
 import android.view.animation.PathInterpolator
 import android.widget.SeekBar
-import androidx.annotation.ColorInt
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
 import androidx.media3.common.Player
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -20,8 +20,13 @@ import com.example.data.model.AudioSourceType
 import com.example.data.model.Track
 import com.example.data.repository.SyncedLyricLine
 import com.example.databinding.LayoutPlayerStyle2Binding
+import com.example.theme.ArtworkDisplayStyle
 import com.example.theme.VeyraResolvedColors
 import com.example.theme.VeyraTimeFormatter
+import com.example.ui.views.ArtworkAmbientPalette
+import com.example.ui.views.ArtworkColorExtractor
+import com.example.ui.views.PullDownConfig
+import com.example.ui.views.PullDownGestureLogic
 import com.example.ui.views.TopDragHandleLayout
 import kotlin.math.abs
 
@@ -79,6 +84,9 @@ class PlayerStyle2Controller(
     private var lastQueueNowArtKey: String? = null
     private var lastLyricsTrackId: String? = null
     private var lastActiveLyricIndex: Int = -1
+    private var lastSubmittedQueueSource: List<Track>? = null
+    private var lastSubmittedQueueIdx: Int = Int.MIN_VALUE
+    private var lastSubmittedQueueTrackId: String? = null
     private var currentDurationMs: Long = 0L
     private var currentTrackRef: Track? = null
     private var latestState: PlayerUiState? = null
@@ -87,6 +95,8 @@ class PlayerStyle2Controller(
     private var latestLyricsOffsetMs: Long = 0L
     private var latestDownloadingIds: Set<String> = emptySet()
     private var latestSleepTimerMinutes: Int? = null
+    private var currentArtworkStyle: ArtworkDisplayStyle = ArtworkDisplayStyle.PHOTO_AMBIENT
+    private var latestAmbientPalette: ArtworkAmbientPalette = ArtworkColorExtractor.DEFAULT_PALETTE
 
     private val queueAdapter = Style2QueueAdapter(
         onPlayItem = { row ->
@@ -107,19 +117,49 @@ class PlayerStyle2Controller(
     init {
         setupRecyclerViews()
         setupListeners()
+        syncArtworkDisplayMode()
     }
 
     fun applyEdgeToEdgeInsets(left: Int, top: Int, right: Int, bottom: Int) {
         val density = context.resources.displayMetrics.density
         val padH = (16f * density).toInt()
+        val pad8 = (8f * density).toInt()
         val padTop = (8f * density).toInt()
         val padBottom = (10f * density).toInt()
-        binding.playerStyleTwoContainer.updatePadding(
+
+        // Keep playerStyleTwoContainer at 0 padding so style2Artwork75Stage stays full-bleed
+        binding.style2TopBar.updatePadding(
+            left = padH + left,
+            top = padTop + top,
+            right = padH + right
+        )
+        binding.style2MainStage.updatePadding(
+            left = padH + left,
+            right = padH + right,
+            bottom = padBottom + bottom
+        )
+        binding.style2LyricsStage.updatePadding(
+            left = padH + pad8 + left,
+            right = padH + pad8 + right,
+            bottom = padBottom + bottom
+        )
+        binding.style2SingOverlay.updatePadding(
+            left = padH + pad8 + left,
+            top = padTop + top,
+            right = padH + pad8 + right,
+            bottom = padBottom + bottom
+        )
+        binding.style2OptionsOverlay.updatePadding(
             left = padH + left,
             top = padTop + top,
             right = padH + right,
             bottom = padBottom + bottom
         )
+        binding.style2QueueOverlay.updateLayoutParams<ViewGroup.MarginLayoutParams> {
+            leftMargin = padH + left
+            rightMargin = padH + right
+            bottomMargin = padBottom + bottom
+        }
     }
 
     private fun setupRecyclerViews() {
@@ -130,7 +170,20 @@ class PlayerStyle2Controller(
     }
 
     private fun setupListeners() {
+        val intentionalPullConfig = PullDownConfig(
+            touchSlopMultiplier = 2.35f,
+            verticalBiasRatio = 1.75f
+        )
+        binding.style2TopBar.setPullDownConfig(intentionalPullConfig)
+        binding.style2TopBar.setCanStartPullPredicate { _, _ -> !isOverlayOpen() }
         binding.style2TopBar.setOnPullDownListener(pullDownListener)
+
+        binding.style2MainStage.setPullDownConfig(intentionalPullConfig)
+        binding.style2MainStage.setCanStartPullPredicate { _, localY ->
+            !isOverlayOpen() && isInside70PercentTitleZone(localY)
+        }
+        binding.style2MainStage.setOnPullDownListener(pullDownListener)
+
         binding.btnStyle2Collapse.setOnClickListener { onCollapsePlayer() }
 
         binding.tabStyle2Cola.setOnClickListener {
@@ -265,6 +318,7 @@ class PlayerStyle2Controller(
         animateOverlay(binding.style2SingOverlay, showSing, animate)
 
         updateSegmentIndicator(target, animate)
+        syncArtworkDisplayMode()
 
         if (target == Style2SubMode.LYRICS || target == Style2SubMode.SING) {
             val trackId = currentTrackRef?.id
@@ -274,6 +328,69 @@ class PlayerStyle2Controller(
             }
             syncLiveLyricsWithPosition()
         }
+    }
+
+    fun setArtworkDisplayStyle(style: ArtworkDisplayStyle) {
+        if (currentArtworkStyle == style) return
+        currentArtworkStyle = style
+        syncArtworkDisplayMode()
+    }
+
+    fun applyAmbientPalette(palette: ArtworkAmbientPalette) {
+        latestAmbientPalette = palette
+        val bR = Color.red(palette.ambientBottom)
+        val bG = Color.green(palette.ambientBottom)
+        val bB = Color.blue(palette.ambientBottom)
+        val bottomOpaque = Color.argb(255, bR, bG, bB)
+        binding.viewStyle2Artwork75Fade.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(
+                Color.TRANSPARENT,
+                Color.TRANSPARENT,
+                Color.argb(90, bR, bG, bB),
+                Color.argb(215, bR, bG, bB),
+                bottomOpaque
+            )
+        )
+    }
+
+    private fun syncArtworkDisplayMode() {
+        when (currentArtworkStyle) {
+            ArtworkDisplayStyle.PHOTO_AMBIENT -> {
+                binding.style2Artwork75Stage.visibility = View.GONE
+                binding.cardStyle2Artwork.visibility = View.VISIBLE
+            }
+            ArtworkDisplayStyle.EXPANDED_75_FADE -> {
+                binding.style2Artwork75Stage.visibility = View.VISIBLE
+                binding.style2Artwork75Stage.alpha = when (subMode) {
+                    Style2SubMode.MAIN -> 1f
+                    Style2SubMode.LYRICS -> 0.14f
+                    Style2SubMode.QUEUE, Style2SubMode.SING -> 0.18f
+                }
+                binding.cardStyle2Artwork.visibility = View.INVISIBLE
+            }
+        }
+    }
+
+    private fun isInside70PercentTitleZone(localY: Float): Boolean {
+        val playerHeight = binding.playerStyleTwoContainer.height
+        val metaBottomInMain = binding.style2MetaRow.bottom.takeIf { it > 0 }?.toFloat()
+        val scrubberTopInMain = binding.style2ScrubberSection.top.takeIf { it > 0 }?.toFloat()
+        val percent70InMain = if (playerHeight > 0) {
+            (playerHeight * 0.70f - binding.style2MainStage.top).coerceAtLeast(0f)
+        } else {
+            0f
+        }
+        var maxLimit = maxOf(metaBottomInMain ?: 0f, percent70InMain)
+        if (scrubberTopInMain != null && scrubberTopInMain > 0f) {
+            maxLimit = minOf(maxLimit, scrubberTopInMain)
+        }
+        return PullDownGestureLogic.isInsideUpperZone(
+            localY = localY,
+            containerHeightPx = binding.style2MainStage.height,
+            maxFraction = 0.70f,
+            explicitMaxYPx = maxLimit.takeIf { it > 0f }
+        )
     }
 
     fun setOptionsMenuVisible(visible: Boolean, animate: Boolean = true) {
@@ -542,6 +659,11 @@ class PlayerStyle2Controller(
                     placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
                     error(R.drawable.artwork_vixy_placeholder_1796229770135)
                 }
+                binding.ivStyle2Artwork75.load(artUri) {
+                    crossfade(220)
+                    placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
+                    error(R.drawable.artwork_vixy_placeholder_1796229770135)
+                }
                 binding.ivStyle2SingArt.load(artUri) {
                     crossfade(180)
                     placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
@@ -551,6 +673,7 @@ class PlayerStyle2Controller(
             if (lastQueueNowArtKey != artKey) {
                 lastQueueNowArtKey = artKey
                 binding.ivStyle2QueueNowArt.load(track.parsedArtworkUri()) {
+                    size(128, 128)
                     crossfade(180)
                     placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
                     error(R.drawable.artwork_vixy_placeholder_1796229770135)
@@ -572,23 +695,38 @@ class PlayerStyle2Controller(
             binding.btnStyle2Favorite.setImageResource(R.drawable.ic_heart_outline)
             binding.btnStyle2Favorite.imageTintList = ColorStateList.valueOf(0x66FFFFFF)
             binding.btnStyle2Like.imageTintList = ColorStateList.valueOf(0x66FFFFFF)
+            if (lastArtworkKey != "__empty__") {
+                lastArtworkKey = "__empty__"
+                binding.ivStyle2Artwork.setImageResource(R.drawable.artwork_vixy_placeholder_1796229770135)
+                binding.ivStyle2Artwork75.setImageResource(R.drawable.artwork_vixy_placeholder_1796229770135)
+                binding.ivStyle2SingArt.setImageResource(R.drawable.artwork_vixy_placeholder_1796229770135)
+            }
         }
 
-        // Update upcoming queue rows (strictly tracks following current track)
+        // Update upcoming queue rows (strictly tracks following current track, memoized across 200ms ticks)
         val baseQueue = state.activeQueueTracks.ifEmpty { state.filteredTracks }
         val currentIdx = state.currentQueueIndex.takeIf { it in baseQueue.indices }
             ?: baseQueue.indexOfFirst { it.id == track?.id }
-        val upcomingRows = if (currentIdx >= 0 && currentIdx + 1 < baseQueue.size) {
-            (currentIdx + 1 until baseQueue.size).map { idx ->
-                Style2QueueRow(originalIndex = idx, track = baseQueue[idx])
+        val trackId = track?.id
+        if (lastSubmittedQueueSource !== baseQueue ||
+            lastSubmittedQueueIdx != currentIdx ||
+            lastSubmittedQueueTrackId != trackId
+        ) {
+            lastSubmittedQueueSource = baseQueue
+            lastSubmittedQueueIdx = currentIdx
+            lastSubmittedQueueTrackId = trackId
+            val upcomingRows = if (currentIdx >= 0 && currentIdx + 1 < baseQueue.size) {
+                (currentIdx + 1 until baseQueue.size).map { idx ->
+                    Style2QueueRow(originalIndex = idx, track = baseQueue[idx])
+                }
+            } else if (currentIdx < 0 && baseQueue.isNotEmpty()) {
+                baseQueue.mapIndexed { idx, item -> Style2QueueRow(originalIndex = idx, track = item) }
+            } else {
+                emptyList()
             }
-        } else if (currentIdx < 0 && baseQueue.isNotEmpty()) {
-            baseQueue.mapIndexed { idx, item -> Style2QueueRow(originalIndex = idx, track = item) }
-        } else {
-            emptyList()
+            queueAdapter.submitList(upcomingRows)
+            binding.tvStyle2QueueEmpty.visibility = if (upcomingRows.isEmpty()) View.VISIBLE else View.GONE
         }
-        queueAdapter.submitList(upcomingRows)
-        binding.tvStyle2QueueEmpty.visibility = if (upcomingRows.isEmpty()) View.VISIBLE else View.GONE
 
         if (isOptionsMenuVisible) {
             syncMenuDownloadAndTimerLabels()
