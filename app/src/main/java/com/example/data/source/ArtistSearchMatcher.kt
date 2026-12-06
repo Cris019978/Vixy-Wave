@@ -198,9 +198,30 @@ object ArtistSearchMatcher {
         remoteSongs: List<Track>,
         remoteCollections: List<RemoteMusicCollection> = emptyList(),
         remoteArtists: List<RemoteArtistResult> = emptyList()
-    ): ArtistProfileShortcut? {
+    ): ArtistProfileShortcut? = resolveMatchingArtists(
+        query = query,
+        localTracks = localTracks,
+        remoteSongs = remoteSongs,
+        remoteCollections = remoteCollections,
+        remoteArtists = remoteArtists,
+        maxResults = 1
+    ).firstOrNull()
+
+    /**
+     * Resolves multiple related matching artists ordered descending by fuzzy/partial relevance
+     * and local/online catalog richness (supports lowercase/uppercase, accents, 1st/2nd/3rd word
+     * fragments, and bounded typos).
+     */
+    fun resolveMatchingArtists(
+        query: String,
+        localTracks: List<Track>,
+        remoteSongs: List<Track>,
+        remoteCollections: List<RemoteMusicCollection> = emptyList(),
+        remoteArtists: List<RemoteArtistResult> = emptyList(),
+        maxResults: Int = 6
+    ): List<ArtistProfileShortcut> {
         val normQuery = normalize(query)
-        if (normQuery.length < 2) return null
+        if (normQuery.length < 2 || maxResults <= 0) return emptyList()
 
         val candidates = LinkedHashMap<String, MutableCandidate>()
 
@@ -213,11 +234,13 @@ object ArtistSearchMatcher {
             }
         }
 
-        // 1. Explicit remote artists returned by InnerTube/YouTube Music
-        for (artist in remoteArtists) {
-            val entry = getOrCreate(artist.name) ?: continue
+        // 1. Explicit remote artists returned by InnerTube/YouTube Music (preserve API order bonus later)
+        val remoteOrderBonus = HashMap<String, Int>()
+        remoteArtists.forEachIndexed { idx, artist ->
+            val entry = getOrCreate(artist.name) ?: return@forEachIndexed
             entry.hasOnline = true
             entry.explicitRemoteArtist = true
+            remoteOrderBonus.putIfAbsent(entry.normalizedKey, (24 - idx * 4).coerceAtLeast(0))
             if (entry.browseId.isNullOrBlank() && !artist.browseId.isNullOrBlank()) {
                 entry.browseId = artist.browseId
             }
@@ -276,68 +299,85 @@ object ArtistSearchMatcher {
             }
         }
 
-        var bestCandidate: MutableCandidate? = null
-        var bestTotalRank = Int.MIN_VALUE
-        var bestMatchScore = 0
-
-        for (candidate in candidates.values) {
+        val scored = candidates.values.mapNotNull { candidate ->
             val matchScore = scoreArtistMatch(query, candidate.displayName)
-            if (matchScore < 380) continue
+            if (matchScore < 380) return@mapNotNull null
 
             val richnessBonus =
                 (if (candidate.explicitRemoteArtist) 55 else 0) +
                     (if (!candidate.browseId.isNullOrBlank()) 30 else 0) +
                     (if (candidate.hasLocal) 20 else 0) +
+                    (remoteOrderBonus[candidate.normalizedKey] ?: 0) +
                     min(40, (candidate.onlineTrackCount + candidate.localTrackCount) * 6)
 
             val totalRank = matchScore + richnessBonus
-            if (totalRank > bestTotalRank) {
-                bestTotalRank = totalRank
-                bestMatchScore = matchScore
-                bestCandidate = candidate
+            Triple(candidate, totalRank, matchScore)
+        }
+
+        return scored
+            .sortedWith(
+                compareByDescending<Triple<MutableCandidate, Int, Int>> { it.second }
+                    .thenByDescending { it.third }
+                    .thenBy { it.first.displayName.lowercase(Locale.ROOT) }
+            )
+            .take(maxResults)
+            .map { (candidate, _, matchScore) ->
+                val origin = when {
+                    candidate.hasLocal && candidate.hasOnline -> ArtistOriginKind.HYBRID
+                    candidate.hasLocal -> ArtistOriginKind.LOCAL
+                    else -> ArtistOriginKind.ONLINE
+                }
+                ArtistProfileShortcut(
+                    name = candidate.displayName,
+                    browseId = candidate.browseId,
+                    artworkUri = candidate.artworkUri,
+                    origin = origin,
+                    subtitle = origin.labelEs,
+                    matchScore = matchScore
+                )
             }
-        }
-
-        val winner = bestCandidate ?: return null
-        val origin = when {
-            winner.hasLocal && winner.hasOnline -> ArtistOriginKind.HYBRID
-            winner.hasLocal -> ArtistOriginKind.LOCAL
-            else -> ArtistOriginKind.ONLINE
-        }
-
-        return ArtistProfileShortcut(
-            name = winner.displayName,
-            browseId = winner.browseId,
-            artworkUri = winner.artworkUri,
-            origin = origin,
-            subtitle = origin.labelEs,
-            matchScore = bestMatchScore
-        )
     }
 
     /**
      * Re-orders songs so tracks matching [matchedArtistName] (or fuzzy query artist) appear first,
-     * keeping relative search order inside each group ("búsqueda cercana" right under the artist card).
+     * keeping relative search order inside each group ("búsqueda cercana" right under the artist cards).
      */
     fun prioritizeSongsForArtist(
         songs: List<Track>,
         matchedArtistName: String,
         query: String = matchedArtistName
+    ): List<Track> = prioritizeSongsForArtists(
+        songs = songs,
+        matchedArtistNames = listOf(matchedArtistName),
+        query = query
+    )
+
+    fun prioritizeSongsForArtists(
+        songs: List<Track>,
+        matchedArtistNames: List<String>,
+        query: String
     ): List<Track> {
         if (songs.isEmpty()) return songs
-        val normMatched = normalize(matchedArtistName)
-        if (normMatched.isBlank()) return songs
+        val cleanArtists = matchedArtistNames
+            .map { it to normalize(it) }
+            .filter { it.second.isNotBlank() }
+        if (cleanArtists.isEmpty()) return songs
 
         val scored = songs.mapIndexed { index, track ->
-            val artistScore = when {
-                isSameArtist(track.artist, matchedArtistName) -> 1000
-                normalize(track.artist).contains(normMatched) -> 880
-                scoreArtistMatch(matchedArtistName, track.artist) >= 520 -> 780
-                scoreArtistMatch(query, track.artist) >= 520 -> 700
-                normalize(track.title).contains(normMatched) -> 420
-                else -> 0
+            var bestScore = 0
+            cleanArtists.forEachIndexed { artistRank, (artistName, normMatched) ->
+                val rankPenalty = (artistRank * 18).coerceAtMost(120)
+                val candidateScore = when {
+                    isSameArtist(track.artist, artistName) -> 1000 - rankPenalty
+                    normalize(track.artist).contains(normMatched) -> 880 - rankPenalty
+                    scoreArtistMatch(artistName, track.artist) >= 520 -> 780 - rankPenalty
+                    scoreArtistMatch(query, track.artist) >= 520 -> 660 - rankPenalty
+                    normalize(track.title).contains(normMatched) -> 420 - rankPenalty
+                    else -> 0
+                }
+                if (candidateScore > bestScore) bestScore = candidateScore
             }
-            Triple(track, artistScore, index)
+            Triple(track, bestScore, index)
         }
 
         return scored

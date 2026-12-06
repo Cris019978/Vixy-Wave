@@ -585,12 +585,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             )
             _searchState.value = when (result) {
                 is RemoteLoadState.Success -> {
+                    val matchedNames = current.data.artistShortcuts
+                        .map { it.name }
+                        .ifEmpty { listOfNotNull(current.data.artistShortcut?.name) }
                     val mergedSongs = (current.data.items + result.data.items)
                         .distinctBy { it.id }
                         .let { songs ->
-                            val shortcutName = current.data.artistShortcut?.name
-                            if (!shortcutName.isNullOrBlank()) {
-                                ArtistSearchMatcher.prioritizeSongsForArtist(songs, shortcutName, current.data.query)
+                            if (matchedNames.isNotEmpty()) {
+                                ArtistSearchMatcher.prioritizeSongsForArtists(songs, matchedNames, current.data.query)
                             } else {
                                 songs
                             }

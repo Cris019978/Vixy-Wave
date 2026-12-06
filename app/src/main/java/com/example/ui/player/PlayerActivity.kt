@@ -54,6 +54,7 @@ import com.example.data.model.RemoteSearchFilter
 import com.example.data.model.SearchResultPage
 import com.example.data.model.Track
 import com.example.data.model.UserPlaylist
+import com.example.data.source.ArtistSearchMatcher
 import com.example.data.source.TrackMetadataInspector
 import com.example.data.source.YoutubeOpenSourceProvider
 import com.example.databinding.ActivityPlayerBinding
@@ -148,7 +149,6 @@ class PlayerActivity : AppCompatActivity() {
     private var currentHomeTab: Int = 0
     private var activeSubScreen: WireframeSubScreen = WireframeSubScreen.NONE
     private var artistReturnSubScreen: WireframeSubScreen = WireframeSubScreen.NONE
-    private var currentArtistShortcut: com.example.data.model.ArtistProfileShortcut? = null
     private var libraryFilterMode: LibraryFilterMode = LibraryFilterMode.SONGS
     private var isLyricsVisible: Boolean = false
     private var lastLyricsTrackId: String? = null
@@ -650,18 +650,6 @@ class PlayerActivity : AppCompatActivity() {
             }
             viewModel.setSearchFilter(filter)
         }
-        val openShortcutProfile = {
-            currentArtistShortcut?.let { shortcut ->
-                openArtistProfileScreen(
-                    artistName = shortcut.name,
-                    browseId = shortcut.browseId,
-                    artworkUri = shortcut.artworkUri
-                )
-            }
-            Unit
-        }
-        searchUi.cardSearchArtistShortcut.setOnClickListener { openShortcutProfile() }
-        searchUi.btnSearchGoToProfile.setOnClickListener { openShortcutProfile() }
 
         // Sub-Screen: Perfil de Artista controls
         artistProfileUi.btnArtistProfileBack.setOnClickListener { closeSubScreen() }
@@ -876,7 +864,8 @@ class PlayerActivity : AppCompatActivity() {
             onOpenAudioEffects = { startEq -> showAudioEffectsSheet(startOnEqualizer = startEq) },
             onToggleDownloadTrack = { track -> viewModel.toggleDownloadOrRemoveTrack(track) },
             onOverlayVisibilityChanged = { updateBackCallbackState() },
-            onOpenSongInfo = { showSongInfoSheet() }
+            onOpenSongInfo = { showSongInfoSheet() },
+            onOpenArtistProfile = { track -> openArtistProfileFromPlayer(track) }
         )
         style2Controller.setArtworkDisplayStyle(viewModel.uiState.value.theme.artworkStyle)
         style2Controller.applyAmbientPalette(currentAmbientPalette)
@@ -926,6 +915,12 @@ class PlayerActivity : AppCompatActivity() {
         binding.btnLyricsToggle.setOnClickListener { setLyricsOverlayVisible(!isLyricsVisible) }
         binding.btnCloseLyrics.setOnClickListener { setLyricsOverlayVisible(false) }
         binding.btnAudioEffects.setOnClickListener { showAudioEffectsSheet() }
+        binding.tvTrackArtist.setOnClickListener {
+            viewModel.uiState.value.currentTrack?.let(::openArtistProfileFromPlayer)
+        }
+        binding.tvLyricsHeaderArtist.setOnClickListener {
+            viewModel.uiState.value.currentTrack?.let(::openArtistProfileFromPlayer)
+        }
 
         binding.btnPlayPause.setOnClickListener { viewModel.togglePlayPause() }
         binding.btnNext.setOnClickListener { viewModel.skipNext() }
@@ -966,6 +961,28 @@ class PlayerActivity : AppCompatActivity() {
         if (clamped == 3) {
             updateCacheUsageLabel()
         }
+    }
+
+    private fun openArtistProfileFromPlayer(track: Track) {
+        val cleanArtist = ArtistSearchMatcher.cleanArtistDisplayName(track.artist)
+        val normArtist = ArtistSearchMatcher.normalize(cleanArtist)
+        if (cleanArtist.isBlank() ||
+            normArtist in setOf("unknown artist", "artista desconocido", "vixy")
+        ) {
+            return
+        }
+        if (::style2Controller.isInitialized) {
+            style2Controller.resetSubModes()
+        }
+        if (isLyricsVisible) {
+            setLyricsOverlayVisible(false)
+        }
+        viewModel.collapsePlayer()
+        openArtistProfileScreen(
+            artistName = cleanArtist,
+            browseId = null,
+            artworkUri = track.artworkUri
+        )
     }
 
     private fun openArtistProfileScreen(
@@ -1742,17 +1759,7 @@ class PlayerActivity : AppCompatActivity() {
             chip.chipStrokeWidth = strokePx
         }
 
-        // Direct Search Artist Shortcut & Artist Profile Screen theming
-        searchUi.cardSearchArtistShortcut.background =
-            makeRoundedRectDrawable(palette.elevatedSurface, palette.hairline, 18f)
-        searchUi.tvSearchArtistName.setTextColor(palette.textPrimary)
-        searchUi.tvSearchArtistMeta.setTextColor(palette.textSecondary)
-        searchUi.tvSearchNearbyHeader.setTextColor(palette.textSecondary)
-        searchUi.btnSearchGoToProfile.backgroundTintList = ColorStateList.valueOf(palette.cardElevated)
-        searchUi.btnSearchGoToProfile.setTextColor(palette.textPrimary)
-        searchUi.btnSearchGoToProfile.strokeColor = ColorStateList.valueOf(palette.hairline)
-        searchUi.btnSearchGoToProfile.strokeWidth = max(1, (1f * resources.displayMetrics.density).toInt())
-
+        // Artist Profile Screen theming
         val topRadiusPx = 28f * resources.displayMetrics.density
         artistProfileUi.artistProfileSurface.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
@@ -2311,9 +2318,6 @@ class PlayerActivity : AppCompatActivity() {
         syncSearchPanelsVisibility()
         when (searchState) {
             RemoteLoadState.Idle -> {
-                currentArtistShortcut = null
-                searchUi.cardSearchArtistShortcut.visibility = View.GONE
-                searchUi.tvSearchNearbyHeader.visibility = View.GONE
                 searchUi.rvInlineSearchResults.visibility = View.GONE
                 searchUi.inlineSearchLoadingContainer.visibility = View.GONE
                 searchUi.inlineSearchMorphingLoader.setLoading(false)
@@ -2327,9 +2331,6 @@ class PlayerActivity : AppCompatActivity() {
                 searchUi.inlineSearchLoadingContainer.visibility = View.VISIBLE
                 searchUi.inlineSearchMorphingLoader.setLoading(true)
                 if (!searchState.isPagination) {
-                    currentArtistShortcut = null
-                    searchUi.cardSearchArtistShortcut.visibility = View.GONE
-                    searchUi.tvSearchNearbyHeader.visibility = View.GONE
                     searchUi.rvInlineSearchResults.visibility = View.GONE
                     searchUi.btnInlineSearchLoadMore.visibility = View.GONE
                 }
@@ -2339,36 +2340,14 @@ class PlayerActivity : AppCompatActivity() {
                 searchUi.inlineSearchMorphingLoader.setLoading(false)
                 searchUi.inlineSearchStatusContainer.visibility = View.GONE
 
-                val shortcut = searchState.data.artistShortcut
-                currentArtistShortcut = shortcut
-                if (shortcut != null) {
-                    searchUi.cardSearchArtistShortcut.visibility = View.VISIBLE
-                    searchUi.tvSearchArtistName.text = shortcut.name
-                    searchUi.tvSearchArtistMeta.text = shortcut.subtitle
-                    val fallbackArt = shortcut.artworkUri
-                        ?: searchState.data.items.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri
-                    searchUi.ivSearchArtistAvatar.load(fallbackArt?.toUri()) {
-                        size(144, 144)
-                        crossfade(180)
-                        placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
-                        error(R.drawable.artwork_vixy_placeholder_1796229770135)
-                    }
-                } else {
-                    searchUi.cardSearchArtistShortcut.visibility = View.GONE
-                }
-
-                val activeFilter = if (searchUi.chipSearchArtists.isChecked) {
-                    RemoteSearchFilter.ARTISTS
-                } else {
-                    RemoteSearchFilter.ALL
+                val activeFilter = when (searchUi.chipGroupSearchFilter.checkedChipId) {
+                    R.id.chipSearchSongs -> RemoteSearchFilter.SONGS
+                    R.id.chipSearchAlbums -> RemoteSearchFilter.ALBUMS
+                    R.id.chipSearchArtists -> RemoteSearchFilter.ARTISTS
+                    R.id.chipSearchPlaylists -> RemoteSearchFilter.PLAYLISTS
+                    else -> RemoteSearchFilter.ALL
                 }
                 val displayItems = searchState.data.toCatalogItems(activeFilter)
-                searchUi.tvSearchNearbyHeader.visibility =
-                    if (shortcut != null && displayItems.isNotEmpty() && activeFilter != RemoteSearchFilter.ARTISTS) {
-                        View.VISIBLE
-                    } else {
-                        View.GONE
-                    }
 
                 searchUi.rvInlineSearchResults.visibility =
                     if (displayItems.isNotEmpty()) View.VISIBLE else View.GONE
@@ -2377,9 +2356,6 @@ class PlayerActivity : AppCompatActivity() {
                     if (searchState.data.hasMore) View.VISIBLE else View.GONE
             }
             is RemoteLoadState.Empty -> {
-                currentArtistShortcut = null
-                searchUi.cardSearchArtistShortcut.visibility = View.GONE
-                searchUi.tvSearchNearbyHeader.visibility = View.GONE
                 searchUi.rvInlineSearchResults.visibility = View.GONE
                 searchUi.inlineSearchLoadingContainer.visibility = View.GONE
                 searchUi.inlineSearchMorphingLoader.setLoading(false)
@@ -2389,9 +2365,6 @@ class PlayerActivity : AppCompatActivity() {
                 searchUi.btnInlineSearchLoadMore.visibility = View.GONE
             }
             is RemoteLoadState.Error -> {
-                currentArtistShortcut = null
-                searchUi.cardSearchArtistShortcut.visibility = View.GONE
-                searchUi.tvSearchNearbyHeader.visibility = View.GONE
                 searchUi.rvInlineSearchResults.visibility = View.GONE
                 searchUi.inlineSearchLoadingContainer.visibility = View.GONE
                 searchUi.inlineSearchMorphingLoader.setLoading(false)

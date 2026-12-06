@@ -242,12 +242,18 @@
 
                 <TextView
                     android:id="@+id/tvStyle2Artist"
-                    android:layout_width="match_parent"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:clickable="true"
                     android:ellipsize="end"
+                    android:focusable="true"
                     android:fontFamily="@font/space_grotesk"
+                    android:gravity="center_vertical"
                     android:maxLines="1"
+                    android:minHeight="36dp"
+                    android:paddingEnd="8dp"
+                    android:paddingVertical="4dp"
                     android:text="@string/empty_track_artist"
                     android:textColor="#BDFFFFFF"
                     android:textSize="15sp" />
@@ -720,11 +726,15 @@
 
                 <TextView
                     android:id="@+id/tvStyle2SingArtist"
-                    android:layout_width="match_parent"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:background="?attr/selectableItemBackground"
+                    android:clickable="true"
                     android:ellipsize="end"
+                    android:focusable="true"
                     android:fontFamily="@font/space_grotesk"
                     android:maxLines="1"
+                    android:paddingVertical="2dp"
                     android:textColor="#BDFFFFFF"
                     android:textSize="12.5sp"
                     tools:text="Dimension Latina" />
@@ -959,12 +969,16 @@
 
                 <TextView
                     android:id="@+id/tvStyle2QueueNowArtist"
-                    android:layout_width="match_parent"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:clickable="true"
                     android:ellipsize="end"
+                    android:focusable="true"
                     android:fontFamily="@font/space_grotesk"
                     android:maxLines="1"
+                    android:paddingVertical="2dp"
                     android:textColor="#B8FFFFFF"
                     android:textSize="13sp"
                     tools:text="Dimension Latina" />

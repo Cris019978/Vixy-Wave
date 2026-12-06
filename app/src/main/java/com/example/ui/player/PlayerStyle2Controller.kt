@@ -70,7 +70,8 @@ class PlayerStyle2Controller(
     private val onOpenAudioEffects: (startOnEqualizer: Boolean) -> Unit,
     private val onToggleDownloadTrack: (Track) -> Unit,
     private val onOverlayVisibilityChanged: () -> Unit,
-    private val onOpenSongInfo: () -> Unit = {}
+    private val onOpenSongInfo: () -> Unit = {},
+    private val onOpenArtistProfile: (Track) -> Unit = {}
 ) {
 
     private val context = binding.root.context
@@ -262,6 +263,15 @@ class PlayerStyle2Controller(
         binding.btnStyle2Dislike.setOnClickListener { onDislikeCurrent() }
         binding.btnStyle2AddQueue.setOnClickListener {
             currentTrackRef?.let(onAddToQueue)
+        }
+        binding.tvStyle2Artist.setOnClickListener {
+            currentTrackRef?.let(onOpenArtistProfile)
+        }
+        binding.tvStyle2SingArtist.setOnClickListener {
+            currentTrackRef?.let(onOpenArtistProfile)
+        }
+        binding.tvStyle2QueueNowArtist.setOnClickListener {
+            currentTrackRef?.let(onOpenArtistProfile)
         }
 
         // Scrubber

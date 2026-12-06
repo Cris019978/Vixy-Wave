@@ -152,11 +152,20 @@ data class RemoteMusicCollection(
     val providerId: String
 )
 
+enum class SearchSectionKind {
+    RELATED_ARTISTS,
+    NEARBY_SONGS
+}
+
 /**
- * Unified catalog item for presenting songs, artists, albums, and playlists in search results.
+ * Unified catalog item for presenting section headers, songs, artists, albums, and playlists in search results.
  */
 sealed interface CatalogSearchItem {
     val stableId: String
+
+    data class SectionHeader(val kind: SearchSectionKind) : CatalogSearchItem {
+        override val stableId: String get() = "hdr_${kind.name}"
+    }
 
     data class Song(val track: Track) : CatalogSearchItem {
         override val stableId: String get() = "song_${track.id}"
@@ -207,19 +216,61 @@ data class SearchResultPage(
     val providerId: String,
     val collections: List<RemoteMusicCollection> = emptyList(),
     val artists: List<RemoteArtistResult> = emptyList(),
-    val artistShortcut: ArtistProfileShortcut? = null
+    val artistShortcut: ArtistProfileShortcut? = null,
+    val artistShortcuts: List<ArtistProfileShortcut> = listOfNotNull(artistShortcut)
 ) {
     val hasMore: Boolean get() = !nextPageToken.isNullOrBlank()
 
-    fun toCatalogItems(filter: RemoteSearchFilter = RemoteSearchFilter.ALL): List<CatalogSearchItem> =
-        if (filter == RemoteSearchFilter.ARTISTS) {
-            artists.map(CatalogSearchItem::Artist) +
+    fun toCatalogItems(filter: RemoteSearchFilter = RemoteSearchFilter.ALL): List<CatalogSearchItem> {
+        val fallbackArt = items.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri
+        val effectiveShortcuts = artistShortcuts.ifEmpty { listOfNotNull(artistShortcut) }
+        val shortcutItems = effectiveShortcuts.map { shortcut ->
+            val cleanKey = shortcut.name.lowercase().replace(Regex("[^a-z0-9]+"), "_")
+            CatalogSearchItem.Artist(
+                RemoteArtistResult(
+                    id = "shortcut_${cleanKey}_${shortcut.browseId ?: "local"}",
+                    name = shortcut.name,
+                    subtitle = shortcut.subtitle,
+                    browseId = shortcut.browseId,
+                    artworkUri = shortcut.artworkUri ?: fallbackArt,
+                    providerId = if (shortcut.origin == ArtistOriginKind.LOCAL) "local_mediastore" else providerId
+                )
+            )
+        }
+        val seenArtistNames = effectiveShortcuts
+            .map { it.name.trim().lowercase() }
+            .toMutableSet()
+        val extraRemoteArtists = artists
+            .filter { artist ->
+                val norm = artist.name.trim().lowercase()
+                norm.isNotBlank() && seenArtistNames.add(norm)
+            }
+            .map(CatalogSearchItem::Artist)
+
+        val orderedArtists = (shortcutItems + extraRemoteArtists).let { list ->
+            if (filter == RemoteSearchFilter.ALL) list.take(6) else list
+        }
+
+        return if (filter == RemoteSearchFilter.ARTISTS) {
+            orderedArtists +
                 items.map(CatalogSearchItem::Song) +
                 collections.map(CatalogSearchItem::Collection)
         } else {
-            items.map(CatalogSearchItem::Song) +
-                collections.map(CatalogSearchItem::Collection)
+            val out = mutableListOf<CatalogSearchItem>()
+            if (orderedArtists.isNotEmpty()) {
+                out += CatalogSearchItem.SectionHeader(SearchSectionKind.RELATED_ARTISTS)
+                out += orderedArtists
+            }
+            if (items.isNotEmpty()) {
+                if (orderedArtists.isNotEmpty()) {
+                    out += CatalogSearchItem.SectionHeader(SearchSectionKind.NEARBY_SONGS)
+                }
+                out += items.map(CatalogSearchItem::Song)
+            }
+            out += collections.map(CatalogSearchItem::Collection)
+            out
         }
+    }
 }
 
 /**

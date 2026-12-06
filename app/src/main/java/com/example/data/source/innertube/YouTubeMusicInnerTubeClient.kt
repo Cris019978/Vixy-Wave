@@ -89,13 +89,44 @@ class YouTubeMusicInnerTubeClient(
             continuation = continuationToken
         )
 
-        val responseBody = runCatching {
-            withRetry(maxAttempts = 2) {
-                postYouTubeMusic(
-                    endpoint = "search",
-                    bodyJson = json.encodeToString(requestPayload)
-                )
+        val (responseBody, parallelArtistShelf) = kotlinx.coroutines.coroutineScope {
+            val mainCall = async {
+                runCatching {
+                    withRetry(maxAttempts = 2) {
+                        postYouTubeMusic(
+                            endpoint = "search",
+                            bodyJson = json.encodeToString(requestPayload)
+                        )
+                    }
+                }
             }
+            val artistsCall = if (filter == RemoteSearchFilter.ALL &&
+                continuationToken.isNullOrBlank() &&
+                trimmed.length >= 2
+            ) {
+                async {
+                    val artistPayload = InnerTubeSearchRequest(
+                        context = webRemixContext(),
+                        query = trimmed,
+                        params = SEARCH_PARAM_ARTISTS,
+                        continuation = null
+                    )
+                    runCatching {
+                        val artistBody = postYouTubeMusic(
+                            endpoint = "search",
+                            bodyJson = json.encodeToString(artistPayload)
+                        )
+                        parseMusicSearchCatalog(
+                            jsonText = artistBody,
+                            query = trimmed,
+                            filter = RemoteSearchFilter.ARTISTS
+                        ).artists
+                    }.getOrDefault(emptyList())
+                }
+            } else {
+                null
+            }
+            mainCall.await() to (artistsCall?.await() ?: emptyList())
         }
 
         responseBody.onSuccess { body ->
@@ -104,12 +135,17 @@ class YouTubeMusicInnerTubeClient(
                 query = trimmed,
                 filter = filter
             )
+            val mergedArtists = (parsed.artists + parallelArtistShelf)
+                .distinctBy {
+                    it.browseId?.takeIf(String::isNotBlank)
+                        ?: com.example.data.source.ArtistSearchMatcher.normalize(it.name)
+                }
             if (parsed.songs.isNotEmpty() ||
                 parsed.collections.isNotEmpty() ||
-                parsed.artists.isNotEmpty() ||
+                mergedArtists.isNotEmpty() ||
                 !continuationToken.isNullOrBlank()
             ) {
-                return@withContext parsed
+                return@withContext parsed.copy(artists = mergedArtists)
             }
         }
 

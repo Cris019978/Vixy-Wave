@@ -1209,6 +1209,57 @@ class ExampleUnitTest {
             query = "dragons"
         )
         assertEquals("yt_thunder", prioritized.first().id)
+
+        // Multiple related artists resolved in relevance order (e.g. "los" or "imagine")
+        val moreLocal = localTracks + listOf(
+            Track(
+                id = "loc_bunkers",
+                title = "Bailando Solo",
+                artist = "Los Bunkers",
+                album = "La Velocidad",
+                durationMs = 240_000L,
+                uri = "content://media/external/audio/media/99",
+                sourceType = AudioSourceType.LOCAL
+            ),
+            Track(
+                id = "loc_decadentes",
+                title = "La Guitarra",
+                artist = "Los Auténticos Decadentes",
+                album = "Mi Vida Loca",
+                durationMs = 210_000L,
+                uri = "content://media/external/audio/media/100",
+                sourceType = AudioSourceType.LOCAL
+            )
+        )
+        val multiArtists = matcher.resolveMatchingArtists(
+            query = "los",
+            localTracks = moreLocal,
+            remoteSongs = emptyList(),
+            remoteArtists = listOf(
+                com.example.data.model.RemoteArtistResult(
+                    id = "art_angeles",
+                    name = "Los Ángeles Azules",
+                    browseId = "UCangeles123",
+                    providerId = "yt_innertube"
+                )
+            )
+        )
+        assertEquals(3, multiArtists.size)
+        assertEquals("Los Ángeles Azules", multiArtists.first().name)
+        assertTrue(multiArtists.map { it.name }.containsAll(listOf("Los Bunkers", "Los Auténticos Decadentes")))
+
+        val page = com.example.data.model.SearchResultPage(
+            query = "los",
+            items = listOf(moreLocal[1]),
+            providerId = "yt_innertube",
+            artistShortcut = multiArtists.firstOrNull(),
+            artistShortcuts = multiArtists
+        )
+        val catalogItems = page.toCatalogItems(RemoteSearchFilter.ALL)
+        assertTrue(catalogItems.first() is com.example.data.model.CatalogSearchItem.SectionHeader)
+        val artistItems = catalogItems.filterIsInstance<com.example.data.model.CatalogSearchItem.Artist>()
+        assertEquals(3, artistItems.size)
+        assertEquals("Los Ángeles Azules", artistItems.first().artist.name)
     }
 
     @Test

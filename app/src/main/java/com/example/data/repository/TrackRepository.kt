@@ -605,23 +605,27 @@ class TrackRepository(
                 track.copy(isCachedOffline = isTrackCached(track.id, track.uri))
             }
 
-            val shortcut = if (pageToken == null) {
-                ArtistSearchMatcher.resolveBestArtistShortcut(
+            val shortcuts = if (pageToken == null &&
+                (filter == RemoteSearchFilter.ALL || filter == RemoteSearchFilter.ARTISTS)
+            ) {
+                ArtistSearchMatcher.resolveMatchingArtists(
                     query = trimmed,
                     localTracks = offlinePool,
                     remoteSongs = hydratedSongs,
                     remoteCollections = catalog.collections,
-                    remoteArtists = catalog.artists
+                    remoteArtists = catalog.artists,
+                    maxResults = 6
                 )
             } else {
-                null
+                emptyList()
             }
+            val shortcutNames = shortcuts.map { it.name }
 
             val localMatchesForQuery = if (pageToken == null &&
                 (filter == RemoteSearchFilter.ALL || filter == RemoteSearchFilter.SONGS)
             ) {
                 offlinePool.filter { track ->
-                    (shortcut != null && ArtistSearchMatcher.isSameArtist(track.artist, shortcut.name)) ||
+                    shortcutNames.any { name -> ArtistSearchMatcher.isSameArtist(track.artist, name) } ||
                         ArtistSearchMatcher.scoreArtistMatch(trimmed, track.artist) >= 480 ||
                         ArtistSearchMatcher.normalize(track.title).contains(ArtistSearchMatcher.normalize(trimmed))
                 }
@@ -632,8 +636,8 @@ class TrackRepository(
             val mergedSongs = (localMatchesForQuery + hydratedSongs)
                 .distinctBy { it.id }
                 .let { list ->
-                    if (shortcut != null) {
-                        ArtistSearchMatcher.prioritizeSongsForArtist(list, shortcut.name, trimmed)
+                    if (shortcutNames.isNotEmpty()) {
+                        ArtistSearchMatcher.prioritizeSongsForArtists(list, shortcutNames, trimmed)
                     } else {
                         list
                     }
@@ -644,7 +648,7 @@ class TrackRepository(
             if (mergedSongs.isEmpty() &&
                 catalog.collections.isEmpty() &&
                 rankedArtists.isEmpty() &&
-                shortcut == null &&
+                shortcuts.isEmpty() &&
                 pageToken == null
             ) {
                 RemoteLoadState.Empty(trimmed)
@@ -657,7 +661,8 @@ class TrackRepository(
                         providerId = catalog.providerId,
                         collections = catalog.collections,
                         artists = rankedArtists,
-                        artistShortcut = shortcut
+                        artistShortcut = shortcuts.firstOrNull(),
+                        artistShortcuts = shortcuts
                     )
                 )
             }
@@ -688,19 +693,28 @@ class TrackRepository(
         offlinePool: List<Track>
     ): RemoteLoadState<SearchResultPage> {
         val normQuery = ArtistSearchMatcher.normalize(query)
-        val shortcut = ArtistSearchMatcher.resolveBestArtistShortcut(
-            query = query,
-            localTracks = offlinePool,
-            remoteSongs = emptyList()
-        )
+        val shortcuts = if (filter == RemoteSearchFilter.ALL || filter == RemoteSearchFilter.ARTISTS) {
+            ArtistSearchMatcher.resolveMatchingArtists(
+                query = query,
+                localTracks = offlinePool,
+                remoteSongs = emptyList(),
+                maxResults = 6
+            )
+        } else {
+            emptyList()
+        }
+        val shortcutNames = shortcuts.map { it.name }
         val matchingTracks = offlinePool.filter { track ->
-            (shortcut != null && ArtistSearchMatcher.isSameArtist(track.artist, shortcut.name)) ||
+            shortcutNames.any { name -> ArtistSearchMatcher.isSameArtist(track.artist, name) } ||
                 ArtistSearchMatcher.scoreArtistMatch(query, track.artist) >= 420 ||
                 ArtistSearchMatcher.normalize(track.title).contains(normQuery) ||
                 ArtistSearchMatcher.normalize(track.album).contains(normQuery)
         }.let { list ->
-            if (shortcut != null) ArtistSearchMatcher.prioritizeSongsForArtist(list, shortcut.name, query)
-            else list
+            if (shortcutNames.isNotEmpty()) {
+                ArtistSearchMatcher.prioritizeSongsForArtists(list, shortcutNames, query)
+            } else {
+                list
+            }
         }
 
         val finalTracks = if (filter == RemoteSearchFilter.ALBUMS || filter == RemoteSearchFilter.PLAYLISTS) {
@@ -709,7 +723,7 @@ class TrackRepository(
             matchingTracks
         }
 
-        return if (finalTracks.isEmpty() && shortcut == null) {
+        return if (finalTracks.isEmpty() && shortcuts.isEmpty()) {
             RemoteLoadState.Empty(query)
         } else {
             RemoteLoadState.Success(
@@ -720,7 +734,8 @@ class TrackRepository(
                     providerId = "local_mediastore",
                     collections = emptyList(),
                     artists = emptyList(),
-                    artistShortcut = shortcut
+                    artistShortcut = shortcuts.firstOrNull(),
+                    artistShortcuts = shortcuts
                 )
             )
         }
