@@ -24,6 +24,7 @@ import com.example.theme.ProgressVisualStyle
 import com.example.theme.VeyraAccent
 import com.example.theme.VeyraDisplayMode
 import com.example.theme.VeyraSurfaceMode
+import com.example.theme.VeyraThemeMode
 import com.example.theme.VeyraThemeState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +60,22 @@ data class CollectionDetailState(
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val userPlaylistId: String? = null
+)
+
+enum class VixyNotificationKind {
+    PLAYBACK,
+    DOWNLOAD_COMPLETE,
+    LIBRARY_SCAN,
+    PLAYLIST_CREATED
+}
+
+data class VixyNotificationItem(
+    val id: String,
+    val title: String,
+    val message: String,
+    val timestampMs: Long,
+    val kind: VixyNotificationKind,
+    val trackId: String? = null
 )
 
 sealed interface LyricsLoadState {
@@ -148,6 +165,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
+    private val _notifications = MutableStateFlow<List<VixyNotificationItem>>(emptyList())
+    val notifications: StateFlow<List<VixyNotificationItem>> = _notifications.asStateFlow()
+
+    val recentSearches: StateFlow<List<String>> = themePrefs.recentSearches
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000L),
+            initialValue = emptyList()
+        )
+
     private var initialQueueSeeded = false
     private var downloadJob: Job? = null
     private var searchJob: Job? = null
@@ -158,6 +185,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var sleepTimerJob: Job? = null
     private var lastSearchQuery: String = ""
     private var lastRecordedPlayTrackId: String? = null
+    private var lastNotifiedPausedTrackId: String? = null
 
     val userPlaylists: StateFlow<List<UserPlaylist>> = trackRepository.observeUserPlaylists()
         .stateIn(
@@ -333,12 +361,47 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 val mediaId = snapshot.currentMediaId
                 if (shouldRecordPlay(snapshot, lastRecordedPlayTrackId) && !mediaId.isNullOrBlank()) {
                     lastRecordedPlayTrackId = mediaId
+                    lastNotifiedPausedTrackId = null
                     trackRepository.recordTrackPlay(mediaId)
+                } else if (!snapshot.isPlaying && !mediaId.isNullOrBlank() && snapshot.positionMs > 0L) {
+                    if (lastNotifiedPausedTrackId != mediaId) {
+                        lastNotifiedPausedTrackId = mediaId
+                        val currentTitle = uiState.value.currentTrack?.title ?: "Tu música se detuvo."
+                        pushNotification(
+                            id = "playback_paused_$mediaId",
+                            title = "Reproducción en pausa",
+                            message = currentTitle,
+                            kind = VixyNotificationKind.PLAYBACK,
+                            trackId = mediaId
+                        )
+                    }
                 } else if (!snapshot.isPlaying && mediaId == null) {
                     lastRecordedPlayTrackId = null
                 }
             }
         }
+    }
+
+    private fun pushNotification(
+        id: String,
+        title: String,
+        message: String,
+        kind: VixyNotificationKind,
+        trackId: String? = null
+    ) {
+        val item = VixyNotificationItem(
+            id = id,
+            title = title,
+            message = message,
+            timestampMs = System.currentTimeMillis(),
+            kind = kind,
+            trackId = trackId
+        )
+        _notifications.value = (listOf(item) + _notifications.value.filterNot { it.id == id }).take(25)
+    }
+
+    fun clearNotifications() {
+        _notifications.value = emptyList()
     }
 
     fun expandPlayer() {
@@ -402,8 +465,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             hasPermission.value = trackRepository.hasLocalAudioPermission()
             if (!hasPermission.value) return@launch
             isScanning.value = true
-            trackRepository.refreshLocalLibrary()
+            val found = trackRepository.refreshLocalLibrary()
             isScanning.value = false
+            pushNotification(
+                id = "scan_${System.currentTimeMillis()}",
+                title = "Biblioteca actualizada",
+                message = "$found pistas locales disponibles sin conexión.",
+                kind = VixyNotificationKind.LIBRARY_SCAN
+            )
             if (selectedTopic.value == RecommendationTopic.LOCAL_MIX ||
                 selectedTopic.value == RecommendationTopic.FOR_YOU
             ) {
@@ -455,9 +524,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
         val activeFilter = searchFilter.value
         searchJob = viewModelScope.launch {
+            themePrefs.addRecentSearch(trimmed)
             _searchState.value = RemoteLoadState.Loading(isPagination = false)
             _searchState.value = trackRepository.searchOnline(trimmed, activeFilter, pageToken = null)
         }
+    }
+
+    fun removeRecentSearch(query: String) {
+        viewModelScope.launch { themePrefs.removeRecentSearch(query) }
+    }
+
+    fun clearRecentSearches() {
+        viewModelScope.launch { themePrefs.clearRecentSearches() }
     }
 
     fun loadNextSearchPage() {
@@ -828,6 +906,50 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun openGenreCollection(genreTitle: String, query: String) {
+        collectionDetailJob?.cancel()
+        _collectionDetail.value = CollectionDetailState(
+            title = genreTitle,
+            subtitle = "Selección Vixy · Explorar",
+            badge = "GÉNERO",
+            artworkUri = null,
+            tracks = emptyList(),
+            isLoading = true
+        )
+        collectionDetailJob = viewModelScope.launch {
+            val result = trackRepository.searchOnline(query, RemoteSearchFilter.SONGS, pageToken = null)
+            when (result) {
+                is RemoteLoadState.Success -> {
+                    val tracks = result.data.items
+                    _collectionDetail.value = CollectionDetailState(
+                        title = genreTitle,
+                        subtitle = "${tracks.size} pistas",
+                        badge = "GÉNERO",
+                        artworkUri = tracks.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri,
+                        tracks = tracks,
+                        isLoading = false
+                    )
+                }
+                else -> {
+                    val fallback = uiState.value.allTracks.filter {
+                        it.title.contains(genreTitle, ignoreCase = true) ||
+                            it.artist.contains(genreTitle, ignoreCase = true) ||
+                            it.album.contains(genreTitle, ignoreCase = true)
+                    }.ifEmpty { uiState.value.allTracks.take(25) }
+                    _collectionDetail.value = CollectionDetailState(
+                        title = genreTitle,
+                        subtitle = "${fallback.size} pistas locales",
+                        badge = "GÉNERO",
+                        artworkUri = fallback.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri,
+                        tracks = fallback,
+                        isLoading = false,
+                        errorMessage = if (fallback.isEmpty()) "No se pudieron cargar canciones para $genreTitle." else null
+                    )
+                }
+            }
+        }
+    }
+
     fun openUserPlaylist(playlist: UserPlaylist) {
         collectionDetailJob?.cancel()
         _collectionDetail.value = buildUserPlaylistDetailState(playlist)
@@ -841,6 +963,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val created = trackRepository.createUserPlaylist(name, initialTracks)
             _events.tryEmit("Playlist creada: ${created.name}")
+            pushNotification(
+                id = "playlist_${created.id}",
+                title = "Lista creada",
+                message = "${created.name} (${created.trackCount} canciones)",
+                kind = VixyNotificationKind.PLAYLIST_CREATED
+            )
             if (openAfterCreate) {
                 openUserPlaylist(created)
             }
@@ -1071,6 +1199,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 _collectionDetail.value = _collectionDetail.value?.let { detail ->
                     detail.copy(tracks = detail.tracks.map { if (it.id == cached.id) cached else it })
                 }
+                pushNotification(
+                    id = "download_${cached.id}",
+                    title = "Descarga completada",
+                    message = cached.title,
+                    kind = VixyNotificationKind.DOWNLOAD_COMPLETE,
+                    trackId = cached.id
+                )
                 _events.tryEmit("Lista sin conexión: ${cached.title}")
             }.onFailure { err ->
                 _events.tryEmit(err.localizedMessage ?: "No se pudo descargar ${track.title}")
@@ -1175,11 +1310,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun toggleFavoriteCurrentTrack() {
         val current = uiState.value.currentTrack ?: return
+        toggleFavoriteTrack(current)
+    }
+
+    fun toggleFavoriteTrack(track: Track) {
         viewModelScope.launch {
-            val isFav = trackRepository.toggleFavorite(current)
+            val isFav = trackRepository.toggleFavorite(track)
             _events.tryEmit(
-                if (isFav) "Añadida a Favoritas: ${current.title}"
-                else "Quitada de Favoritas: ${current.title}"
+                if (isFav) "Añadida a Favoritas: ${track.title}"
+                else "Quitada de Favoritas: ${track.title}"
             )
         }
     }
@@ -1194,6 +1333,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setAccent(accent: VeyraAccent) {
         viewModelScope.launch { themePrefs.setAccent(accent) }
+    }
+
+    fun setThemeMode(mode: VeyraThemeMode) {
+        viewModelScope.launch { themePrefs.setThemeMode(mode) }
     }
 
     fun setSurfaceMode(mode: VeyraSurfaceMode) {
@@ -1214,6 +1357,22 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setPlayerStyle(style: PlayerVisualStyle) {
         viewModelScope.launch { themePrefs.setPlayerStyle(style) }
+    }
+
+    fun setDynamicBackground(enabled: Boolean) {
+        viewModelScope.launch { themePrefs.setDynamicBackground(enabled) }
+    }
+
+    fun setReduceAnimations(enabled: Boolean) {
+        viewModelScope.launch { themePrefs.setReduceAnimations(enabled) }
+    }
+
+    fun setSyncLyricsEnabled(enabled: Boolean) {
+        viewModelScope.launch { themePrefs.setSyncLyricsEnabled(enabled) }
+    }
+
+    fun setUserDisplayName(name: String) {
+        viewModelScope.launch { themePrefs.setUserDisplayName(name) }
     }
 
     fun clearAudioCache() {

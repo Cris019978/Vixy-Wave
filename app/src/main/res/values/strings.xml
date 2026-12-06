@@ -267,4 +267,94 @@
     <string name="action_cancel">Cancelar</string>
     <string name="action_save">Guardar</string>
     <string name="action_delete">Eliminar</string>
+
+    <!-- Wireframe Redesign Navigation & Screens -->
+    <string name="nav_home">Inicio</string>
+    <string name="nav_explore_tab">Explorar</string>
+    <string name="nav_library_tab">Biblioteca</string>
+    <string name="nav_settings_tab">Ajustes</string>
+
+    <!-- Inicio -->
+    <string name="home_vixy_title">Vixy</string>
+    <string name="home_vixy_subtitle">Tu música, en todas partes</string>
+    <string name="home_search_wireframe_hint">Buscar canciones, artistas...</string>
+    <string name="home_explore_section">Explorar</string>
+    <string name="home_recent_section">Recientes</string>
+    <string name="home_see_all_arrow">Ver todo &gt;</string>
+    <string name="home_card_playlists">Listas</string>
+    <string name="home_card_albums">Álbumes</string>
+    <string name="home_recent_empty">Reproduce cualquier canción para ver tu historial reciente aquí.</string>
+
+    <!-- Explorar -->
+    <string name="explore_title">Explorar</string>
+    <string name="explore_genres_section">Géneros</string>
+    <string name="explore_popular_playlists">Playlists populares</string>
+    <string name="genre_rock">Rock</string>
+    <string name="genre_pop">Pop</string>
+    <string name="genre_electronic">Electrónica</string>
+    <string name="genre_gaming">Gaming</string>
+    <string name="playlist_top_50">Top 50</string>
+    <string name="playlist_trending">Trending</string>
+    <string name="brand_vixy">Vixy</string>
+    <string name="cd_offline_status">Disponible sin conexión</string>
+
+    <!-- Biblioteca Wireframe -->
+    <string name="library_pill_songs">Canciones</string>
+    <string name="library_pill_albums">Álbumes</string>
+    <string name="library_pill_artists">Artistas</string>
+    <string name="library_groups_empty">Aún no hay elementos en esta categoría.</string>
+    <string name="library_group_songs_fmt">%1$d canciones</string>
+
+    <!-- Búsqueda Sub-screen -->
+    <string name="search_screen_title">Búsqueda</string>
+    <string name="search_short_hint">Buscar...</string>
+    <string name="search_recent_section">Recientes</string>
+    <string name="search_recent_empty">Tus búsquedas recientes aparecerán aquí.</string>
+    <string name="search_trending_section">Tendencias</string>
+    <string name="cd_clear_recent_searches">Limpiar búsquedas recientes</string>
+    <string name="tag_rock">#Rock</string>
+    <string name="tag_pop">#Pop</string>
+    <string name="tag_edm">#EDM</string>
+    <string name="tag_lofi">#LoFi</string>
+    <string name="tag_gaming">#Gaming</string>
+    <string name="tag_anime">#Anime</string>
+
+    <!-- Listas de reproducción Sub-screen -->
+    <string name="playlists_screen_title">Listas de reproducción</string>
+    <string name="playlists_create_card">Crear lista</string>
+    <string name="playlists_favorites_title">Favoritas</string>
+    <string name="playlists_offline_title">Descargadas</string>
+    <string name="playlists_meta_fmt">%1$d canciones · %2$d min</string>
+
+    <!-- Ajustes Wireframe -->
+    <string name="settings_user_default">Usuario</string>
+    <string name="settings_user_email">usuario@vixy.app</string>
+    <string name="settings_edit_name_title">Editar nombre de usuario</string>
+    <string name="settings_row_account">Cuenta</string>
+    <string name="settings_row_appearance">Apariencia</string>
+    <string name="settings_row_playback">Reproducción</string>
+    <string name="settings_row_notifications">Notificaciones</string>
+    <string name="settings_row_storage">Almacenamiento</string>
+    <string name="settings_row_privacy">Privacidad</string>
+    <string name="settings_row_about">Acerca de Vixy</string>
+    <string name="settings_privacy_message">Tu biblioteca local, listas, caché offline e historial de búsqueda se guardan exclusivamente en tu dispositivo.</string>
+    <string name="settings_about_message">Vixy · Veyra Team\nMotor NewPipe + Media3 con caché offline y letras sincronizadas LRC.</string>
+
+    <!-- Apariencia Sub-screen -->
+    <string name="appearance_title">Apariencia</string>
+    <string name="appearance_theme_section">Tema</string>
+    <string name="appearance_theme_light">Claro</string>
+    <string name="appearance_theme_dark">Oscuro</string>
+    <string name="appearance_theme_auto">Automático</string>
+    <string name="appearance_accent_section">Color de acento</string>
+    <string name="appearance_dynamic_bg">Usar fondo dinámico</string>
+    <string name="appearance_reduce_animations">Reducir animaciones</string>
+    <string name="appearance_sync_lyrics">Letras sincronizadas (LRC)</string>
+    <string name="appearance_player_style_section">Reproductor y carátula</string>
+
+    <!-- Notificaciones Sub-screen -->
+    <string name="notifications_title">Notificaciones</string>
+    <string name="notifications_empty">No tienes notificaciones nuevas por ahora.</string>
+    <string name="cd_notifications">Notificaciones</string>
+    <string name="cd_clear_notifications">Limpiar notificaciones</string>
 </resources>

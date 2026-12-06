@@ -2,11 +2,13 @@ package com.example.ui.player
 
 import android.Manifest
 import android.animation.ValueAnimator
+import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.RenderEffect
 import android.graphics.Shader
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
@@ -17,6 +19,8 @@ import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.PathInterpolator
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.ImageView
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
@@ -32,13 +36,10 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.updatePadding
-import androidx.core.widget.NestedScrollView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import coil.imageLoader
 import coil.load
 import coil.request.ImageRequest
@@ -50,7 +51,6 @@ import com.example.data.model.RemoteSearchFilter
 import com.example.data.model.SearchResultPage
 import com.example.data.model.Track
 import com.example.data.model.UserPlaylist
-import com.example.data.repository.RecommendationTopic
 import com.example.data.source.YoutubeOpenSourceProvider
 import com.example.databinding.ActivityPlayerBinding
 import com.example.databinding.BottomSheetAudioEffectsBinding
@@ -64,8 +64,9 @@ import com.example.theme.ProgressVisualStyle
 import com.example.theme.VeyraAccent
 import com.example.theme.VeyraDisplayMode
 import com.example.theme.VeyraResolvedColors
-import com.example.theme.VeyraSurfaceMode
+import com.example.theme.VeyraThemeMode
 import com.example.theme.VeyraThemeResolver
+import com.example.theme.VeyraThemeState
 import com.example.theme.VeyraTimeFormatter
 import com.example.ui.views.ArtworkAmbientPalette
 import com.example.ui.views.ArtworkColorExtractor
@@ -75,29 +76,53 @@ import com.example.ui.views.SoftBlurTransformation
 import com.example.ui.views.TopDragHandleLayout
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.chip.Chip
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.textfield.TextInputEditText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.max
+
+enum class WireframeSubScreen {
+    NONE,
+    SEARCH,
+    PLAYLISTS,
+    APPEARANCE,
+    NOTIFICATIONS
+}
+
+enum class LibraryFilterMode {
+    SONGS,
+    ALBUMS,
+    ARTISTS
+}
 
 /**
  * Main Activity for Vixy (Veyra Team).
- * Hosts the 4-tab Home shell (Explorar, Biblioteca, Buscar, Ajustes) with an expanding jelly
- * capsule navigation bar, docked Mini-Player, Collection Detail overlay, and immersive Full Player.
+ * Hosts the wireframe 4-tab shell (Inicio, Explorar, Biblioteca, Ajustes),
+ * 4 dedicated sub-screens (Búsqueda, Listas de reproducción, Apariencia, Notificaciones),
+ * persistent clean Mini-Player, Collection Detail overlay, and Dual-Style Full Player.
  */
 class PlayerActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityPlayerBinding
+    private val homeUi get() = binding.homeShellInclude
+    private val searchUi get() = homeUi.searchInclude
+    private val playlistsUi get() = homeUi.playlistsInclude
+    private val appearanceUi get() = homeUi.appearanceInclude
+    private val notificationsUi get() = homeUi.notificationsInclude
     private val viewModel: PlayerViewModel by viewModels()
 
-    private lateinit var quickDialAdapter: QuickDialAdapter
     private lateinit var mostPlayedAdapter: MostPlayedAdapter
     private lateinit var recommendationsAdapter: RecommendedPlaylistsAdapter
-    private lateinit var userPlaylistsAdapter: UserPlaylistsAdapter
     private lateinit var libraryAdapter: QueueAdapter
+    private lateinit var libraryGroupsAdapter: LibraryGroupsAdapter
     private lateinit var inlineSearchAdapter: SearchResultsAdapter
+    private lateinit var recentSearchesAdapter: RecentSearchesAdapter
+    private lateinit var playlistRowsAdapter: PlaylistListRowsAdapter
+    private lateinit var notificationsAdapter: NotificationsAdapter
     private lateinit var collectionTracksAdapter: CollectionTracksAdapter
 
     private lateinit var style2Controller: PlayerStyle2Controller
@@ -110,31 +135,31 @@ class PlayerActivity : AppCompatActivity() {
     private var lastLoadedArtworkKey: String? = null
     private var lastLoadedNextArtworkKey: String? = null
     private var currentHomeTab: Int = 0
-    private var librarySortMode: Int = 0 // 0=Fecha añadida, 1=Más escuchadas, 2=Título A-Z
-    private var isLibraryGridVisible: Boolean = true
+    private var activeSubScreen: WireframeSubScreen = WireframeSubScreen.NONE
+    private var libraryFilterMode: LibraryFilterMode = LibraryFilterMode.SONGS
     private var isLyricsVisible: Boolean = false
     private var lastLyricsTrackId: String? = null
     private var isSyncingSettingsUi = false
     private var lastAppliedDisplayMode: VeyraDisplayMode? = null
     private var lastAppliedArtworkStyle: ArtworkDisplayStyle? = null
     private var lastAppliedPlayerStyle: PlayerVisualStyle? = null
+    private var lastAppliedDynamicBg: Boolean? = null
     private var lastAppliedThemePalette: VeyraResolvedColors? = null
     private var lastAppliedProgressStyle: ProgressVisualStyle? = null
     private var lastAppliedSettingsAccent: Int? = null
-    private var lastAppliedSettingsState: com.example.theme.VeyraThemeState? = null
-    private var isBottomNavVisible: Boolean = true
-    private var scrollDeltaAccumulator: Int = 0
+    private var lastAppliedSettingsState: VeyraThemeState? = null
     private var currentAmbientPalette: ArtworkAmbientPalette = ArtworkColorExtractor.DEFAULT_PALETTE
     private var ambientColorAnimator: ValueAnimator? = null
     private val blurTransformation = SoftBlurTransformation()
+
     private var cachedLibAllTracks: List<Track>? = null
-    private var cachedLibMostPlayed: List<Track>? = null
-    private var cachedLibSort: Int = -1
-    private var lastQuickDialSeedTracks: List<Track>? = null
-    private var lastQuickDialMostPlayed: List<Track>? = null
-    private var lastContinueAllTracks: List<Track>? = null
-    private var lastContinueMostPlayed: List<Track>? = null
+    private var cachedLibFilter: LibraryFilterMode? = null
+    private var lastRecentAllTracks: List<Track>? = null
+    private var lastRecentMostPlayed: List<Track>? = null
+    private var lastPlaylistSeedTracks: List<Track>? = null
     private var lastRenderedCollectionKey: String? = null
+
+    private val fluidMotionInterpolator = PathInterpolator(0.22f, 1f, 0.36f, 1f)
 
     private val audioPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -153,7 +178,8 @@ class PlayerActivity : AppCompatActivity() {
                 isLyricsVisible -> setLyricsOverlayVisible(false)
                 state.isPlayerExpanded -> viewModel.collapsePlayer()
                 viewModel.collectionDetail.value != null -> viewModel.closeCollectionDetail()
-                currentHomeTab != 0 -> selectHomeTab(0, syncNavBar = true)
+                activeSubScreen != WireframeSubScreen.NONE -> closeSubScreen()
+                currentHomeTab != 0 -> selectHomeTab(0)
             }
         }
     }
@@ -193,10 +219,10 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun applyEdgeToEdgeInsets() {
-        val homeLeft = binding.homeContainer.paddingLeft
-        val homeTop = binding.homeContainer.paddingTop
-        val homeRight = binding.homeContainer.paddingRight
-        val homeBottom = binding.homeContainer.paddingBottom
+        val homeLeft = homeUi.homeContainer.paddingLeft
+        val homeTop = homeUi.homeContainer.paddingTop
+        val homeRight = homeUi.homeContainer.paddingRight
+        val homeBottom = homeUi.homeContainer.paddingBottom
 
         val dragLeft = binding.playerTopDragZone.paddingLeft
         val dragTop = binding.playerTopDragZone.paddingTop
@@ -219,7 +245,7 @@ class PlayerActivity : AppCompatActivity() {
             val systemBars = insets.getInsets(
                 WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
-            binding.homeContainer.updatePadding(
+            homeUi.homeContainer.updatePadding(
                 left = homeLeft + systemBars.left,
                 top = homeTop + systemBars.top,
                 right = homeRight + systemBars.right,
@@ -267,55 +293,51 @@ class PlayerActivity : AppCompatActivity() {
             }
         }
 
-        quickDialAdapter = QuickDialAdapter(
-            onTrackClicked = playHomeTrack,
-            onShuffleClicked = { viewModel.playShuffleMix() }
+        // Inicio -> Recientes horizontal carousel
+        mostPlayedAdapter = MostPlayedAdapter(playHomeTrack)
+        homeUi.rvMostPlayed.layoutManager =
+            LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        homeUi.rvMostPlayed.adapter = mostPlayedAdapter
+
+        // Explorar -> Live recommended mixes carousel
+        recommendationsAdapter = RecommendedPlaylistsAdapter(
+            onOpenPlaylist = { playlist -> viewModel.openRecommendedPlaylist(playlist) },
+            onPlayPlaylist = { playlist -> viewModel.playRecommendedPlaylist(playlist) },
+            onEnqueuePlaylist = { playlist -> viewModel.enqueueRecommendedPlaylist(playlist) }
         )
-        val quickDialSpacingPx = (10 * resources.displayMetrics.density).toInt()
-        binding.rvQuickDial.layoutManager = GridLayoutManager(this, 3)
-        if (binding.rvQuickDial.itemDecorationCount == 0) {
-            binding.rvQuickDial.addItemDecoration(
-                GridSpacingItemDecoration(spanCount = 3, spacingPx = quickDialSpacingPx)
+        homeUi.rvRecommendations.layoutManager =
+            LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        homeUi.rvRecommendations.adapter = recommendationsAdapter
+
+        // Biblioteca -> Songs & Groups (Albums / Artists)
+        libraryAdapter = QueueAdapter(playHomeTrack)
+        libraryAdapter.setOnMoreClickedListener { anchor, track ->
+            showLibraryTrackPopupMenu(anchor, track)
+        }
+        homeUi.rvLibraryTracks.layoutManager = LinearLayoutManager(this)
+        homeUi.rvLibraryTracks.setItemViewCacheSize(16)
+        homeUi.rvLibraryTracks.adapter = libraryAdapter
+
+        libraryGroupsAdapter = LibraryGroupsAdapter { group ->
+            val badge = if (libraryFilterMode == LibraryFilterMode.ALBUMS) "ÁLBUM" else "ARTISTA"
+            viewModel.openSmartCollection(
+                title = group.title,
+                subtitle = group.subtitle,
+                badge = badge,
+                tracks = group.tracks
             )
         }
-        binding.rvQuickDial.adapter = quickDialAdapter
+        homeUi.rvLibraryGroups.layoutManager = LinearLayoutManager(this)
+        homeUi.rvLibraryGroups.adapter = libraryGroupsAdapter
 
-        mostPlayedAdapter = MostPlayedAdapter(playHomeTrack)
-        binding.rvMostPlayed.layoutManager =
-            LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
-        binding.rvMostPlayed.adapter = mostPlayedAdapter
-
-        recommendationsAdapter = RecommendedPlaylistsAdapter(
-            onOpenPlaylist = { playlist ->
-                viewModel.openRecommendedPlaylist(playlist)
-            },
-            onPlayPlaylist = { playlist ->
-                viewModel.playRecommendedPlaylist(playlist)
-            },
-            onEnqueuePlaylist = { playlist ->
-                viewModel.enqueueRecommendedPlaylist(playlist)
-            }
+        // Sub-Screen: Búsqueda (Recent queries + Online results)
+        recentSearchesAdapter = RecentSearchesAdapter(
+            onQueryClicked = { query -> triggerSearchQuery(query) },
+            onRemoveClicked = { query -> viewModel.removeRecentSearch(query) }
         )
-        binding.rvRecommendations.layoutManager =
-            LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
-        binding.rvRecommendations.adapter = recommendationsAdapter
+        searchUi.rvRecentSearches.layoutManager = LinearLayoutManager(this)
+        searchUi.rvRecentSearches.adapter = recentSearchesAdapter
 
-        // Tab 1: Biblioteca custom user playlists & tracks list
-        userPlaylistsAdapter = UserPlaylistsAdapter(
-            onOpenPlaylist = { playlist -> viewModel.openUserPlaylist(playlist) },
-            onPlayPlaylist = { playlist -> viewModel.playUserPlaylist(playlist) },
-            onEnqueuePlaylist = { playlist -> viewModel.enqueueUserPlaylist(playlist) }
-        )
-        binding.rvLibraryUserPlaylists.layoutManager =
-            LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
-        binding.rvLibraryUserPlaylists.adapter = userPlaylistsAdapter
-
-        libraryAdapter = QueueAdapter(playHomeTrack)
-        binding.rvLibraryTracks.layoutManager = LinearLayoutManager(this)
-        binding.rvLibraryTracks.setItemViewCacheSize(16)
-        binding.rvLibraryTracks.adapter = libraryAdapter
-
-        // Tab 2: Inline Buscar list (Songs, Albums & Playlists)
         inlineSearchAdapter = SearchResultsAdapter(
             onPlayTrackClicked = { track ->
                 viewModel.playRemoteOrRecommendedTrack(track, expandPlayerAfter = false)
@@ -330,20 +352,68 @@ class PlayerActivity : AppCompatActivity() {
                 viewModel.enqueueCollection(collection)
             }
         )
-        binding.rvInlineSearchResults.layoutManager = LinearLayoutManager(this)
-        binding.rvInlineSearchResults.adapter = inlineSearchAdapter
+        searchUi.rvInlineSearchResults.layoutManager = LinearLayoutManager(this)
+        searchUi.rvInlineSearchResults.adapter = inlineSearchAdapter
+
+        // Sub-Screen: Listas de reproducción
+        playlistRowsAdapter = PlaylistListRowsAdapter(
+            onRowClicked = { row ->
+                when (row) {
+                    is PlaylistRowUiItem.SmartRow -> viewModel.openSmartCollection(
+                        title = row.title,
+                        subtitle = row.subtitle,
+                        badge = if (row.isFavorites) "FAVORITAS" else "OFFLINE",
+                        tracks = row.tracks
+                    )
+                    is PlaylistRowUiItem.UserRow -> viewModel.openUserPlaylist(row.playlist)
+                }
+            },
+            onUserMoreClicked = { anchor, playlist ->
+                showUserPlaylistOptionsMenu(anchor, playlist.id, playlist.name)
+            }
+        )
+        playlistsUi.rvPlaylistRows.layoutManager = LinearLayoutManager(this)
+        playlistsUi.rvPlaylistRows.adapter = playlistRowsAdapter
+
+        // Sub-Screen: Notificaciones
+        notificationsAdapter = NotificationsAdapter { notif ->
+            when (notif.kind) {
+                VixyNotificationKind.PLAYBACK -> {
+                    val track = notif.trackId?.let { id ->
+                        viewModel.uiState.value.allTracks.firstOrNull { it.id == id }
+                    }
+                    if (track != null) {
+                        viewModel.playTrack(track)
+                    } else {
+                        viewModel.togglePlayPause()
+                    }
+                }
+                VixyNotificationKind.PLAYLIST_CREATED -> {
+                    openSubScreen(WireframeSubScreen.PLAYLISTS)
+                }
+                VixyNotificationKind.LIBRARY_SCAN -> {
+                    closeSubScreen()
+                    selectHomeTab(2)
+                }
+                VixyNotificationKind.DOWNLOAD_COMPLETE -> {
+                    val downloaded = viewModel.uiState.value.allTracks.filter { it.isCachedOffline }
+                    viewModel.openSmartCollection(
+                        title = getString(R.string.playlists_offline_title),
+                        subtitle = getString(R.string.library_track_count_fmt, downloaded.size),
+                        badge = "OFFLINE",
+                        tracks = downloaded
+                    )
+                }
+            }
+        }
+        notificationsUi.rvNotifications.layoutManager = LinearLayoutManager(this)
+        notificationsUi.rvNotifications.adapter = notificationsAdapter
 
         // Layer 1.5: Playlist / Album Detail Track List
         collectionTracksAdapter = CollectionTracksAdapter(
-            onPlayTrackAt = { index ->
-                viewModel.playCollectionDetailAt(index)
-            },
-            onEnqueueTrack = { track ->
-                viewModel.addSearchTrackToQueue(track)
-            },
-            onDownloadTrack = { track ->
-                viewModel.toggleDownloadOrRemoveTrack(track)
-            }
+            onPlayTrackAt = { index -> viewModel.playCollectionDetailAt(index) },
+            onEnqueueTrack = { track -> viewModel.addSearchTrackToQueue(track) },
+            onDownloadTrack = { track -> viewModel.toggleDownloadOrRemoveTrack(track) }
         )
         binding.rvCollectionTracks.layoutManager = LinearLayoutManager(this)
         binding.rvCollectionTracks.setItemViewCacheSize(16)
@@ -357,42 +427,234 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun setupControls() {
-        // Floating expanding jelly pill navigation bar: 0=Explorar, 1=Biblioteca, 2=Buscar, 3=Ajustes
-        binding.floatingNavBar.setOnTabSelectedListener { tabIndex ->
-            selectHomeTab(tabIndex, syncNavBar = false, animateTransition = true)
-        }
-        selectHomeTab(0, syncNavBar = true, animateTransition = false)
-        setupScrollResponsiveDock()
+        // 4 Wireframe Bottom Navigation Tabs: 0=Inicio, 1=Explorar, 2=Biblioteca, 3=Ajustes
+        homeUi.navTabHome.setOnClickListener { selectHomeTab(0) }
+        homeUi.navTabExplore.setOnClickListener { selectHomeTab(1) }
+        homeUi.navTabLibrary.setOnClickListener { selectHomeTab(2) }
+        homeUi.navTabSettings.setOnClickListener { selectHomeTab(3) }
+        selectHomeTab(0, animate = false)
 
-        // Home header & actions
-        binding.btnLibraryGrantAudioPermission.setOnClickListener { requestOrScanLocalAudio() }
-        binding.btnHomeQueue.setOnClickListener { showQueueBottomSheet() }
-        binding.btnHomeSettingsShortcut.setOnClickListener {
-            selectHomeTab(3, syncNavBar = true)
+        // Tab 0: Inicio actions
+        homeUi.btnHomeNotifications.setOnClickListener { openSubScreen(WireframeSubScreen.NOTIFICATIONS) }
+        homeUi.homeSearchPill.setOnClickListener { openSubScreen(WireframeSubScreen.SEARCH, focusSearch = true) }
+        homeUi.tvHomeSeeAllExplore.setOnClickListener { selectHomeTab(1) }
+        homeUi.cardHomePlaylists.setOnClickListener { openSubScreen(WireframeSubScreen.PLAYLISTS) }
+        homeUi.cardHomeAlbums.setOnClickListener {
+            libraryFilterMode = LibraryFilterMode.ALBUMS
+            homeUi.chipLibAlbums.isChecked = true
+            selectHomeTab(2)
+            renderLibraryTab(viewModel.uiState.value, forceRefresh = true)
         }
-        binding.homeSearchPill.setOnClickListener {
-            selectHomeTab(2, syncNavBar = true)
-            binding.etInlineSearchQuery.requestFocus()
+        homeUi.tvHomeSeeAllRecent.setOnClickListener {
+            val state = viewModel.uiState.value
+            val recent = state.mostPlayedTracks.ifEmpty { state.allTracks }
+            viewModel.openSmartCollection(
+                title = getString(R.string.home_recent_section),
+                subtitle = getString(R.string.library_track_count_fmt, recent.size),
+                badge = "HISTORIAL",
+                tracks = recent
+            )
         }
-        binding.tvHomeSeeAllPlaylists.setOnClickListener {
-            selectHomeTab(2, syncNavBar = true)
-            binding.chipSearchPlaylists.isChecked = true
-        }
-        binding.btnRefreshRecommendations.setOnClickListener { viewModel.refreshRecommendations() }
-        binding.btnRecRetry.setOnClickListener { viewModel.refreshRecommendations() }
 
-        binding.chipGroupRecTopics.setOnCheckedStateChangeListener { _, checkedIds ->
-            val topic = when (checkedIds.firstOrNull()) {
-                R.id.chipTopicLofi -> RecommendationTopic.LOFI_FOCUS
-                R.id.chipTopicSynth -> RecommendationTopic.SYNTH_ELECTRO
-                R.id.chipTopicAcoustic -> RecommendationTopic.ACOUSTIC_SESSION
-                R.id.chipTopicLocal -> RecommendationTopic.LOCAL_MIX
-                else -> RecommendationTopic.FOR_YOU
+        // Tab 1: Explorar actions
+        homeUi.btnExploreSearch.setOnClickListener { openSubScreen(WireframeSubScreen.SEARCH, focusSearch = true) }
+        homeUi.tvExploreSeeAllGenres.setOnClickListener {
+            openSubScreen(WireframeSubScreen.SEARCH, focusSearch = true)
+        }
+        homeUi.tvExploreSeeAllPlaylists.setOnClickListener {
+            openSubScreen(WireframeSubScreen.PLAYLISTS)
+        }
+        homeUi.cardGenreRock.setOnClickListener {
+            viewModel.openGenreCollection(getString(R.string.genre_rock), "rock hits")
+        }
+        homeUi.cardGenrePop.setOnClickListener {
+            viewModel.openGenreCollection(getString(R.string.genre_pop), "pop music hits")
+        }
+        homeUi.cardGenreElectronic.setOnClickListener {
+            viewModel.openGenreCollection(getString(R.string.genre_electronic), "electronic edm mix")
+        }
+        homeUi.cardGenreGaming.setOnClickListener {
+            viewModel.openGenreCollection(getString(R.string.genre_gaming), "gaming soundtrack phonk synth")
+        }
+        homeUi.cardExploreTop50.setOnClickListener {
+            val state = viewModel.uiState.value
+            val topTracks = (state.mostPlayedTracks.ifEmpty { state.allTracks }).take(50)
+            if (topTracks.isNotEmpty()) {
+                viewModel.openSmartCollection(
+                    title = getString(R.string.playlist_top_50),
+                    subtitle = getString(R.string.library_track_count_fmt, topTracks.size),
+                    badge = "TOP 50",
+                    tracks = topTracks
+                )
+            } else {
+                viewModel.openGenreCollection(getString(R.string.playlist_top_50), "top 50 global music")
             }
-            viewModel.selectRecommendationTopic(topic)
+        }
+        homeUi.cardExploreTrending.setOnClickListener {
+            val recSuccess = viewModel.recommendationsState.value as? RemoteLoadState.Success
+            val firstPlaylist = recSuccess?.data?.firstOrNull()
+            if (firstPlaylist != null && firstPlaylist.tracks.isNotEmpty()) {
+                viewModel.openRecommendedPlaylist(firstPlaylist)
+            } else {
+                viewModel.openGenreCollection(getString(R.string.playlist_trending), "trending music hits")
+            }
+        }
+        homeUi.btnRefreshRecommendations.setOnClickListener { viewModel.refreshRecommendations() }
+        homeUi.btnRecRetry.setOnClickListener { viewModel.refreshRecommendations() }
+
+        // Tab 2: Biblioteca actions
+        homeUi.btnLibraryGrantAudioPermission.setOnClickListener { requestOrScanLocalAudio() }
+        homeUi.btnLibraryScanLocal.setOnClickListener { requestOrScanLocalAudio() }
+        homeUi.btnLibraryCreatePlaylist.setOnClickListener {
+            showCreateOrEditPlaylistSheet(existingPlaylistId = null)
+        }
+        homeUi.btnLibrarySearchShortcut.setOnClickListener {
+            openSubScreen(WireframeSubScreen.SEARCH, focusSearch = true)
+        }
+        homeUi.chipGroupLibraryFilter.setOnCheckedStateChangeListener { _, checkedIds ->
+            libraryFilterMode = when (checkedIds.firstOrNull()) {
+                R.id.chipLibAlbums -> LibraryFilterMode.ALBUMS
+                R.id.chipLibArtists -> LibraryFilterMode.ARTISTS
+                else -> LibraryFilterMode.SONGS
+            }
+            renderLibraryTab(viewModel.uiState.value, forceRefresh = true)
         }
 
-        // Collection Detail Overlay controls
+        // Tab 3: Ajustes actions
+        homeUi.cardSettingsAccount.setOnClickListener { showEditUserNameDialog() }
+        homeUi.rowSettingsAccount.setOnClickListener { showEditUserNameDialog() }
+        homeUi.rowSettingsAppearance.setOnClickListener { openSubScreen(WireframeSubScreen.APPEARANCE) }
+        homeUi.rowSettingsPlayback.setOnClickListener { showAudioEffectsSheet() }
+        homeUi.rowSettingsNotifications.setOnClickListener { openSubScreen(WireframeSubScreen.NOTIFICATIONS) }
+        homeUi.rowSettingsStorage.setOnClickListener { showStorageDialog() }
+        homeUi.rowSettingsPrivacy.setOnClickListener {
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.settings_row_privacy)
+                .setMessage(R.string.settings_privacy_message)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+        }
+        homeUi.rowSettingsAbout.setOnClickListener {
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.settings_row_about)
+                .setMessage(R.string.settings_about_message)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+        }
+
+        // Sub-Screen 1: Búsqueda controls
+        searchUi.btnSearchBack.setOnClickListener { closeSubScreen() }
+        searchUi.btnSearchClear.setOnClickListener {
+            searchUi.etInlineSearchQuery.setText("")
+            viewModel.cancelActiveSearch()
+            viewModel.onSearchQueryChanged("")
+            syncSearchPanelsVisibility()
+        }
+        searchUi.btnClearRecentSearches.setOnClickListener { viewModel.clearRecentSearches() }
+        searchUi.chipTrendRock.setOnClickListener { triggerSearchQuery("Rock") }
+        searchUi.chipTrendPop.setOnClickListener { triggerSearchQuery("Pop") }
+        searchUi.chipTrendEdm.setOnClickListener { triggerSearchQuery("EDM") }
+        searchUi.chipTrendLofi.setOnClickListener { triggerSearchQuery("Lo-Fi") }
+        searchUi.chipTrendGaming.setOnClickListener { triggerSearchQuery("Gaming") }
+        searchUi.chipTrendAnime.setOnClickListener { triggerSearchQuery("Anime") }
+
+        searchUi.etInlineSearchQuery.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                viewModel.onSearchQueryChanged(s?.toString().orEmpty())
+                syncSearchPanelsVisibility()
+            }
+            override fun afterTextChanged(s: Editable?) = Unit
+        })
+        searchUi.etInlineSearchQuery.setOnEditorActionListener { v, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
+                val query = v.text?.toString().orEmpty()
+                viewModel.submitSearchImmediate(query)
+                hideKeyboard(v)
+                syncSearchPanelsVisibility()
+                true
+            } else {
+                false
+            }
+        }
+        searchUi.chipGroupSearchFilter.setOnCheckedStateChangeListener { _, checkedIds ->
+            val filter = when (checkedIds.firstOrNull()) {
+                R.id.chipSearchSongs -> RemoteSearchFilter.SONGS
+                R.id.chipSearchAlbums -> RemoteSearchFilter.ALBUMS
+                R.id.chipSearchPlaylists -> RemoteSearchFilter.PLAYLISTS
+                else -> RemoteSearchFilter.ALL
+            }
+            viewModel.setSearchFilter(filter)
+        }
+        searchUi.btnInlineSearchRetry.setOnClickListener { viewModel.retrySearch() }
+        searchUi.btnInlineSearchLoadMore.setOnClickListener { viewModel.loadNextSearchPage() }
+
+        // Sub-Screen 2: Listas de reproducción controls
+        playlistsUi.btnPlaylistsBack.setOnClickListener { closeSubScreen() }
+        playlistsUi.cardCreatePlaylist.setOnClickListener {
+            showCreateOrEditPlaylistSheet(existingPlaylistId = null)
+        }
+
+        // Sub-Screen 3: Apariencia controls
+        appearanceUi.btnAppearanceBack.setOnClickListener { closeSubScreen() }
+        appearanceUi.cardThemeLight.setOnClickListener { viewModel.setThemeMode(VeyraThemeMode.LIGHT) }
+        appearanceUi.cardThemeDark.setOnClickListener { viewModel.setThemeMode(VeyraThemeMode.DARK) }
+        appearanceUi.cardThemeAuto.setOnClickListener { viewModel.setThemeMode(VeyraThemeMode.AUTO) }
+
+        val swatchButtons = listOf(
+            appearanceUi.btnSwatch0,
+            appearanceUi.btnSwatch1,
+            appearanceUi.btnSwatch2,
+            appearanceUi.btnSwatch3,
+            appearanceUi.btnSwatch4,
+            appearanceUi.btnSwatch5,
+            appearanceUi.btnSwatch6,
+            appearanceUi.btnSwatch7
+        )
+        swatchButtons.forEachIndexed { idx, view ->
+            val accent = VeyraAccent.entries.getOrNull(idx) ?: return@forEachIndexed
+            view.setOnClickListener { viewModel.setAccent(accent) }
+        }
+
+        appearanceUi.rowDynamicBg.setOnClickListener { appearanceUi.switchDynamicBg.toggle() }
+        appearanceUi.switchDynamicBg.setOnCheckedChangeListener { _, isChecked ->
+            if (!isSyncingSettingsUi) viewModel.setDynamicBackground(isChecked)
+        }
+        appearanceUi.rowReduceAnimations.setOnClickListener { appearanceUi.switchReduceAnimations.toggle() }
+        appearanceUi.switchReduceAnimations.setOnCheckedChangeListener { _, isChecked ->
+            if (!isSyncingSettingsUi) viewModel.setReduceAnimations(isChecked)
+        }
+        appearanceUi.rowSyncLyrics.setOnClickListener { appearanceUi.switchSyncLyrics.toggle() }
+        appearanceUi.switchSyncLyrics.setOnCheckedChangeListener { _, isChecked ->
+            if (!isSyncingSettingsUi) viewModel.setSyncLyricsEnabled(isChecked)
+        }
+        appearanceUi.cardPreviewPlayerStyle1.setOnClickListener {
+            viewModel.setPlayerStyle(PlayerVisualStyle.STYLE_ONE_IMMERSIVE)
+        }
+        appearanceUi.cardPreviewPlayerStyle2.setOnClickListener {
+            viewModel.setPlayerStyle(PlayerVisualStyle.STYLE_TWO_MODULAR)
+        }
+        appearanceUi.cardPreviewArtAmbient.setOnClickListener {
+            viewModel.setArtworkStyle(ArtworkDisplayStyle.PHOTO_AMBIENT)
+        }
+        appearanceUi.cardPreviewArt75Fade.setOnClickListener {
+            viewModel.setArtworkStyle(ArtworkDisplayStyle.EXPANDED_75_FADE)
+        }
+        appearanceUi.rowSettingFullscreen.setOnClickListener { appearanceUi.switchFullscreenMode.toggle() }
+        appearanceUi.switchFullscreenMode.setOnCheckedChangeListener { _, isChecked ->
+            if (!isSyncingSettingsUi) {
+                viewModel.setDisplayMode(
+                    if (isChecked) VeyraDisplayMode.FULLSCREEN else VeyraDisplayMode.NORMAL
+                )
+            }
+        }
+        appearanceUi.rowSettingProgressStyle.setOnClickListener { showProgressStyleMenu(it) }
+
+        // Sub-Screen 4: Notificaciones controls
+        notificationsUi.btnNotificationsBack.setOnClickListener { closeSubScreen() }
+        notificationsUi.btnClearNotifications.setOnClickListener { viewModel.clearNotifications() }
+
+        // Collection Detail Overlay controls (Layer 1.5)
         binding.btnCollectionBack.setOnClickListener { viewModel.closeCollectionDetail() }
         binding.btnCollectionMore.setOnClickListener { anchor ->
             val detail = viewModel.collectionDetail.value
@@ -411,145 +673,14 @@ class PlayerActivity : AppCompatActivity() {
             showCreateOrEditPlaylistSheet(existingPlaylistId = playlistId)
         }
 
-        // Tab 1: Biblioteca controls
-        binding.btnLibraryScanLocal.setOnClickListener { requestOrScanLocalAudio() }
-        binding.llLibrarySortToggle.setOnClickListener {
-            librarySortMode = (librarySortMode + 1) % 3
-            renderLibraryTab(viewModel.uiState.value)
-        }
-        binding.btnLibraryCreatePlaylist.setOnClickListener {
-            showCreateOrEditPlaylistSheet(existingPlaylistId = null)
-        }
-        binding.btnLibraryCreatePlaylistInline.setOnClickListener {
-            showCreateOrEditPlaylistSheet(existingPlaylistId = null)
-        }
-        binding.btnLibrarySearchShortcut.setOnClickListener {
-            selectHomeTab(2, syncNavBar = true)
-            binding.etInlineSearchQuery.requestFocus()
-        }
-        binding.btnLibraryLayoutToggle.setOnClickListener {
-            isLibraryGridVisible = !isLibraryGridVisible
-            renderLibraryTab(viewModel.uiState.value)
-        }
-        binding.cardLibFavorites.setOnClickListener {
-            val tracks = sortLibraryTracks(viewModel.uiState.value.allTracks.filter { it.isFavorite })
-            viewModel.openSmartCollection(
-                title = getString(R.string.library_card_favorites),
-                subtitle = getString(R.string.library_track_count_fmt, tracks.size),
-                badge = "BIBLIOTECA",
-                tracks = tracks
-            )
-        }
-        binding.cardLibLocal.setOnClickListener {
-            val tracks = sortLibraryTracks(
-                viewModel.uiState.value.allTracks.filter { it.sourceType == AudioSourceType.LOCAL }
-            )
-            viewModel.openSmartCollection(
-                title = getString(R.string.library_card_downloaded),
-                subtitle = getString(R.string.library_track_count_fmt, tracks.size),
-                badge = "LOCAL",
-                tracks = tracks
-            )
-        }
-        binding.cardLibCached.setOnClickListener {
-            val tracks = sortLibraryTracks(viewModel.uiState.value.allTracks.filter { it.isCachedOffline })
-            viewModel.openSmartCollection(
-                title = getString(R.string.library_card_cached),
-                subtitle = getString(R.string.library_track_count_fmt, tracks.size),
-                badge = "OFFLINE",
-                tracks = tracks
-            )
-        }
-        binding.cardLibTop50.setOnClickListener {
-            val state = viewModel.uiState.value
-            val tracks = (state.mostPlayedTracks.ifEmpty { state.allTracks }).take(50)
-            viewModel.openSmartCollection(
-                title = getString(R.string.library_card_top50),
-                subtitle = getString(R.string.library_track_count_fmt, tracks.size),
-                badge = "TOP 50",
-                tracks = tracks
-            )
-        }
+        // Clean persistent Mini-Player
+        homeUi.miniPlayerBar.setOnClickListener { viewModel.expandPlayer() }
+        homeUi.btnMiniPlayPause.setOnClickListener { viewModel.togglePlayPause() }
 
-        // Tab 3: Ajustes visual cards & grouped rows
-        binding.cardPreviewObsidian.setOnClickListener {
-            viewModel.setSurfaceMode(VeyraSurfaceMode.OLED_BLACK)
-            viewModel.setDisplayMode(VeyraDisplayMode.NORMAL)
-        }
-        binding.cardPreviewCarbon.setOnClickListener {
-            viewModel.setSurfaceMode(VeyraSurfaceMode.CARBON_CONTRAST)
-            viewModel.setDisplayMode(VeyraDisplayMode.NORMAL)
-        }
-        binding.cardPreviewFullscreen.setOnClickListener {
-            viewModel.setDisplayMode(VeyraDisplayMode.FULLSCREEN)
-        }
-        binding.cardPreviewArtAmbient.setOnClickListener {
-            viewModel.setArtworkStyle(ArtworkDisplayStyle.PHOTO_AMBIENT)
-        }
-        binding.cardPreviewArt75Fade.setOnClickListener {
-            viewModel.setArtworkStyle(ArtworkDisplayStyle.EXPANDED_75_FADE)
-        }
-        binding.cardPreviewPlayerStyle1.setOnClickListener {
-            viewModel.setPlayerStyle(PlayerVisualStyle.STYLE_ONE_IMMERSIVE)
-        }
-        binding.cardPreviewPlayerStyle2.setOnClickListener {
-            viewModel.setPlayerStyle(PlayerVisualStyle.STYLE_TWO_MODULAR)
-        }
-        binding.rowSettingFullscreen.setOnClickListener {
-            binding.switchFullscreenMode.toggle()
-        }
-        binding.switchFullscreenMode.setOnCheckedChangeListener { _, isChecked ->
-            if (!isSyncingSettingsUi) {
-                viewModel.setDisplayMode(
-                    if (isChecked) VeyraDisplayMode.FULLSCREEN else VeyraDisplayMode.NORMAL
-                )
-            }
-        }
-        binding.rowSettingProgressStyle.setOnClickListener { showProgressStyleMenu(it) }
-        binding.rowSettingAccent.setOnClickListener { showAccentPickerMenu(it) }
-        binding.btnInlineScanLocal.setOnClickListener { requestOrScanLocalAudio() }
-        binding.btnInlineClearCache.setOnClickListener {
-            viewModel.clearAudioCache()
-            updateCacheUsageLabel()
-            Snackbar.make(binding.root, getString(R.string.cache_cleared_feedback), Snackbar.LENGTH_SHORT).show()
-        }
-
-        // Tab 3: Inline Buscar controls
-        binding.etInlineSearchQuery.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                viewModel.onSearchQueryChanged(s?.toString().orEmpty())
-            }
-            override fun afterTextChanged(s: Editable?) = Unit
-        })
-        binding.etInlineSearchQuery.setOnEditorActionListener { v, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
-                viewModel.submitSearchImmediate(v.text?.toString().orEmpty())
-                true
-            } else {
-                false
-            }
-        }
-        binding.chipGroupSearchFilter.setOnCheckedStateChangeListener { _, checkedIds ->
-            val filter = when (checkedIds.firstOrNull()) {
-                R.id.chipSearchSongs -> RemoteSearchFilter.SONGS
-                R.id.chipSearchAlbums -> RemoteSearchFilter.ALBUMS
-                R.id.chipSearchPlaylists -> RemoteSearchFilter.PLAYLISTS
-                else -> RemoteSearchFilter.ALL
-            }
-            viewModel.setSearchFilter(filter)
-        }
-        binding.btnInlineSearchRetry.setOnClickListener { viewModel.retrySearch() }
-        binding.btnInlineSearchLoadMore.setOnClickListener { viewModel.loadNextSearchPage() }
-
-        // Mini-player bar -> expands smoothly into full player
-        binding.miniPlayerBar.setOnClickListener { viewModel.expandPlayer() }
-        binding.btnMiniPlayPause.setOnClickListener { viewModel.togglePlayPause() }
-        binding.btnMiniNext.setOnClickListener { viewModel.skipNext() }
-
-        // Full player top drag handle & header -> shrinks smoothly down to Home + Mini-player
+        // Full Player pull-down collapse & transport (Layer 2)
         binding.btnCollapsePlayer.setOnClickListener { viewModel.collapsePlayer() }
         binding.playerDragIndicator.setOnClickListener { viewModel.collapsePlayer() }
+
         fun createPullDownListener(
             thresholdDp: Float,
             maxFraction: Float,
@@ -583,12 +714,13 @@ class PlayerActivity : AppCompatActivity() {
                         density = resources.displayMetrics.density
                     )
                     if (shouldCollapse) {
+                        val animDur = if (viewModel.uiState.value.theme.reduceAnimations) 60L else 200L
                         overlay.animate()
                             .translationY(heightPx)
                             .alpha(0f)
                             .scaleX(0.94f)
                             .scaleY(0.94f)
-                            .setDuration(200L)
+                            .setDuration(animDur)
                             .setInterpolator(DecelerateInterpolator())
                             .withEndAction {
                                 renderedExpandedState = false
@@ -606,7 +738,7 @@ class PlayerActivity : AppCompatActivity() {
                             .scaleX(1f)
                             .scaleY(1f)
                             .alpha(1f)
-                            .setDuration(220L)
+                            .setDuration(200L)
                             .setInterpolator(DecelerateInterpolator())
                             .start()
                     }
@@ -671,7 +803,6 @@ class PlayerActivity : AppCompatActivity() {
         binding.btnCloseLyrics.setOnClickListener { setLyricsOverlayVisible(false) }
         binding.btnAudioEffects.setOnClickListener { showAudioEffectsSheet() }
 
-        // Full player transport
         binding.btnPlayPause.setOnClickListener { viewModel.togglePlayPause() }
         binding.btnNext.setOnClickListener { viewModel.skipNext() }
         binding.btnPrevious.setOnClickListener { viewModel.skipPrevious() }
@@ -693,311 +824,146 @@ class PlayerActivity : AppCompatActivity() {
         })
     }
 
-    private val fluidMotionInterpolator = PathInterpolator(0.22f, 1f, 0.36f, 1f)
-
-    private fun setupScrollResponsiveDock() {
-        val density = resources.displayMetrics.density
-        val hideThresholdPx = (12f * density).toInt()
-        val showThresholdPx = (-6f * density).toInt()
-
-        val handleVerticalDelta: (Int, Int) -> Unit = { scrollY, dy ->
-            if (scrollY <= 12) {
-                scrollDeltaAccumulator = 0
-                setBottomNavVisible(visible = true, animate = true)
-            } else if (dy != 0) {
-                if ((dy > 0 && scrollDeltaAccumulator < 0) || (dy < 0 && scrollDeltaAccumulator > 0)) {
-                    scrollDeltaAccumulator = 0
-                }
-                scrollDeltaAccumulator += dy
-                if (scrollDeltaAccumulator >= hideThresholdPx) {
-                    scrollDeltaAccumulator = 0
-                    setBottomNavVisible(visible = false, animate = true)
-                } else if (scrollDeltaAccumulator <= showThresholdPx) {
-                    scrollDeltaAccumulator = 0
-                    setBottomNavVisible(visible = true, animate = true)
-                }
-            }
-        }
-
-        val nestedListener = NestedScrollView.OnScrollChangeListener { _, _, scrollY, _, oldScrollY ->
-            handleVerticalDelta(scrollY, scrollY - oldScrollY)
-        }
-        binding.homeScrollView.setOnScrollChangeListener(nestedListener)
-        binding.settingsViewContainer.setOnScrollChangeListener(nestedListener)
-
-        var lastLibAppBarOffset = 0
-        binding.libraryAppBar.addOnOffsetChangedListener { _, verticalOffset ->
-            val dy = lastLibAppBarOffset - verticalOffset
-            lastLibAppBarOffset = verticalOffset
-            val listOffset = binding.rvLibraryTracks.computeVerticalScrollOffset()
-            handleVerticalDelta((-verticalOffset) + listOffset, dy)
-        }
-        binding.rvLibraryTracks.addOnScrollListener(object : RecyclerView.OnScrollListener() {
-            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
-                val totalOffset = (-lastLibAppBarOffset) + recyclerView.computeVerticalScrollOffset()
-                handleVerticalDelta(totalOffset, dy)
-            }
-        })
-
-        binding.rvInlineSearchResults.addOnScrollListener(object : RecyclerView.OnScrollListener() {
-            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
-                val offset = recyclerView.computeVerticalScrollOffset()
-                handleVerticalDelta(offset, dy)
-            }
-        })
-    }
-
-    private fun setBottomNavVisible(visible: Boolean, animate: Boolean) {
-        if (isBottomNavVisible == visible) return
-        isBottomNavVisible = visible
-
-        val density = resources.displayMetrics.density
-        val navHeight = binding.floatingNavBar.height.takeIf { it > 0 } ?: (68f * density).toInt()
-        val navBottomMargin = (10f * density)
-        val slideDownDistance = navHeight + navBottomMargin
-
-        binding.floatingNavBar.animate().cancel()
-        binding.miniPlayerBar.animate().cancel()
-
-        val targetNavTranslation = if (visible) 0f else slideDownDistance
-        val targetNavScale = if (visible) 1f else 0.92f
-        val targetNavAlpha = if (visible) 1f else 0f
-        val targetMiniTranslation = if (visible) 0f else slideDownDistance
-        binding.floatingNavBar.isEnabled = visible
-
-        if (animate) {
-            val durationMs = if (visible) 300L else 260L
-            binding.floatingNavBar.animate()
-                .translationY(targetNavTranslation)
-                .scaleX(targetNavScale)
-                .scaleY(targetNavScale)
-                .alpha(targetNavAlpha)
-                .setDuration(durationMs)
-                .setInterpolator(fluidMotionInterpolator)
-                .start()
-            binding.miniPlayerBar.animate()
-                .translationY(targetMiniTranslation)
-                .setDuration(durationMs)
-                .setInterpolator(fluidMotionInterpolator)
-                .start()
-        } else {
-            binding.floatingNavBar.translationY = targetNavTranslation
-            binding.floatingNavBar.scaleX = targetNavScale
-            binding.floatingNavBar.scaleY = targetNavScale
-            binding.floatingNavBar.alpha = targetNavAlpha
-            binding.miniPlayerBar.translationY = targetMiniTranslation
-        }
-    }
-
-    private fun setLyricsOverlayVisible(visible: Boolean) {
-        if (isLyricsVisible == visible) return
-        isLyricsVisible = visible
-
-        binding.headerDefaultGroup.visibility = if (visible) View.GONE else View.VISIBLE
-        binding.headerLyricsMiniTrack.visibility = if (visible) View.VISIBLE else View.GONE
-        binding.playerLyricsContainer.visibility = if (visible) View.VISIBLE else View.GONE
-        binding.metadataSection.visibility = if (visible) View.GONE else View.VISIBLE
-
-        syncArtworkVisibilityForMode(viewModel.uiState.value.theme.artworkStyle)
-
-        val state = viewModel.uiState.value
-        val palette = VeyraThemeResolver.resolve(this, state.theme)
-        binding.btnLyricsToggle.imageTintList = ColorStateList.valueOf(
-            if (visible) palette.accent else Color.WHITE
-        )
-
-        if (visible) {
-            lastLyricsTrackId = state.currentTrack?.id
-            viewModel.loadLyricsForCurrentTrack()
-        }
-    }
-
-    private fun renderLyricsState(lyricsState: LyricsLoadState) {
-        if (::style2Controller.isInitialized) {
-            style2Controller.renderLyrics(lyricsState)
-        }
-        when (lyricsState) {
-            LyricsLoadState.Idle -> {
-                binding.lyricsMorphingLoader.visibility = View.GONE
-                binding.lyricsMorphingLoader.setLoading(false)
-                binding.lyricsScrollView.visibility = View.GONE
-                binding.tvLyricsEmpty.visibility = View.GONE
-            }
-            LyricsLoadState.Loading -> {
-                binding.lyricsMorphingLoader.visibility = View.VISIBLE
-                binding.lyricsMorphingLoader.setLoading(true)
-                binding.lyricsScrollView.visibility = View.GONE
-                binding.tvLyricsEmpty.visibility = View.GONE
-            }
-            is LyricsLoadState.Loaded -> {
-                binding.lyricsMorphingLoader.visibility = View.GONE
-                binding.lyricsMorphingLoader.setLoading(false)
-                binding.tvLyricsEmpty.visibility = View.GONE
-                binding.lyricsScrollView.visibility = View.VISIBLE
-                val bodyText = lyricsState.lyrics.plainLyrics
-                    ?.takeIf { it.isNotBlank() }
-                    ?: lyricsState.lyrics.syncedLines.joinToString("\n\n") { it.text }
-                binding.tvLyricsBody.text = bodyText
-                binding.lyricsScrollView.scrollTo(0, 0)
-            }
-            is LyricsLoadState.Empty -> {
-                binding.lyricsMorphingLoader.visibility = View.GONE
-                binding.lyricsMorphingLoader.setLoading(false)
-                binding.lyricsScrollView.visibility = View.GONE
-                binding.tvLyricsEmpty.visibility = View.VISIBLE
-                binding.tvLyricsEmpty.text = lyricsState.reason
-            }
-        }
-    }
-
-    private fun showProgressStyleMenu(anchor: View) {
-        val popup = PopupMenu(this, anchor)
-        ProgressVisualStyle.entries.forEachIndexed { idx, style ->
-            popup.menu.add(0, idx, idx, style.labelEs)
-        }
-        popup.setOnMenuItemClickListener { item ->
-            ProgressVisualStyle.entries.getOrNull(item.itemId)?.let { chosen ->
-                viewModel.setProgressStyle(chosen)
-            }
-            true
-        }
-        popup.show()
-    }
-
-    private fun showAccentPickerMenu(anchor: View) {
-        val popup = PopupMenu(this, anchor)
-        VeyraAccent.entries.forEachIndexed { idx, accent ->
-            popup.menu.add(0, idx, idx, accent.label)
-        }
-        popup.setOnMenuItemClickListener { item ->
-            VeyraAccent.entries.getOrNull(item.itemId)?.let { chosen ->
-                viewModel.setAccent(chosen)
-            }
-            true
-        }
-        popup.show()
-    }
-
-    private fun selectHomeTab(
-        index: Int,
-        syncNavBar: Boolean,
-        animateTransition: Boolean = true
-    ) {
+    private fun selectHomeTab(index: Int, animate: Boolean = true) {
         val clamped = index.coerceIn(0, 3)
-        val previousTab = currentHomeTab
         currentHomeTab = clamped
-        scrollDeltaAccumulator = 0
-        setBottomNavVisible(visible = true, animate = true)
-        if (syncNavBar) {
-            binding.floatingNavBar.setSelectedTab(clamped, animate = animateTransition, notifyListener = false)
-        }
-        collapseBackCallback.isEnabled =
-            viewModel.uiState.value.isPlayerExpanded || viewModel.collectionDetail.value != null || clamped != 0
+        activeSubScreen = WireframeSubScreen.NONE
+        hideKeyboard(searchUi.etInlineSearchQuery)
 
-        // Order matches FloatingNavBarView: 0=Explorar, 1=Biblioteca, 2=Buscar, 3=Ajustes
-        val tabViews = listOf(
-            binding.homeScrollView,
-            binding.libraryViewContainer,
-            binding.searchViewContainer,
-            binding.settingsViewContainer
-        )
-        val shiftPx = 14f * resources.displayMetrics.density
-
-        tabViews.forEachIndexed { idx, view ->
-            view.animate().cancel()
-            if (idx == clamped) {
-                val alreadyActive = view.visibility == View.VISIBLE && previousTab == clamped && view.alpha >= 0.99f
-                if (!alreadyActive) {
-                    view.visibility = View.VISIBLE
-                    if (animateTransition) {
-                        view.alpha = 0f
-                        view.scaleX = 0.95f
-                        view.scaleY = 0.95f
-                        view.translationY = shiftPx
-                        view.animate()
-                            .alpha(1f)
-                            .scaleX(1f)
-                            .scaleY(1f)
-                            .translationY(0f)
-                            .setDuration(280L)
-                            .setInterpolator(fluidMotionInterpolator)
-                            .start()
-                    } else {
-                        view.alpha = 1f
-                        view.scaleX = 1f
-                        view.scaleY = 1f
-                        view.translationY = 0f
-                    }
-                }
-            } else if (view.visibility == View.VISIBLE) {
-                if (animateTransition) {
-                    view.animate()
-                        .alpha(0f)
-                        .scaleX(0.94f)
-                        .scaleY(0.94f)
-                        .translationY(shiftPx * 0.65f)
-                        .setDuration(210L)
-                        .setInterpolator(fluidMotionInterpolator)
-                        .withEndAction {
-                            if (currentHomeTab != idx) {
-                                view.visibility = View.GONE
-                                view.alpha = 1f
-                                view.scaleX = 1f
-                                view.scaleY = 1f
-                                view.translationY = 0f
-                            }
-                        }
-                        .start()
-                } else {
-                    view.visibility = View.GONE
-                    view.alpha = 1f
-                    view.scaleX = 1f
-                    view.scaleY = 1f
-                    view.translationY = 0f
-                }
-            } else {
-                view.visibility = View.GONE
-            }
-        }
-
-        binding.tvHomeTitle.text = when (clamped) {
-            1 -> getString(R.string.library_title)
-            2 -> getString(R.string.search_tab_title)
-            3 -> getString(R.string.settings_title)
-            else -> getString(R.string.home_greeting_two_line)
-        }
-        binding.homeStatusBadge.visibility = if (clamped == 0) View.VISIBLE else View.GONE
+        syncScreenVisibility(animate = animate && !viewModel.uiState.value.theme.reduceAnimations)
+        updateBottomNavTabsVisual(VeyraThemeResolver.resolve(this, viewModel.uiState.value.theme))
+        syncMiniPlayerAndDockVisibility(viewModel.uiState.value)
+        updateBackCallbackState()
 
         if (clamped == 3) {
             updateCacheUsageLabel()
         }
     }
 
-    private fun updateCacheUsageLabel() {
-        lifecycleScope.launch {
-            val bytes = withContext(Dispatchers.IO) {
-                CacheManager.getCacheSizeBytes(this@PlayerActivity)
+    private fun openSubScreen(screen: WireframeSubScreen, focusSearch: Boolean = false) {
+        activeSubScreen = screen
+        syncScreenVisibility(animate = !viewModel.uiState.value.theme.reduceAnimations)
+        syncMiniPlayerAndDockVisibility(viewModel.uiState.value)
+        updateBackCallbackState()
+
+        when (screen) {
+            WireframeSubScreen.SEARCH -> {
+                syncSearchPanelsVisibility()
+                if (focusSearch) {
+                    searchUi.etInlineSearchQuery.requestFocus()
+                    val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                    imm?.showSoftInput(searchUi.etInlineSearchQuery, InputMethodManager.SHOW_IMPLICIT)
+                }
             }
-            val formatted = Formatter.formatShortFileSize(this@PlayerActivity, bytes)
-            binding.tvCacheUsage.text = getString(R.string.settings_cache_usage, formatted)
+            WireframeSubScreen.PLAYLISTS -> {
+                rebuildPlaylistRows(viewModel.uiState.value.allTracks, viewModel.userPlaylists.value)
+            }
+            WireframeSubScreen.APPEARANCE -> {
+                val state = viewModel.uiState.value
+                val palette = VeyraThemeResolver.resolve(this, state.theme)
+                syncSettingsAppearanceCards(state, palette)
+            }
+            WireframeSubScreen.NOTIFICATIONS -> Unit
+            WireframeSubScreen.NONE -> Unit
         }
     }
 
-    private fun applyDisplayMode(mode: VeyraDisplayMode) {
-        if (lastAppliedDisplayMode == mode) return
-        lastAppliedDisplayMode = mode
-        val controller = WindowCompat.getInsetsController(window, window.decorView)
-        when (mode) {
-            VeyraDisplayMode.NORMAL -> {
-                controller.show(WindowInsetsCompat.Type.systemBars())
-            }
-            VeyraDisplayMode.FULLSCREEN -> {
-                controller.systemBarsBehavior =
-                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                controller.hide(WindowInsetsCompat.Type.systemBars())
+    private fun closeSubScreen() {
+        hideKeyboard(searchUi.etInlineSearchQuery)
+        activeSubScreen = WireframeSubScreen.NONE
+        syncScreenVisibility(animate = !viewModel.uiState.value.theme.reduceAnimations)
+        syncMiniPlayerAndDockVisibility(viewModel.uiState.value)
+        updateBackCallbackState()
+    }
+
+    private fun syncScreenVisibility(animate: Boolean) {
+        val tabViews = listOf(
+            homeUi.homeScrollView,
+            homeUi.exploreScrollView,
+            homeUi.libraryViewContainer,
+            homeUi.settingsViewContainer
+        )
+        val subViews = mapOf(
+            WireframeSubScreen.SEARCH to searchUi.root,
+            WireframeSubScreen.PLAYLISTS to playlistsUi.root,
+            WireframeSubScreen.APPEARANCE to appearanceUi.root,
+            WireframeSubScreen.NOTIFICATIONS to notificationsUi.root
+        )
+
+        val targetView: View = if (activeSubScreen != WireframeSubScreen.NONE) {
+            subViews[activeSubScreen] ?: homeUi.homeScrollView
+        } else {
+            tabViews[currentHomeTab]
+        }
+
+        val allViews = tabViews + subViews.values
+        allViews.forEach { view ->
+            view.animate().cancel()
+            if (view === targetView) {
+                if (view.visibility != View.VISIBLE) {
+                    view.visibility = View.VISIBLE
+                    if (animate) {
+                        view.alpha = 0f
+                        view.translationY = 10f * resources.displayMetrics.density
+                        view.animate()
+                            .alpha(1f)
+                            .translationY(0f)
+                            .setDuration(200L)
+                            .setInterpolator(fluidMotionInterpolator)
+                            .start()
+                    } else {
+                        view.alpha = 1f
+                        view.translationY = 0f
+                    }
+                } else {
+                    view.alpha = 1f
+                    view.translationY = 0f
+                }
+            } else {
+                view.visibility = View.GONE
+                view.alpha = 1f
+                view.translationY = 0f
             }
         }
-        ViewCompat.requestApplyInsets(binding.playerRoot)
+    }
+
+    private fun syncMiniPlayerAndDockVisibility(state: PlayerUiState) {
+        val showNav = activeSubScreen == WireframeSubScreen.NONE
+        homeUi.bottomNavDivider.visibility = if (showNav) View.VISIBLE else View.GONE
+        homeUi.bottomNavWireframe.visibility = if (showNav) View.VISIBLE else View.GONE
+
+        val subScreenAllowsMini = when (activeSubScreen) {
+            WireframeSubScreen.NONE,
+            WireframeSubScreen.PLAYLISTS,
+            WireframeSubScreen.NOTIFICATIONS -> true
+            WireframeSubScreen.SEARCH,
+            WireframeSubScreen.APPEARANCE -> false
+        }
+        val showMini = state.currentTrack != null && subScreenAllowsMini
+        homeUi.miniPlayerBar.visibility = if (showMini) View.VISIBLE else View.GONE
+    }
+
+    private fun triggerSearchQuery(query: String) {
+        searchUi.etInlineSearchQuery.setText(query)
+        searchUi.etInlineSearchQuery.setSelection(query.length)
+        viewModel.submitSearchImmediate(query)
+        hideKeyboard(searchUi.etInlineSearchQuery)
+        syncSearchPanelsVisibility()
+    }
+
+    private fun syncSearchPanelsVisibility() {
+        val queryBlank = searchUi.etInlineSearchQuery.text.toString().isBlank()
+        val isIdle = viewModel.searchState.value is RemoteLoadState.Idle
+        val showDiscovery = queryBlank && isIdle
+        searchUi.searchDiscoveryPanel.visibility = if (showDiscovery) View.VISIBLE else View.GONE
+        searchUi.searchResultsPanel.visibility = if (showDiscovery) View.GONE else View.VISIBLE
+        searchUi.btnSearchClear.visibility = if (queryBlank) View.GONE else View.VISIBLE
+    }
+
+    private fun hideKeyboard(view: View) {
+        view.clearFocus()
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.hideSoftInputFromWindow(view.windowToken, 0)
     }
 
     private fun observeUiState() {
@@ -1010,9 +976,35 @@ class PlayerActivity : AppCompatActivity() {
                 }
                 launch {
                     viewModel.userPlaylists.collect { playlists ->
-                        binding.libraryUserPlaylistsSection.visibility =
-                            if (playlists.isEmpty()) View.GONE else View.VISIBLE
-                        userPlaylistsAdapter.submitList(playlists)
+                        rebuildPlaylistRows(viewModel.uiState.value.allTracks, playlists)
+                    }
+                }
+                launch {
+                    viewModel.notifications.collect { items ->
+                        notificationsAdapter.submitList(items)
+                        notificationsUi.tvNotificationsEmpty.visibility =
+                            if (items.isEmpty()) View.VISIBLE else View.GONE
+                        notificationsUi.rvNotifications.visibility =
+                            if (items.isEmpty()) View.GONE else View.VISIBLE
+                        homeUi.viewHomeNotifDot.visibility =
+                            if (items.isEmpty()) View.GONE else View.VISIBLE
+                        if (items.isEmpty()) {
+                            homeUi.tvSettingsNotifCount.visibility = View.GONE
+                        } else {
+                            homeUi.tvSettingsNotifCount.visibility = View.VISIBLE
+                            homeUi.tvSettingsNotifCount.text = items.size.toString()
+                        }
+                    }
+                }
+                launch {
+                    viewModel.recentSearches.collect { queries ->
+                        recentSearchesAdapter.submitList(queries)
+                        searchUi.tvRecentSearchesEmpty.visibility =
+                            if (queries.isEmpty()) View.VISIBLE else View.GONE
+                        searchUi.rvRecentSearches.visibility =
+                            if (queries.isEmpty()) View.GONE else View.VISIBLE
+                        searchUi.btnClearRecentSearches.visibility =
+                            if (queries.isEmpty()) View.INVISIBLE else View.VISIBLE
                     }
                 }
                 launch {
@@ -1047,9 +1039,10 @@ class PlayerActivity : AppCompatActivity() {
                         collectionTracksAdapter.updateDownloadingIds(ids)
                         renderCollectionDownloadButton(viewModel.collectionDetail.value)
                         if (::style2Controller.isInitialized) {
+                            val currentState = viewModel.uiState.value
                             style2Controller.render(
-                                state = viewModel.uiState.value,
-                                palette = VeyraThemeResolver.resolve(this@PlayerActivity, viewModel.uiState.value.theme),
+                                state = currentState,
+                                palette = VeyraThemeResolver.resolve(this@PlayerActivity, currentState.theme),
                                 downloadingIds = ids,
                                 sleepTimerMinutes = viewModel.sleepTimerMinutes.value
                             )
@@ -1076,8 +1069,12 @@ class PlayerActivity : AppCompatActivity() {
             state.theme.playerStyle == PlayerVisualStyle.STYLE_TWO_MODULAR &&
             ::style2Controller.isInitialized &&
             style2Controller.isOverlayOpen()
-        collapseBackCallback.isEnabled =
-            style2Open || isLyricsVisible || state.isPlayerExpanded || viewModel.collectionDetail.value != null || currentHomeTab != 0
+        collapseBackCallback.isEnabled = style2Open ||
+            isLyricsVisible ||
+            state.isPlayerExpanded ||
+            viewModel.collectionDetail.value != null ||
+            activeSubScreen != WireframeSubScreen.NONE ||
+            currentHomeTab != 0
     }
 
     private fun renderState(state: PlayerUiState) {
@@ -1085,34 +1082,7 @@ class PlayerActivity : AppCompatActivity() {
 
         if (lastAppliedThemePalette != palette) {
             lastAppliedThemePalette = palette
-            // Apply Veyra theme tokens across Home + Mini-Player + Full Player (seamless unified surface)
-            binding.playerRoot.setBackgroundColor(palette.background)
-            binding.homeContainer.setBackgroundColor(palette.background)
-            binding.homeTopGlow.visibility = View.GONE
-            binding.fullPlayerOverlay.setBackgroundColor(palette.background)
-            binding.collectionDetailOverlay.setBackgroundColor(palette.background)
-            binding.homeStatusDot.backgroundTintList = ColorStateList.valueOf(palette.accent)
-            binding.statusDot.backgroundTintList = ColorStateList.valueOf(palette.accent)
-            binding.btnLibraryGrantAudioPermission.setTextColor(palette.accent)
-            binding.btnRecRetry.setTextColor(palette.accent)
-            binding.miniProgressBar.progressTintList = ColorStateList.valueOf(palette.accent)
-            binding.morphingLoaderView.setAccentColor(palette.accent)
-            binding.miniMorphingLoader.setAccentColor(palette.accent)
-            binding.recMorphingLoader.setAccentColor(palette.accent)
-            binding.inlineSearchMorphingLoader.setAccentColor(palette.accent)
-            binding.collectionMorphingLoader.setAccentColor(palette.accent)
-            binding.lyricsMorphingLoader.setAccentColor(palette.accent)
-            binding.btnInlineSearchRetry.setTextColor(palette.accent)
-            binding.floatingNavBar.setAccentColor(palette.deepAccent)
-            binding.remainingTimeProgressView.setColors(
-                accent = palette.accent,
-                inactiveTrack = 0x4AF2F4F3,
-                bufferTrack = 0x73F2F4F3
-            )
-            mostPlayedAdapter.setAccentColor(palette.accent)
-            quickDialAdapter.setAccentColor(palette.accent)
-            recommendationsAdapter.setAccentColor(palette.accent)
-            userPlaylistsAdapter.setAccentColor(palette.accent)
+            applyWireframeThemePalette(palette)
         }
         if (lastAppliedProgressStyle != state.theme.progressStyle) {
             lastAppliedProgressStyle = state.theme.progressStyle
@@ -1120,18 +1090,18 @@ class PlayerActivity : AppCompatActivity() {
         }
         collectionTracksAdapter.updateSelection(state.currentTrack?.id, palette.accent)
 
-        // Sync settings visual cards, display mode, artwork style, player style & library tab
-        syncSettingsAppearanceCards(state, palette.accent)
+        syncSettingsAppearanceCards(state, palette)
         applyDisplayMode(state.theme.displayMode)
         applyArtworkDisplayStyle(state.theme.artworkStyle)
         applyPlayerVisualStyle(state.theme.playerStyle)
+        applyDynamicBackgroundSetting(state.theme.dynamicBackground, palette)
         renderLibraryTab(state)
 
-        // Sync expand / shrink player transition
-        applyPlayerExpansionState(state.isPlayerExpanded)
+        applyPlayerExpansionState(state.isPlayerExpanded, reduceAnimations = state.theme.reduceAnimations)
+        syncMiniPlayerAndDockVisibility(state)
 
-        // Permission banner strictly inside Biblioteca
-        binding.libraryPermissionBanner.visibility =
+        // Local audio permission banner strictly inside Biblioteca
+        homeUi.libraryPermissionBanner.visibility =
             if (state.hasAudioPermission) View.GONE else View.VISIBLE
 
         if (::style2Controller.isInitialized) {
@@ -1143,15 +1113,13 @@ class PlayerActivity : AppCompatActivity() {
             )
         }
 
-        // Morphing Loader state (while resolving, buffering, or scanning)
+        // Morphing Loader state (Full Player)
         val loading = state.showMorphingLoader
         binding.loaderBadgeOverlay.visibility = if (loading) View.VISIBLE else View.GONE
         binding.morphingLoaderView.setLoading(loading)
-        binding.miniMorphingLoader.visibility = if (loading) View.VISIBLE else View.GONE
-        binding.miniMorphingLoader.setLoading(loading)
 
-        // Playback status label
-        val statusLabel = when {
+        // Playback status label (Full Player)
+        binding.tvPlaybackStatus.text = when {
             state.isResolvingStream -> getString(R.string.status_resolving)
             state.isScanningLibrary -> getString(R.string.status_scanning)
             state.playback.isBuffering -> getString(R.string.status_buffering)
@@ -1159,47 +1127,34 @@ class PlayerActivity : AppCompatActivity() {
             state.currentTrack != null -> getString(R.string.status_paused)
             else -> getString(R.string.status_idle)
         }
-        binding.tvPlaybackStatus.text = statusLabel
-        binding.tvHomeStatus.text = statusLabel
 
-        // Section 1: 3-column Quick Dial Grid (memoized so 200ms ticks skip list diffing)
-        if (lastQuickDialMostPlayed !== state.mostPlayedTracks ||
-            lastQuickDialSeedTracks !== state.allTracks
+        // Inicio -> Recientes horizontal carousel (memoized)
+        if (lastRecentMostPlayed !== state.mostPlayedTracks ||
+            lastRecentAllTracks !== state.allTracks
         ) {
-            lastQuickDialMostPlayed = state.mostPlayedTracks
-            lastQuickDialSeedTracks = state.allTracks
-            val quickSeed = (state.mostPlayedTracks + state.allTracks)
+            lastRecentMostPlayed = state.mostPlayedTracks
+            lastRecentAllTracks = state.allTracks
+            val recentTracks = (state.mostPlayedTracks + state.allTracks)
                 .distinctBy { it.id }
-                .take(8)
-            if (quickSeed.isEmpty()) {
-                binding.rvQuickDial.visibility = View.GONE
-                binding.tvQuickDialEmpty.visibility = View.VISIBLE
+                .take(12)
+            if (recentTracks.isEmpty()) {
+                homeUi.rvMostPlayed.visibility = View.GONE
+                homeUi.tvMostPlayedEmpty.visibility = View.VISIBLE
             } else {
-                binding.rvQuickDial.visibility = View.VISIBLE
-                binding.tvQuickDialEmpty.visibility = View.GONE
-                val dialItems = quickSeed.map { QuickDialItem.TrackTile(it) } + QuickDialItem.ShuffleTile
-                quickDialAdapter.submitList(dialItems)
+                homeUi.rvMostPlayed.visibility = View.VISIBLE
+                homeUi.tvMostPlayedEmpty.visibility = View.GONE
+                mostPlayedAdapter.submitList(recentTracks)
             }
         }
 
-        // Section 2: Continue Listening horizontal carousel (memoized)
-        if (lastContinueMostPlayed !== state.mostPlayedTracks ||
-            lastContinueAllTracks !== state.allTracks
+        if (lastPlaylistSeedTracks !== state.allTracks &&
+            activeSubScreen == WireframeSubScreen.PLAYLISTS
         ) {
-            lastContinueMostPlayed = state.mostPlayedTracks
-            lastContinueAllTracks = state.allTracks
-            val continueTracks = state.mostPlayedTracks.ifEmpty { state.allTracks.take(10) }
-            if (continueTracks.isEmpty()) {
-                binding.rvMostPlayed.visibility = View.GONE
-                binding.tvMostPlayedEmpty.visibility = View.VISIBLE
-            } else {
-                binding.rvMostPlayed.visibility = View.VISIBLE
-                binding.tvMostPlayedEmpty.visibility = View.GONE
-                mostPlayedAdapter.submitList(continueTracks)
-            }
+            lastPlaylistSeedTracks = state.allTracks
+            rebuildPlaylistRows(state.allTracks, viewModel.userPlaylists.value)
         }
 
-        // Track metadata & artwork (Full Player + Mini-Player)
+        // Track metadata & artwork (Full Player + Clean Mini-Player)
         val track = state.currentTrack
         val durationMs = state.playback.durationMs.takeIf { it > 0L }
             ?: track?.durationMs
@@ -1207,7 +1162,6 @@ class PlayerActivity : AppCompatActivity() {
         val positionMs = state.playback.positionMs.coerceAtMost(durationMs.coerceAtLeast(0L))
         val remainingStr = VeyraTimeFormatter.formatRemaining(positionMs, durationMs)
 
-        // Header queue count badge + Next track pill
         val queueSize = state.activeQueueTracks.size.coerceAtLeast(if (track != null) 1 else 0)
         binding.tvHeaderQueueCount.text = queueSize.toString()
         binding.tvHeaderQueueCount.visibility = if (queueSize > 0) View.VISIBLE else View.GONE
@@ -1237,7 +1191,6 @@ class PlayerActivity : AppCompatActivity() {
         )
 
         if (track != null) {
-            binding.miniPlayerBar.visibility = View.VISIBLE
             binding.tvTrackTitle.text = track.title
             binding.tvTrackArtist.text = track.artist
             binding.tvLyricsHeaderTitle.text = track.title
@@ -1263,8 +1216,9 @@ class PlayerActivity : AppCompatActivity() {
                 if (isAvailableOffline) palette.accent else 0x7AF2F4F3
             )
 
-            binding.tvMiniTitle.text = track.title
-            binding.tvMiniSubtitle.text = "${track.artist} · $remainingStr"
+            // Clean Mini-Player (artwork, title, artist, play/pause ONLY — zero badges)
+            homeUi.tvMiniTitle.text = track.title
+            homeUi.tvMiniSubtitle.text = track.artist
 
             if (isLyricsVisible && lastLyricsTrackId != track.id) {
                 lastLyricsTrackId = track.id
@@ -1311,14 +1265,13 @@ class PlayerActivity : AppCompatActivity() {
                     placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
                     error(R.drawable.artwork_vixy_placeholder_1796229770135)
                 }
-                binding.ivMiniArtwork.load(artUri) {
+                homeUi.ivMiniArtwork.load(artUri) {
                     crossfade(180)
                     placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
                     error(R.drawable.artwork_vixy_placeholder_1796229770135)
                 }
             }
         } else {
-            binding.miniPlayerBar.visibility = View.GONE
             binding.tvTrackTitle.text = getString(R.string.empty_track_title)
             binding.tvTrackArtist.text = getString(R.string.empty_track_artist)
             binding.tvLyricsHeaderTitle.text = getString(R.string.empty_track_title)
@@ -1342,34 +1295,16 @@ class PlayerActivity : AppCompatActivity() {
             }
         }
 
-        // Uiverse Play / Pause animated toggle (both Full Glass Ring & Mini)
-        binding.btnPlayPause.setPlaying(state.playback.isPlaying)
-        binding.btnMiniPlayPause.setPlaying(state.playback.isPlaying)
+        // Play / Pause animated buttons
+        binding.btnPlayPause.setPlaying(state.playback.isPlaying, animate = !state.theme.reduceAnimations)
+        homeUi.btnMiniPlayPause.setPlaying(state.playback.isPlaying, animate = !state.theme.reduceAnimations)
 
-        // Animated outlined transport buttons (Shuffle, Previous, Next, Repeat)
-        binding.btnShuffle.setColors(
-            active = 0xFFFFFFFF.toInt(),
-            inactive = 0x80FFFFFF.toInt(),
-            accent = palette.accent
-        )
+        // Full Player transport buttons
+        binding.btnShuffle.setColors(active = Color.WHITE, inactive = 0x80FFFFFF.toInt(), accent = palette.accent)
         binding.btnShuffle.setTransportActive(state.playback.shuffleEnabled)
-
-        binding.btnPrevious.setColors(
-            active = 0xFFFFFFFF.toInt(),
-            inactive = 0x80FFFFFF.toInt(),
-            accent = palette.accent
-        )
-        binding.btnNext.setColors(
-            active = 0xFFFFFFFF.toInt(),
-            inactive = 0x80FFFFFF.toInt(),
-            accent = palette.accent
-        )
-
-        binding.btnRepeat.setColors(
-            active = 0xFFFFFFFF.toInt(),
-            inactive = 0x80FFFFFF.toInt(),
-            accent = palette.accent
-        )
+        binding.btnPrevious.setColors(active = Color.WHITE, inactive = 0x80FFFFFF.toInt(), accent = palette.accent)
+        binding.btnNext.setColors(active = Color.WHITE, inactive = 0x80FFFFFF.toInt(), accent = palette.accent)
+        binding.btnRepeat.setColors(active = Color.WHITE, inactive = 0x80FFFFFF.toInt(), accent = palette.accent)
         binding.btnRepeat.setRepeatModeState(state.playback.repeatMode)
 
         // Progress & Remaining Time
@@ -1379,18 +1314,13 @@ class PlayerActivity : AppCompatActivity() {
             bufferedMs = state.playback.bufferedPositionMs,
             isPlaying = state.playback.isPlaying
         )
-        binding.miniProgressBar.progress = if (durationMs > 0L) {
-            ((positionMs.toFloat() / durationMs.toFloat()) * 1000f).toInt().coerceIn(0, 1000)
-        } else {
-            0
-        }
 
         if (!isScrubbingLocally) {
             binding.tvElapsedTime.text = VeyraTimeFormatter.formatElapsed(positionMs)
             binding.tvRemainingTime.text = remainingStr
         }
 
-        // Sync open queue sheet with live active queue ordered current -> upcoming
+        // Sync open queue bottom sheet
         queueAdapter?.let { adapter ->
             val ordered = buildOrderedQueueDisplay(state)
             queueOriginalIndices = ordered.map { it.index }
@@ -1400,7 +1330,300 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun syncSettingsAppearanceCards(state: PlayerUiState, @ColorInt accentColor: Int) {
+    private fun applyWireframeThemePalette(palette: VeyraResolvedColors) {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = palette.isLightTheme
+            isAppearanceLightNavigationBars = palette.isLightTheme
+        }
+
+        binding.playerRoot.setBackgroundColor(palette.background)
+        homeUi.homeContainer.setBackgroundColor(palette.background)
+        binding.fullPlayerOverlay.setBackgroundColor(Color.BLACK)
+        binding.collectionDetailOverlay.setBackgroundColor(palette.background)
+
+        // Loaders & buttons
+        binding.statusDot.backgroundTintList = ColorStateList.valueOf(palette.accent)
+        homeUi.btnLibraryGrantAudioPermission.setTextColor(palette.accent)
+        homeUi.btnRecRetry.setTextColor(palette.accent)
+        searchUi.btnInlineSearchRetry.setTextColor(palette.accent)
+        binding.morphingLoaderView.setAccentColor(palette.accent)
+        homeUi.recMorphingLoader.setAccentColor(palette.accent)
+        searchUi.inlineSearchMorphingLoader.setAccentColor(palette.accent)
+        binding.collectionMorphingLoader.setAccentColor(palette.accent)
+        binding.lyricsMorphingLoader.setAccentColor(palette.accent)
+        binding.remainingTimeProgressView.setColors(
+            accent = palette.accent,
+            inactiveTrack = 0x4AF2F4F3,
+            bufferTrack = 0x73F2F4F3
+        )
+
+        // Surfaces & cards across all wireframe tabs & sub-screens
+        val card18 = listOf(
+            homeUi.cardHomePlaylists,
+            homeUi.cardHomeAlbums,
+            homeUi.tvMostPlayedEmpty,
+            homeUi.cardGenreRock,
+            homeUi.cardGenrePop,
+            homeUi.cardGenreElectronic,
+            homeUi.cardGenreGaming,
+            homeUi.cardExploreTop50,
+            homeUi.cardExploreTrending,
+            homeUi.recStatusContainer,
+            homeUi.libraryPermissionBanner,
+            homeUi.libraryEmptyContainer,
+            homeUi.cardSettingsAccount,
+            searchUi.inlineSearchStatusContainer,
+            playlistsUi.cardCreatePlaylist,
+            appearanceUi.cardAppearancePlayerBox,
+            notificationsUi.tvNotificationsEmpty
+        )
+        card18.forEach { it.background = makeRoundedRectDrawable(palette.elevatedSurface, palette.hairline, 18f) }
+
+        homeUi.homeSearchPill.background = makeRoundedRectDrawable(palette.elevatedSurface, palette.hairline, 24f)
+        searchUi.searchBarBox.background = makeRoundedRectDrawable(palette.elevatedSurface, palette.hairline, 24f)
+        homeUi.miniPlayerBar.background = makeRoundedRectDrawable(palette.elevatedSurface, palette.hairline, 20f)
+        homeUi.btnHomeNotifications.background = makeOvalDrawable(palette.elevatedSurface, palette.hairline)
+        homeUi.avatarCircleSettings.background = makeOvalDrawable(palette.cardElevated, palette.hairline)
+        homeUi.miniPlayPauseCircle.background = makeOvalDrawable(palette.cardElevated, palette.hairline)
+
+        homeUi.bottomNavDivider.setBackgroundColor(palette.hairline)
+        homeUi.bottomNavWireframe.setBackgroundColor(palette.background)
+
+        // Text colors (Primary)
+        val primaryTexts = listOf(
+            homeUi.tvHomeTitle,
+            homeUi.tvHomeExploreHeader,
+            homeUi.tvHomePlaylistsLabel,
+            homeUi.tvHomeAlbumsLabel,
+            homeUi.tvHomeRecentHeader,
+            homeUi.tvExploreTitle,
+            homeUi.tvExploreGenresHeader,
+            homeUi.tvGenreRockLabel,
+            homeUi.tvGenrePopLabel,
+            homeUi.tvGenreElecLabel,
+            homeUi.tvGenreGamingLabel,
+            homeUi.tvExplorePlaylistsHeader,
+            homeUi.tvTop50Title,
+            homeUi.tvTrendingTitle,
+            homeUi.tvExploreLiveMixesHeader,
+            homeUi.tvLibraryTitle,
+            homeUi.tvSettingsHeaderTitle,
+            homeUi.tvSettingsUserName,
+            homeUi.tvRowAccount,
+            homeUi.tvRowAppearance,
+            homeUi.tvRowPlayback,
+            homeUi.tvRowNotifications,
+            homeUi.tvRowStorage,
+            homeUi.tvRowPrivacy,
+            homeUi.tvRowAbout,
+            searchUi.tvSearchOverlayTitle,
+            searchUi.etInlineSearchQuery,
+            searchUi.tvSearchRecentHeader,
+            searchUi.tvSearchTrendingHeader,
+            playlistsUi.tvPlaylistsOverlayTitle,
+            playlistsUi.tvCreatePlaylistCardLabel,
+            appearanceUi.tvAppearanceTitle,
+            appearanceUi.tvThemeSectionTitle,
+            appearanceUi.tvAccentSectionTitle,
+            appearanceUi.tvDynamicBgLabel,
+            appearanceUi.tvReduceAnimLabel,
+            appearanceUi.tvSyncLyricsLabel,
+            appearanceUi.tvAppearancePlayerSection,
+            appearanceUi.tvSettingFullscreenLabel,
+            appearanceUi.tvSettingProgressLabel,
+            notificationsUi.tvNotificationsTitle,
+            homeUi.tvMiniTitle
+        )
+        primaryTexts.forEach { it.setTextColor(palette.textPrimary) }
+        searchUi.etInlineSearchQuery.setHintTextColor(palette.textMuted)
+        homeUi.btnLibraryScanLocal.setTextColor(palette.textPrimary)
+        homeUi.btnLibraryScanLocal.strokeColor = ColorStateList.valueOf(palette.hairline)
+
+        // Text colors (Secondary)
+        val secondaryTexts = listOf(
+            homeUi.tvHomeSubtitle,
+            homeUi.tvHomeSearchHint,
+            homeUi.tvHomeSeeAllExplore,
+            homeUi.tvHomeSeeAllRecent,
+            homeUi.tvMostPlayedEmpty,
+            homeUi.tvExploreSeeAllGenres,
+            homeUi.tvExploreSeeAllPlaylists,
+            homeUi.tvTop50Brand,
+            homeUi.tvTrendingBrand,
+            homeUi.tvRecStatusMessage,
+            homeUi.tvLibPermMessage,
+            homeUi.tvLibraryEmpty,
+            homeUi.tvSettingsUserEmail,
+            homeUi.tvSettingsThemeSummary,
+            homeUi.tvSettingsNotifCount,
+            homeUi.tvCacheUsage,
+            searchUi.tvInlineSearchStatusMessage,
+            appearanceUi.tvAppearancePlayerStyleLabel,
+            appearanceUi.tvAppearanceArtworkLabel,
+            appearanceUi.tvSettingProgressValue,
+            notificationsUi.tvNotificationsEmpty,
+            homeUi.tvMiniSubtitle,
+            searchUi.tvRecentSearchesEmpty
+        )
+        secondaryTexts.forEach { it.setTextColor(palette.textSecondary) }
+
+        // Icon tints (Primary)
+        val primaryIcons = listOf(
+            homeUi.ivHomeLogoBars,
+            homeUi.btnHomeNotifications,
+            homeUi.ivHomePlaylistsIcon,
+            homeUi.ivHomeAlbumsIcon,
+            homeUi.btnExploreSearch,
+            homeUi.ivGenreRockIcon,
+            homeUi.ivGenrePopIcon,
+            homeUi.ivGenreElecIcon,
+            homeUi.ivGenreGamingIcon,
+            homeUi.ivTop50Icon,
+            homeUi.ivTrendingIcon,
+            homeUi.btnLibraryCreatePlaylist,
+            homeUi.btnLibrarySearchShortcut,
+            homeUi.ivSettingsHeaderIcon,
+            homeUi.ivSettingsAvatar,
+            homeUi.ivRowAccount,
+            homeUi.ivRowAppearance,
+            homeUi.ivRowPlayback,
+            homeUi.ivRowNotifications,
+            homeUi.ivRowStorage,
+            homeUi.ivRowPrivacy,
+            homeUi.ivRowAbout,
+            searchUi.btnSearchBack,
+            playlistsUi.btnPlaylistsBack,
+            playlistsUi.ivCreatePlaylistPlus,
+            appearanceUi.btnAppearanceBack,
+            appearanceUi.ivThemeLightIcon,
+            appearanceUi.ivThemeDarkIcon,
+            appearanceUi.ivThemeAutoIcon,
+            appearanceUi.ivSettingFullscreenIcon,
+            appearanceUi.ivSettingProgressIcon,
+            notificationsUi.btnNotificationsBack
+        )
+        val primaryTint = ColorStateList.valueOf(palette.textPrimary)
+        primaryIcons.forEach { it.imageTintList = primaryTint }
+        homeUi.btnMiniPlayPause.setIconColor(palette.textPrimary)
+
+        val secondaryTint = ColorStateList.valueOf(palette.textSecondary)
+        listOf(
+            homeUi.ivHomeSearchIcon,
+            homeUi.btnRefreshRecommendations,
+            homeUi.ivSettingsAccountChevron,
+            searchUi.ivSearchBarIcon,
+            searchUi.btnSearchClear,
+            searchUi.btnClearRecentSearches,
+            notificationsUi.btnClearNotifications
+        ).forEach { it.imageTintList = secondaryTint }
+
+        // Dynamic light/dark styling for Filter & Trending Chips
+        val chipBgStateList = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(palette.textPrimary, palette.elevatedSurface)
+        )
+        val chipTextStateList = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(palette.background, palette.textPrimary)
+        )
+        val chipStrokeStateList = ColorStateList.valueOf(palette.hairline)
+        val strokePx = max(1f, 1f * resources.displayMetrics.density)
+        listOf<Chip>(
+            homeUi.chipLibSongs,
+            homeUi.chipLibAlbums,
+            homeUi.chipLibArtists,
+            searchUi.chipSearchAll,
+            searchUi.chipSearchSongs,
+            searchUi.chipSearchAlbums,
+            searchUi.chipSearchPlaylists,
+            searchUi.chipTrendRock,
+            searchUi.chipTrendPop,
+            searchUi.chipTrendEdm,
+            searchUi.chipTrendLofi,
+            searchUi.chipTrendGaming,
+            searchUi.chipTrendAnime
+        ).forEach { chip ->
+            chip.chipBackgroundColor = chipBgStateList
+            chip.setTextColor(chipTextStateList)
+            chip.chipStrokeColor = chipStrokeStateList
+            chip.chipStrokeWidth = strokePx
+        }
+
+        // Collection Detail theme adaptation
+        binding.tvCollectionTitle.setTextColor(palette.textPrimary)
+        binding.tvCollectionSubtitle.setTextColor(palette.textSecondary)
+        binding.tvCollectionTracksHeader.setTextColor(palette.textPrimary)
+        binding.tvCollectionError.setTextColor(palette.textSecondary)
+        binding.btnCollectionEnqueueAll.setTextColor(palette.textPrimary)
+        binding.btnCollectionEnqueueAll.strokeColor = ColorStateList.valueOf(palette.hairline)
+        binding.btnCollectionDownloadAll.setTextColor(palette.textPrimary)
+        binding.btnCollectionDownloadAll.iconTint = primaryTint
+        binding.btnCollectionDownloadAll.strokeColor = ColorStateList.valueOf(palette.hairline)
+        binding.btnCollectionAddTracks.setTextColor(palette.textPrimary)
+        binding.btnCollectionAddTracks.iconTint = primaryTint
+        binding.btnCollectionAddTracks.strokeColor = ColorStateList.valueOf(palette.hairline)
+        collectionTracksAdapter.updateThemeColors(palette)
+
+        // Update all wireframe list adapters
+        mostPlayedAdapter.setAccentColor(palette.accent)
+        mostPlayedAdapter.updateThemeColors(palette)
+        recommendationsAdapter.setAccentColor(palette.accent)
+        recommendationsAdapter.updateThemeColors(palette)
+        libraryAdapter.updateThemeColors(palette)
+        libraryGroupsAdapter.updateThemeColors(palette)
+        inlineSearchAdapter.updateThemeColors(palette)
+        recentSearchesAdapter.updateThemeColors(palette)
+        playlistRowsAdapter.updateThemeColors(palette)
+        notificationsAdapter.updateThemeColors(palette)
+
+        updateBottomNavTabsVisual(palette)
+    }
+
+    private fun updateBottomNavTabsVisual(palette: VeyraResolvedColors) {
+        val tabs = listOf(
+            Triple(homeUi.ivNavHome, homeUi.tvNavHome, 0),
+            Triple(homeUi.ivNavExplore, homeUi.tvNavExplore, 1),
+            Triple(homeUi.ivNavLibrary, homeUi.tvNavLibrary, 2),
+            Triple(homeUi.ivNavSettings, homeUi.tvNavSettings, 3)
+        )
+        tabs.forEach { (icon, label, idx) ->
+            val selected = idx == currentHomeTab
+            val color = if (selected) palette.textPrimary else palette.textMuted
+            icon.imageTintList = ColorStateList.valueOf(color)
+            label.setTextColor(color)
+            label.setTypeface(label.typeface, if (selected) Typeface.BOLD else Typeface.NORMAL)
+        }
+    }
+
+    private fun makeRoundedRectDrawable(
+        @ColorInt fillColor: Int,
+        @ColorInt strokeColor: Int,
+        radiusDp: Float,
+        strokeWidthDp: Float = 1f
+    ): GradientDrawable {
+        val density = resources.displayMetrics.density
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusDp * density
+            setColor(fillColor)
+            setStroke(max(1, (strokeWidthDp * density).toInt()), strokeColor)
+        }
+    }
+
+    private fun makeOvalDrawable(
+        @ColorInt fillColor: Int,
+        @ColorInt strokeColor: Int
+    ): GradientDrawable {
+        val density = resources.displayMetrics.density
+        return GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(fillColor)
+            setStroke(max(1, (1f * density).toInt()), strokeColor)
+        }
+    }
+
+    private fun syncSettingsAppearanceCards(state: PlayerUiState, palette: VeyraResolvedColors) {
+        val accentColor = palette.accent
         if (lastAppliedSettingsState == state.theme && lastAppliedSettingsAccent == accentColor) {
             return
         }
@@ -1408,67 +1631,145 @@ class PlayerActivity : AppCompatActivity() {
         lastAppliedSettingsAccent = accentColor
         isSyncingSettingsUi = true
 
-        val isFullscreen = state.theme.displayMode == VeyraDisplayMode.FULLSCREEN
-        val isObsidian = !isFullscreen && state.theme.surfaceMode == VeyraSurfaceMode.OLED_BLACK
-        val isCarbon = !isFullscreen && state.theme.surfaceMode == VeyraSurfaceMode.CARBON_CONTRAST
+        // Ajustes header profile + summaries
+        homeUi.tvSettingsUserName.text = state.theme.userName.ifBlank { getString(R.string.settings_user_default) }
+        homeUi.tvSettingsThemeSummary.text = state.theme.themeMode.labelEs
 
-        binding.framePreviewObsidian.setBackgroundResource(
-            if (isObsidian) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
+        // Theme cards: Claro / Oscuro / Automático
+        val isLight = state.theme.themeMode == VeyraThemeMode.LIGHT
+        val isDark = state.theme.themeMode == VeyraThemeMode.DARK
+        val isAuto = state.theme.themeMode == VeyraThemeMode.AUTO
+
+        appearanceUi.cardThemeLight.background = makeRoundedRectDrawable(
+            fillColor = palette.elevatedSurface,
+            strokeColor = if (isLight) palette.textPrimary else palette.hairline,
+            radiusDp = 16f,
+            strokeWidthDp = if (isLight) 1.8f else 1f
         )
-        binding.framePreviewCarbon.setBackgroundResource(
-            if (isCarbon) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
+        appearanceUi.cardThemeDark.background = makeRoundedRectDrawable(
+            fillColor = palette.elevatedSurface,
+            strokeColor = if (isDark) palette.textPrimary else palette.hairline,
+            radiusDp = 16f,
+            strokeWidthDp = if (isDark) 1.8f else 1f
         )
-        binding.framePreviewFullscreen.setBackgroundResource(
-            if (isFullscreen) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
+        appearanceUi.cardThemeAuto.background = makeRoundedRectDrawable(
+            fillColor = palette.elevatedSurface,
+            strokeColor = if (isAuto) palette.textPrimary else palette.hairline,
+            radiusDp = 16f,
+            strokeWidthDp = if (isAuto) 1.8f else 1f
         )
 
+        appearanceUi.tvThemeLightLabel.setTextColor(if (isLight) palette.textPrimary else palette.textSecondary)
+        appearanceUi.tvThemeDarkLabel.setTextColor(if (isDark) palette.textPrimary else palette.textSecondary)
+        appearanceUi.tvThemeAutoLabel.setTextColor(if (isAuto) palette.textPrimary else palette.textSecondary)
+
+        // 8 Accent swatches ring selection
+        val rings = listOf(
+            appearanceUi.swatchRing0,
+            appearanceUi.swatchRing1,
+            appearanceUi.swatchRing2,
+            appearanceUi.swatchRing3,
+            appearanceUi.swatchRing4,
+            appearanceUi.swatchRing5,
+            appearanceUi.swatchRing6,
+            appearanceUi.swatchRing7
+        )
+        val circles = listOf(
+            appearanceUi.swatchCircle0,
+            appearanceUi.swatchCircle1,
+            appearanceUi.swatchCircle2,
+            appearanceUi.swatchCircle3,
+            appearanceUi.swatchCircle4,
+            appearanceUi.swatchCircle5,
+            appearanceUi.swatchCircle6,
+            appearanceUi.swatchCircle7
+        )
+        val ringColor = ColorStateList.valueOf(palette.textPrimary)
+        VeyraAccent.entries.forEachIndexed { idx, entry ->
+            rings.getOrNull(idx)?.apply {
+                visibility = if (entry == state.theme.accent) View.VISIBLE else View.GONE
+                backgroundTintList = ringColor
+            }
+            circles.getOrNull(idx)?.backgroundTintList = ColorStateList.valueOf(getColor(entry.colorRes))
+        }
+
+        // Apariencia switches
+        val offTrack = if (palette.isLightTheme) 0x330A0908 else 0x38F2F4F3
+        appearanceUi.switchDynamicBg.isChecked = state.theme.dynamicBackground
+        appearanceUi.switchDynamicBg.trackTintList = ColorStateList.valueOf(
+            if (state.theme.dynamicBackground) accentColor else offTrack
+        )
+        appearanceUi.switchReduceAnimations.isChecked = state.theme.reduceAnimations
+        appearanceUi.switchReduceAnimations.trackTintList = ColorStateList.valueOf(
+            if (state.theme.reduceAnimations) accentColor else offTrack
+        )
+        appearanceUi.switchSyncLyrics.isChecked = state.theme.syncLyricsEnabled
+        appearanceUi.switchSyncLyrics.trackTintList = ColorStateList.valueOf(
+            if (state.theme.syncLyricsEnabled) accentColor else offTrack
+        )
+
+        // Player Style & Artwork Style cards inside Apariencia
         val accentTint = ColorStateList.valueOf(accentColor)
-        binding.ivCheckObsidian.visibility = if (isObsidian) View.VISIBLE else View.GONE
-        binding.ivCheckObsidian.backgroundTintList = accentTint
-        binding.ivCheckCarbon.visibility = if (isCarbon) View.VISIBLE else View.GONE
-        binding.ivCheckCarbon.backgroundTintList = accentTint
-        binding.ivCheckFullscreen.visibility = if (isFullscreen) View.VISIBLE else View.GONE
-        binding.ivCheckFullscreen.backgroundTintList = accentTint
-
-        val isAmbientArt = state.theme.artworkStyle == ArtworkDisplayStyle.PHOTO_AMBIENT
-        binding.framePreviewArtAmbient.setBackgroundResource(
-            if (isAmbientArt) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
-        )
-        binding.framePreviewArt75Fade.setBackgroundResource(
-            if (!isAmbientArt) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
-        )
-        binding.ivCheckArtAmbient.visibility = if (isAmbientArt) View.VISIBLE else View.GONE
-        binding.ivCheckArtAmbient.backgroundTintList = accentTint
-        binding.ivCheckArt75.visibility = if (!isAmbientArt) View.VISIBLE else View.GONE
-        binding.ivCheckArt75.backgroundTintList = accentTint
-
         val isStyleOne = state.theme.playerStyle == PlayerVisualStyle.STYLE_ONE_IMMERSIVE
-        binding.framePreviewPlayerStyle1.setBackgroundResource(
+        appearanceUi.framePreviewPlayerStyle1.setBackgroundResource(
             if (isStyleOne) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
         )
-        binding.framePreviewPlayerStyle2.setBackgroundResource(
+        appearanceUi.framePreviewPlayerStyle2.setBackgroundResource(
             if (!isStyleOne) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
         )
-        binding.ivCheckPlayerStyle1.visibility = if (isStyleOne) View.VISIBLE else View.GONE
-        binding.ivCheckPlayerStyle1.backgroundTintList = accentTint
-        binding.ivCheckPlayerStyle2.visibility = if (!isStyleOne) View.VISIBLE else View.GONE
-        binding.ivCheckPlayerStyle2.backgroundTintList = accentTint
-        binding.tvPreviewPlayerStyle1Label.setTextColor(
-            getColor(if (isStyleOne) R.color.vixy_text_primary else R.color.vixy_text_secondary)
+        appearanceUi.ivCheckPlayerStyle1.visibility = if (isStyleOne) View.VISIBLE else View.GONE
+        appearanceUi.ivCheckPlayerStyle1.backgroundTintList = accentTint
+        appearanceUi.ivCheckPlayerStyle2.visibility = if (!isStyleOne) View.VISIBLE else View.GONE
+        appearanceUi.ivCheckPlayerStyle2.backgroundTintList = accentTint
+        appearanceUi.tvPreviewPlayerStyle1Label.setTextColor(
+            if (isStyleOne) palette.textPrimary else palette.textSecondary
         )
-        binding.tvPreviewPlayerStyle2Label.setTextColor(
-            getColor(if (!isStyleOne) R.color.vixy_text_primary else R.color.vixy_text_secondary)
+        appearanceUi.tvPreviewPlayerStyle2Label.setTextColor(
+            if (!isStyleOne) palette.textPrimary else palette.textSecondary
         )
 
-        binding.switchFullscreenMode.isChecked = isFullscreen
-        binding.switchFullscreenMode.trackTintList = ColorStateList.valueOf(
-            if (isFullscreen) accentColor else 0x38F2F4F3
+        val isAmbientArt = state.theme.artworkStyle == ArtworkDisplayStyle.PHOTO_AMBIENT
+        appearanceUi.framePreviewArtAmbient.setBackgroundResource(
+            if (isAmbientArt) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
         )
-        binding.tvSettingProgressValue.text = state.theme.progressStyle.labelEs
-        binding.tvSettingAccentValue.text = state.theme.accent.label
-        binding.viewSettingAccentDot.backgroundTintList = accentTint
+        appearanceUi.framePreviewArt75Fade.setBackgroundResource(
+            if (!isAmbientArt) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
+        )
+        appearanceUi.ivCheckArtAmbient.visibility = if (isAmbientArt) View.VISIBLE else View.GONE
+        appearanceUi.ivCheckArtAmbient.backgroundTintList = accentTint
+        appearanceUi.ivCheckArt75.visibility = if (!isAmbientArt) View.VISIBLE else View.GONE
+        appearanceUi.ivCheckArt75.backgroundTintList = accentTint
+        appearanceUi.tvPreviewArtAmbientLabel.setTextColor(
+            if (isAmbientArt) palette.textPrimary else palette.textSecondary
+        )
+        appearanceUi.tvPreviewArt75Label.setTextColor(
+            if (!isAmbientArt) palette.textPrimary else palette.textSecondary
+        )
+
+        val isFullscreen = state.theme.displayMode == VeyraDisplayMode.FULLSCREEN
+        appearanceUi.switchFullscreenMode.isChecked = isFullscreen
+        appearanceUi.switchFullscreenMode.trackTintList = ColorStateList.valueOf(
+            if (isFullscreen) accentColor else offTrack
+        )
+        appearanceUi.tvSettingProgressValue.text = state.theme.progressStyle.labelEs
 
         isSyncingSettingsUi = false
+    }
+
+    private fun applyDynamicBackgroundSetting(enabled: Boolean, palette: VeyraResolvedColors) {
+        if (lastAppliedDynamicBg == enabled) return
+        lastAppliedDynamicBg = enabled
+        binding.ivPlayerBlurredBg.alpha = if (enabled) 1f else 0f
+        if (enabled) {
+            applyAmbientGradientDrawable(currentAmbientPalette)
+        } else {
+            val darkSolid = ArtworkAmbientPalette(
+                ambientBase = 0xFF141214.toInt(),
+                ambientMid = 0xFF0E0D0E.toInt(),
+                ambientBottom = palette.background.takeIf { !palette.isLightTheme } ?: 0xFF0A0908.toInt()
+            )
+            applyAmbientGradientDrawable(darkSolid)
+        }
     }
 
     private fun applyPlayerVisualStyle(style: PlayerVisualStyle) {
@@ -1487,11 +1788,12 @@ class PlayerActivity : AppCompatActivity() {
         incoming.animate().cancel()
         outgoing.animate().cancel()
 
-        if (isInitial) {
+        if (isInitial || viewModel.uiState.value.theme.reduceAnimations) {
             incoming.visibility = View.VISIBLE
             incoming.alpha = 1f
             outgoing.visibility = View.GONE
             outgoing.alpha = 1f
+            updateBackCallbackState()
             return
         }
 
@@ -1536,13 +1838,324 @@ class PlayerActivity : AppCompatActivity() {
                 binding.cardCenterArtwork.visibility = View.GONE
                 binding.artworkStage.visibility = View.VISIBLE
                 binding.artworkStage.alpha = if (isLyricsVisible) 0.14f else 1f
-                // Keep scrim gone in 75% fade mode so there is zero top fade & zero horizontal seam at 75%
                 binding.viewPlayerBlurScrim.visibility = View.GONE
                 val lp = binding.artworkStage.layoutParams as? ConstraintLayout.LayoutParams
                 if (lp != null) {
                     lp.matchConstraintPercentHeight = 0.75f
                     binding.artworkStage.layoutParams = lp
                 }
+            }
+        }
+    }
+
+    private fun setLyricsOverlayVisible(visible: Boolean) {
+        if (isLyricsVisible == visible) return
+        isLyricsVisible = visible
+
+        binding.headerDefaultGroup.visibility = if (visible) View.GONE else View.VISIBLE
+        binding.headerLyricsMiniTrack.visibility = if (visible) View.VISIBLE else View.GONE
+        binding.playerLyricsContainer.visibility = if (visible) View.VISIBLE else View.GONE
+        binding.metadataSection.visibility = if (visible) View.GONE else View.VISIBLE
+
+        syncArtworkVisibilityForMode(viewModel.uiState.value.theme.artworkStyle)
+
+        val state = viewModel.uiState.value
+        val palette = VeyraThemeResolver.resolve(this, state.theme)
+        binding.btnLyricsToggle.imageTintList = ColorStateList.valueOf(
+            if (visible) palette.accent else Color.WHITE
+        )
+
+        if (visible) {
+            lastLyricsTrackId = state.currentTrack?.id
+            viewModel.loadLyricsForCurrentTrack()
+        }
+        updateBackCallbackState()
+    }
+
+    private fun renderLyricsState(lyricsState: LyricsLoadState) {
+        if (::style2Controller.isInitialized) {
+            style2Controller.renderLyrics(lyricsState)
+        }
+        when (lyricsState) {
+            LyricsLoadState.Idle -> {
+                binding.lyricsMorphingLoader.visibility = View.GONE
+                binding.lyricsMorphingLoader.setLoading(false)
+                binding.lyricsScrollView.visibility = View.GONE
+                binding.tvLyricsEmpty.visibility = View.GONE
+            }
+            LyricsLoadState.Loading -> {
+                binding.lyricsMorphingLoader.visibility = View.VISIBLE
+                binding.lyricsMorphingLoader.setLoading(true)
+                binding.lyricsScrollView.visibility = View.GONE
+                binding.tvLyricsEmpty.visibility = View.GONE
+            }
+            is LyricsLoadState.Loaded -> {
+                binding.lyricsMorphingLoader.visibility = View.GONE
+                binding.lyricsMorphingLoader.setLoading(false)
+                binding.tvLyricsEmpty.visibility = View.GONE
+                binding.lyricsScrollView.visibility = View.VISIBLE
+                val bodyText = lyricsState.lyrics.plainLyrics
+                    ?.takeIf { it.isNotBlank() }
+                    ?: lyricsState.lyrics.syncedLines.joinToString("\n\n") { it.text }
+                binding.tvLyricsBody.text = bodyText
+                binding.lyricsScrollView.scrollTo(0, 0)
+            }
+            is LyricsLoadState.Empty -> {
+                binding.lyricsMorphingLoader.visibility = View.GONE
+                binding.lyricsMorphingLoader.setLoading(false)
+                binding.lyricsScrollView.visibility = View.GONE
+                binding.tvLyricsEmpty.visibility = View.VISIBLE
+                binding.tvLyricsEmpty.text = lyricsState.reason
+            }
+        }
+    }
+
+    private fun renderLibraryTab(state: PlayerUiState, forceRefresh: Boolean = false) {
+        val palette = VeyraThemeResolver.resolve(this, state.theme)
+        libraryAdapter.updateSelection(state.currentTrack?.id, palette.accent)
+
+        val tracksChanged = cachedLibAllTracks !== state.allTracks
+        val filterChanged = cachedLibFilter != libraryFilterMode
+        if (!tracksChanged && !filterChanged && !forceRefresh) return
+
+        cachedLibAllTracks = state.allTracks
+        cachedLibFilter = libraryFilterMode
+
+        when (libraryFilterMode) {
+            LibraryFilterMode.SONGS -> {
+                val sorted = state.allTracks.reversed()
+                libraryAdapter.submitList(sorted)
+                homeUi.rvLibraryGroups.visibility = View.GONE
+                if (sorted.isEmpty()) {
+                    homeUi.rvLibraryTracks.visibility = View.GONE
+                    homeUi.libraryEmptyContainer.visibility = View.VISIBLE
+                    homeUi.tvLibraryEmpty.text = getString(R.string.library_empty)
+                } else {
+                    homeUi.rvLibraryTracks.visibility = View.VISIBLE
+                    homeUi.libraryEmptyContainer.visibility = View.GONE
+                }
+            }
+            LibraryFilterMode.ALBUMS -> {
+                val groups = state.allTracks
+                    .groupBy { it.album.ifBlank { "Álbum desconocido" } }
+                    .entries
+                    .sortedBy { it.key.lowercase() }
+                    .map { (album, tracks) ->
+                        val artistName = tracks.firstOrNull { it.artist.isNotBlank() }?.artist.orEmpty()
+                        LibraryGroupUiItem(
+                            key = "alb_$album",
+                            title = album,
+                            subtitle = listOfNotNull(
+                                artistName.takeIf { it.isNotBlank() },
+                                getString(R.string.library_group_songs_fmt, tracks.size)
+                            ).joinToString(" · "),
+                            artworkUri = tracks.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri,
+                            tracks = tracks
+                        )
+                    }
+                libraryGroupsAdapter.submitList(groups)
+                homeUi.rvLibraryTracks.visibility = View.GONE
+                if (groups.isEmpty()) {
+                    homeUi.rvLibraryGroups.visibility = View.GONE
+                    homeUi.libraryEmptyContainer.visibility = View.VISIBLE
+                    homeUi.tvLibraryEmpty.text = getString(R.string.library_groups_empty)
+                } else {
+                    homeUi.rvLibraryGroups.visibility = View.VISIBLE
+                    homeUi.libraryEmptyContainer.visibility = View.GONE
+                }
+            }
+            LibraryFilterMode.ARTISTS -> {
+                val groups = state.allTracks
+                    .groupBy { it.artist.ifBlank { "Artista desconocido" } }
+                    .entries
+                    .sortedBy { it.key.lowercase() }
+                    .map { (artist, tracks) ->
+                        LibraryGroupUiItem(
+                            key = "art_$artist",
+                            title = artist,
+                            subtitle = getString(R.string.library_group_songs_fmt, tracks.size),
+                            artworkUri = tracks.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri,
+                            tracks = tracks
+                        )
+                    }
+                libraryGroupsAdapter.submitList(groups)
+                homeUi.rvLibraryTracks.visibility = View.GONE
+                if (groups.isEmpty()) {
+                    homeUi.rvLibraryGroups.visibility = View.GONE
+                    homeUi.libraryEmptyContainer.visibility = View.VISIBLE
+                    homeUi.tvLibraryEmpty.text = getString(R.string.library_groups_empty)
+                } else {
+                    homeUi.rvLibraryGroups.visibility = View.VISIBLE
+                    homeUi.libraryEmptyContainer.visibility = View.GONE
+                }
+            }
+        }
+    }
+
+    private fun rebuildPlaylistRows(allTracks: List<Track>, playlists: List<UserPlaylist>) {
+        val favorites = allTracks.filter { it.isFavorite }
+        val favMinutes = (favorites.sumOf { it.durationMs } / 60_000L).toInt()
+        val offline = allTracks.filter { it.isCachedOffline || it.sourceType == AudioSourceType.LOCAL }
+        val offlineMinutes = (offline.sumOf { it.durationMs } / 60_000L).toInt()
+
+        val rows = buildList {
+            add(
+                PlaylistRowUiItem.SmartRow(
+                    stableId = "smart_favorites",
+                    title = getString(R.string.playlists_favorites_title),
+                    subtitle = getString(R.string.playlists_meta_fmt, favorites.size, favMinutes),
+                    isFavorites = true,
+                    tracks = favorites
+                )
+            )
+            add(
+                PlaylistRowUiItem.SmartRow(
+                    stableId = "smart_offline",
+                    title = getString(R.string.playlists_offline_title),
+                    subtitle = getString(R.string.playlists_meta_fmt, offline.size, offlineMinutes),
+                    isFavorites = false,
+                    tracks = offline
+                )
+            )
+            playlists.forEach { pl ->
+                val min = (pl.tracks.sumOf { it.durationMs } / 60_000L).toInt()
+                add(
+                    PlaylistRowUiItem.UserRow(
+                        playlist = pl,
+                        subtitle = getString(R.string.playlists_meta_fmt, pl.trackCount, min)
+                    )
+                )
+            }
+        }
+        playlistRowsAdapter.submitList(rows)
+    }
+
+    private fun showLibraryTrackPopupMenu(anchor: View, track: Track) {
+        val popup = PopupMenu(this, anchor)
+        popup.menu.add(0, 1, 0, R.string.action_add_to_queue)
+        popup.menu.add(0, 2, 1, R.string.player_option_add_to_playlist)
+        popup.menu.add(
+            0,
+            3,
+            2,
+            if (track.isFavorite) "Quitar de Favoritas" else getString(R.string.action_toggle_favorite)
+        )
+        if (track.sourceType != AudioSourceType.LOCAL) {
+            popup.menu.add(
+                0,
+                4,
+                3,
+                if (track.isCachedOffline) R.string.player_option_download_ready
+                else R.string.action_download_track
+            )
+        }
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                1 -> viewModel.addSearchTrackToQueue(track)
+                2 -> showAddTrackToPlaylistPickerDialog(track)
+                3 -> viewModel.toggleFavoriteTrack(track)
+                4 -> viewModel.toggleDownloadOrRemoveTrack(track)
+            }
+            true
+        }
+        popup.show()
+    }
+
+    private fun renderInlineSearchState(searchState: RemoteLoadState<SearchResultPage>) {
+        syncSearchPanelsVisibility()
+        when (searchState) {
+            RemoteLoadState.Idle -> {
+                searchUi.rvInlineSearchResults.visibility = View.GONE
+                searchUi.inlineSearchLoadingContainer.visibility = View.GONE
+                searchUi.inlineSearchMorphingLoader.setLoading(false)
+                searchUi.inlineSearchStatusContainer.visibility = View.VISIBLE
+                searchUi.tvInlineSearchStatusMessage.text = getString(R.string.search_idle_prompt)
+                searchUi.btnInlineSearchRetry.visibility = View.GONE
+                searchUi.btnInlineSearchLoadMore.visibility = View.GONE
+            }
+            is RemoteLoadState.Loading -> {
+                searchUi.inlineSearchStatusContainer.visibility = View.GONE
+                searchUi.inlineSearchLoadingContainer.visibility = View.VISIBLE
+                searchUi.inlineSearchMorphingLoader.setLoading(true)
+                if (!searchState.isPagination) {
+                    searchUi.rvInlineSearchResults.visibility = View.GONE
+                    searchUi.btnInlineSearchLoadMore.visibility = View.GONE
+                }
+            }
+            is RemoteLoadState.Success -> {
+                searchUi.inlineSearchLoadingContainer.visibility = View.GONE
+                searchUi.inlineSearchMorphingLoader.setLoading(false)
+                searchUi.inlineSearchStatusContainer.visibility = View.GONE
+                searchUi.rvInlineSearchResults.visibility = View.VISIBLE
+                inlineSearchAdapter.submitList(searchState.data.toCatalogItems())
+                searchUi.btnInlineSearchLoadMore.visibility =
+                    if (searchState.data.hasMore) View.VISIBLE else View.GONE
+            }
+            is RemoteLoadState.Empty -> {
+                searchUi.rvInlineSearchResults.visibility = View.GONE
+                searchUi.inlineSearchLoadingContainer.visibility = View.GONE
+                searchUi.inlineSearchMorphingLoader.setLoading(false)
+                searchUi.inlineSearchStatusContainer.visibility = View.VISIBLE
+                searchUi.tvInlineSearchStatusMessage.text = getString(R.string.search_empty_prompt)
+                searchUi.btnInlineSearchRetry.visibility = View.GONE
+                searchUi.btnInlineSearchLoadMore.visibility = View.GONE
+            }
+            is RemoteLoadState.Error -> {
+                searchUi.rvInlineSearchResults.visibility = View.GONE
+                searchUi.inlineSearchLoadingContainer.visibility = View.GONE
+                searchUi.inlineSearchMorphingLoader.setLoading(false)
+                searchUi.inlineSearchStatusContainer.visibility = View.VISIBLE
+                searchUi.tvInlineSearchStatusMessage.text = searchState.error.userMessage
+                searchUi.btnInlineSearchRetry.visibility =
+                    if (searchState.canRetry) View.VISIBLE else View.GONE
+                searchUi.btnInlineSearchLoadMore.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun renderRecommendations(recState: RemoteLoadState<List<RecommendedPlaylist>>) {
+        val isOfflineError = recState is RemoteLoadState.Error
+        val offlineVis = if (isOfflineError) View.VISIBLE else View.GONE
+        homeUi.ivGenreRockOffline.visibility = offlineVis
+        homeUi.ivGenrePopOffline.visibility = offlineVis
+        homeUi.ivGenreElecOffline.visibility = offlineVis
+        homeUi.ivGenreGamingOffline.visibility = offlineVis
+
+        when (recState) {
+            RemoteLoadState.Idle -> {
+                homeUi.recLoadingContainer.visibility = View.GONE
+                homeUi.recMorphingLoader.setLoading(false)
+                homeUi.recStatusContainer.visibility = View.GONE
+                homeUi.rvRecommendations.visibility = View.GONE
+            }
+            is RemoteLoadState.Loading -> {
+                homeUi.recStatusContainer.visibility = View.GONE
+                homeUi.rvRecommendations.visibility = View.GONE
+                homeUi.recLoadingContainer.visibility = View.VISIBLE
+                homeUi.recMorphingLoader.setLoading(true)
+            }
+            is RemoteLoadState.Success -> {
+                homeUi.recLoadingContainer.visibility = View.GONE
+                homeUi.recMorphingLoader.setLoading(false)
+                homeUi.recStatusContainer.visibility = View.GONE
+                homeUi.rvRecommendations.visibility = View.VISIBLE
+                recommendationsAdapter.submitList(recState.data)
+            }
+            is RemoteLoadState.Empty -> {
+                homeUi.recLoadingContainer.visibility = View.GONE
+                homeUi.recMorphingLoader.setLoading(false)
+                homeUi.rvRecommendations.visibility = View.GONE
+                homeUi.recStatusContainer.visibility = View.VISIBLE
+                homeUi.tvRecStatusMessage.text = getString(R.string.home_rec_empty)
+                homeUi.btnRecRetry.visibility = View.GONE
+            }
+            is RemoteLoadState.Error -> {
+                homeUi.recLoadingContainer.visibility = View.GONE
+                homeUi.recMorphingLoader.setLoading(false)
+                homeUi.rvRecommendations.visibility = View.GONE
+                homeUi.recStatusContainer.visibility = View.VISIBLE
+                homeUi.tvRecStatusMessage.text = recState.error.userMessage
+                homeUi.btnRecRetry.visibility = if (recState.canRetry) View.VISIBLE else View.GONE
             }
         }
     }
@@ -1566,13 +2179,18 @@ class PlayerActivity : AppCompatActivity() {
         lastRenderedCollectionKey = collectionKey
 
         if (overlay.visibility != View.VISIBLE) {
-            overlay.alpha = 0f
-            overlay.visibility = View.VISIBLE
-            overlay.animate()
-                .alpha(1f)
-                .setDuration(220L)
-                .setInterpolator(DecelerateInterpolator())
-                .start()
+            if (viewModel.uiState.value.theme.reduceAnimations) {
+                overlay.alpha = 1f
+                overlay.visibility = View.VISIBLE
+            } else {
+                overlay.alpha = 0f
+                overlay.visibility = View.VISIBLE
+                overlay.animate()
+                    .alpha(1f)
+                    .setDuration(220L)
+                    .setInterpolator(DecelerateInterpolator())
+                    .start()
+            }
         }
 
         if (isNewCollection) {
@@ -1660,8 +2278,70 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
+    private fun applyPlayerExpansionState(expanded: Boolean, reduceAnimations: Boolean) {
+        updateBackCallbackState()
+        if (renderedExpandedState == expanded) return
+
+        val isInitialRender = renderedExpandedState == null
+        renderedExpandedState = expanded
+
+        val overlay = binding.fullPlayerOverlay
+        overlay.animate().cancel()
+
+        if (isInitialRender || reduceAnimations) {
+            overlay.visibility = if (expanded) View.VISIBLE else View.GONE
+            overlay.alpha = if (expanded) 1f else 0f
+            overlay.translationY = 0f
+            overlay.scaleX = 1f
+            overlay.scaleY = 1f
+            return
+        }
+
+        val shiftY = (binding.playerRoot.height.takeIf { it > 0 } ?: 1000) * 0.18f
+
+        if (expanded) {
+            overlay.visibility = View.VISIBLE
+            overlay.alpha = 0f
+            overlay.translationY = shiftY
+            overlay.scaleX = 0.96f
+            overlay.scaleY = 0.96f
+            overlay.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(260L)
+                .setInterpolator(DecelerateInterpolator())
+                .start()
+        } else {
+            overlay.animate()
+                .alpha(0f)
+                .translationY(shiftY)
+                .scaleX(0.95f)
+                .scaleY(0.95f)
+                .setDuration(240L)
+                .setInterpolator(DecelerateInterpolator())
+                .withEndAction {
+                    if (renderedExpandedState == false) {
+                        overlay.visibility = View.GONE
+                    }
+                }
+                .start()
+        }
+    }
+
     private fun applyDynamicAmbientPalette(target: ArtworkAmbientPalette) {
+        if (!viewModel.uiState.value.theme.dynamicBackground) {
+            val palette = VeyraThemeResolver.resolve(this, viewModel.uiState.value.theme)
+            applyDynamicBackgroundSetting(enabled = false, palette = palette)
+            return
+        }
         if (currentAmbientPalette == target) {
+            applyAmbientGradientDrawable(target)
+            return
+        }
+        if (viewModel.uiState.value.theme.reduceAnimations) {
+            currentAmbientPalette = target
             applyAmbientGradientDrawable(target)
             return
         }
@@ -1714,13 +2394,11 @@ class PlayerActivity : AppCompatActivity() {
             Color.blue(palette.ambientBottom)
         )
 
-        // Repeated bottomOpaque guarantees ambientBottom is already 100% reached before the 75% mark
         binding.viewPlayerAmbientOverlay.background = GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(base, mid, bottomOpaque, bottomOpaque)
         )
 
-        // Strictly downward-only fade ending at 100% opaque ambientBottom -> zero horizontal seam at 75%
         val bR = Color.red(palette.ambientBottom)
         val bG = Color.green(palette.ambientBottom)
         val bB = Color.blue(palette.ambientBottom)
@@ -1739,212 +2417,98 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun sortLibraryTracks(tracks: List<Track>): List<Track> {
-        return when (librarySortMode) {
-            1 -> tracks.sortedWith(
-                compareByDescending<Track> { it.playCount }
-                    .thenBy { it.title.lowercase() }
-            )
-            2 -> tracks.sortedBy { it.title.lowercase() }
-            else -> tracks.reversed()
-        }
-    }
-
-    private fun renderLibraryTab(state: PlayerUiState) {
-        val palette = VeyraThemeResolver.resolve(this, state.theme)
-
-        // Update sort bar indicator
-        binding.tvLibrarySortLabel.text = when (librarySortMode) {
-            1 -> getString(R.string.library_sort_most_played)
-            2 -> getString(R.string.library_sort_title)
-            else -> getString(R.string.library_sort_recent)
-        }
-        binding.tvLibrarySortLabel.setTextColor(palette.accent)
-        binding.ivLibrarySortArrow.imageTintList = ColorStateList.valueOf(palette.accent)
-
-        binding.librarySmartGrid.visibility = if (isLibraryGridVisible) View.VISIBLE else View.GONE
-        binding.btnLibraryLayoutToggle.imageTintList = ColorStateList.valueOf(
-            if (isLibraryGridVisible) Color.WHITE else palette.accent
-        )
-
-        libraryAdapter.updateSelection(state.currentTrack?.id, palette.accent)
-
-        val tracksChanged = cachedLibAllTracks !== state.allTracks ||
-            cachedLibMostPlayed !== state.mostPlayedTracks
-        val sortChanged = cachedLibSort != librarySortMode
-        if (!tracksChanged && !sortChanged) {
-            return
-        }
-
-        cachedLibAllTracks = state.allTracks
-        cachedLibMostPlayed = state.mostPlayedTracks
-        cachedLibSort = librarySortMode
-
-        if (tracksChanged) {
-            val favCount = state.allTracks.count { it.isFavorite }
-            val localCount = state.allTracks.count { it.sourceType == AudioSourceType.LOCAL }
-            val cachedCount = state.allTracks.count { it.isCachedOffline }
-            val top50Count = (state.mostPlayedTracks.ifEmpty { state.allTracks }).take(50).size
-
-            binding.tvLibFavoritesCount.text = getString(R.string.library_track_count_fmt, favCount)
-            binding.tvLibLocalCount.text = getString(R.string.library_track_count_fmt, localCount)
-            binding.tvLibCachedCount.text = getString(R.string.library_track_count_fmt, cachedCount)
-            binding.tvLibTop50Count.text = getString(R.string.library_track_count_fmt, top50Count)
-        }
-
-        val sorted = sortLibraryTracks(state.allTracks)
-        libraryAdapter.submitList(sorted)
-        if (sorted.isEmpty()) {
-            binding.rvLibraryTracks.visibility = View.GONE
-            binding.tvLibraryEmpty.visibility = View.VISIBLE
-        } else {
-            binding.rvLibraryTracks.visibility = View.VISIBLE
-            binding.tvLibraryEmpty.visibility = View.GONE
-        }
-    }
-
-    private fun renderInlineSearchState(searchState: RemoteLoadState<SearchResultPage>) {
-        when (searchState) {
-            RemoteLoadState.Idle -> {
-                binding.rvInlineSearchResults.visibility = View.GONE
-                binding.inlineSearchLoadingContainer.visibility = View.GONE
-                binding.inlineSearchMorphingLoader.setLoading(false)
-                binding.inlineSearchStatusContainer.visibility = View.VISIBLE
-                binding.tvInlineSearchStatusMessage.text = getString(R.string.search_idle_prompt)
-                binding.btnInlineSearchRetry.visibility = View.GONE
-                binding.btnInlineSearchLoadMore.visibility = View.GONE
+    private fun applyDisplayMode(mode: VeyraDisplayMode) {
+        if (lastAppliedDisplayMode == mode) return
+        lastAppliedDisplayMode = mode
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        when (mode) {
+            VeyraDisplayMode.NORMAL -> controller.show(WindowInsetsCompat.Type.systemBars())
+            VeyraDisplayMode.FULLSCREEN -> {
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
             }
-            is RemoteLoadState.Loading -> {
-                binding.inlineSearchStatusContainer.visibility = View.GONE
-                binding.inlineSearchLoadingContainer.visibility = View.VISIBLE
-                binding.inlineSearchMorphingLoader.setLoading(true)
-                if (!searchState.isPagination) {
-                    binding.rvInlineSearchResults.visibility = View.GONE
-                    binding.btnInlineSearchLoadMore.visibility = View.GONE
+        }
+        ViewCompat.requestApplyInsets(binding.playerRoot)
+    }
+
+    private fun updateCacheUsageLabel() {
+        lifecycleScope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                CacheManager.getCacheSizeBytes(this@PlayerActivity)
+            }
+            val formatted = Formatter.formatShortFileSize(this@PlayerActivity, bytes)
+            homeUi.tvCacheUsage.text = getString(R.string.settings_cache_usage, formatted)
+        }
+    }
+
+    private fun showEditUserNameDialog() {
+        val density = resources.displayMetrics.density
+        val padPx = (20f * density).toInt()
+        val currentName = viewModel.uiState.value.theme.userName
+        val palette = VeyraThemeResolver.resolve(this, viewModel.uiState.value.theme)
+        val input = TextInputEditText(this).apply {
+            setText(currentName)
+            setSelection(currentName.length)
+            setTextColor(palette.textPrimary)
+            setPadding(padPx, (14f * density).toInt(), padPx, (14f * density).toInt())
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.settings_edit_name_title)
+            .setView(input)
+            .setNegativeButton(R.string.action_cancel, null)
+            .setPositiveButton(R.string.action_save) { _, _ ->
+                val entered = input.text?.toString()?.trim().orEmpty()
+                if (entered.isNotBlank()) {
+                    viewModel.setUserDisplayName(entered)
                 }
             }
-            is RemoteLoadState.Success -> {
-                binding.inlineSearchLoadingContainer.visibility = View.GONE
-                binding.inlineSearchMorphingLoader.setLoading(false)
-                binding.inlineSearchStatusContainer.visibility = View.GONE
-                binding.rvInlineSearchResults.visibility = View.VISIBLE
-                inlineSearchAdapter.submitList(searchState.data.toCatalogItems())
-                binding.btnInlineSearchLoadMore.visibility =
-                    if (searchState.data.hasMore) View.VISIBLE else View.GONE
-            }
-            is RemoteLoadState.Empty -> {
-                binding.rvInlineSearchResults.visibility = View.GONE
-                binding.inlineSearchLoadingContainer.visibility = View.GONE
-                binding.inlineSearchMorphingLoader.setLoading(false)
-                binding.inlineSearchStatusContainer.visibility = View.VISIBLE
-                binding.tvInlineSearchStatusMessage.text = getString(R.string.search_empty_prompt)
-                binding.btnInlineSearchRetry.visibility = View.GONE
-                binding.btnInlineSearchLoadMore.visibility = View.GONE
-            }
-            is RemoteLoadState.Error -> {
-                binding.rvInlineSearchResults.visibility = View.GONE
-                binding.inlineSearchLoadingContainer.visibility = View.GONE
-                binding.inlineSearchMorphingLoader.setLoading(false)
-                binding.inlineSearchStatusContainer.visibility = View.VISIBLE
-                binding.tvInlineSearchStatusMessage.text = searchState.error.userMessage
-                binding.btnInlineSearchRetry.visibility =
-                    if (searchState.canRetry) View.VISIBLE else View.GONE
-                binding.btnInlineSearchLoadMore.visibility = View.GONE
-            }
-        }
+            .show()
     }
 
-    private fun applyPlayerExpansionState(expanded: Boolean) {
-        collapseBackCallback.isEnabled =
-            expanded || viewModel.collectionDetail.value != null || currentHomeTab != 0
-        if (renderedExpandedState == expanded) return
-
-        val isInitialRender = renderedExpandedState == null
-        renderedExpandedState = expanded
-
-        val overlay = binding.fullPlayerOverlay
-        overlay.animate().cancel()
-
-        if (isInitialRender) {
-            overlay.visibility = if (expanded) View.VISIBLE else View.GONE
-            overlay.alpha = if (expanded) 1f else 0f
-            overlay.translationY = 0f
-            overlay.scaleX = 1f
-            overlay.scaleY = 1f
-            return
-        }
-
-        val shiftY = (binding.playerRoot.height.takeIf { it > 0 } ?: 1000) * 0.18f
-
-        if (expanded) {
-            overlay.visibility = View.VISIBLE
-            overlay.alpha = 0f
-            overlay.translationY = shiftY
-            overlay.scaleX = 0.96f
-            overlay.scaleY = 0.96f
-            overlay.animate()
-                .alpha(1f)
-                .translationY(0f)
-                .scaleX(1f)
-                .scaleY(1f)
-                .setDuration(260L)
-                .setInterpolator(DecelerateInterpolator())
-                .start()
-        } else {
-            overlay.animate()
-                .alpha(0f)
-                .translationY(shiftY)
-                .scaleX(0.95f)
-                .scaleY(0.95f)
-                .setDuration(240L)
-                .setInterpolator(DecelerateInterpolator())
-                .withEndAction {
-                    if (renderedExpandedState == false) {
-                        overlay.visibility = View.GONE
+    private fun showStorageDialog() {
+        lifecycleScope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                CacheManager.getCacheSizeBytes(this@PlayerActivity)
+            }
+            val formatted = Formatter.formatShortFileSize(this@PlayerActivity, bytes)
+            val actions = arrayOf(
+                getString(R.string.action_scan_local_button),
+                getString(R.string.cache_clear)
+            )
+            MaterialAlertDialogBuilder(this@PlayerActivity)
+                .setTitle("${getString(R.string.settings_row_storage)} · $formatted")
+                .setItems(actions) { _, which ->
+                    when (which) {
+                        0 -> requestOrScanLocalAudio()
+                        1 -> {
+                            viewModel.clearAudioCache()
+                            updateCacheUsageLabel()
+                            Snackbar.make(
+                                binding.root,
+                                getString(R.string.cache_cleared_feedback),
+                                Snackbar.LENGTH_SHORT
+                            ).show()
+                        }
                     }
                 }
-                .start()
+                .setNegativeButton(R.string.action_cancel, null)
+                .show()
         }
     }
 
-    private fun renderRecommendations(recState: RemoteLoadState<List<RecommendedPlaylist>>) {
-        when (recState) {
-            RemoteLoadState.Idle -> {
-                binding.recLoadingContainer.visibility = View.GONE
-                binding.recMorphingLoader.setLoading(false)
-                binding.recStatusContainer.visibility = View.GONE
-                binding.rvRecommendations.visibility = View.GONE
-            }
-            is RemoteLoadState.Loading -> {
-                binding.recStatusContainer.visibility = View.GONE
-                binding.rvRecommendations.visibility = View.GONE
-                binding.recLoadingContainer.visibility = View.VISIBLE
-                binding.recMorphingLoader.setLoading(true)
-            }
-            is RemoteLoadState.Success -> {
-                binding.recLoadingContainer.visibility = View.GONE
-                binding.recMorphingLoader.setLoading(false)
-                binding.recStatusContainer.visibility = View.GONE
-                binding.rvRecommendations.visibility = View.VISIBLE
-                recommendationsAdapter.submitList(recState.data)
-            }
-            is RemoteLoadState.Empty -> {
-                binding.recLoadingContainer.visibility = View.GONE
-                binding.recMorphingLoader.setLoading(false)
-                binding.rvRecommendations.visibility = View.GONE
-                binding.recStatusContainer.visibility = View.VISIBLE
-                binding.tvRecStatusMessage.text = getString(R.string.home_rec_empty)
-                binding.btnRecRetry.visibility = View.GONE
-            }
-            is RemoteLoadState.Error -> {
-                binding.recLoadingContainer.visibility = View.GONE
-                binding.recMorphingLoader.setLoading(false)
-                binding.rvRecommendations.visibility = View.GONE
-                binding.recStatusContainer.visibility = View.VISIBLE
-                binding.tvRecStatusMessage.text = recState.error.userMessage
-                binding.btnRecRetry.visibility = if (recState.canRetry) View.VISIBLE else View.GONE
-            }
+    private fun showProgressStyleMenu(anchor: View) {
+        val popup = PopupMenu(this, anchor)
+        ProgressVisualStyle.entries.forEachIndexed { idx, style ->
+            popup.menu.add(0, idx, idx, style.labelEs)
         }
+        popup.setOnMenuItemClickListener { item ->
+            ProgressVisualStyle.entries.getOrNull(item.itemId)?.let { chosen ->
+                viewModel.setProgressStyle(chosen)
+            }
+            true
+        }
+        popup.show()
     }
 
     private fun requestOrScanLocalAudio() {
@@ -2155,9 +2719,8 @@ class PlayerActivity : AppCompatActivity() {
             if (track.artist.isNotBlank()) {
                 setLyricsOverlayVisible(false)
                 viewModel.collapsePlayer()
-                selectHomeTab(2, syncNavBar = true)
-                binding.etInlineSearchQuery.setText(track.artist)
-                viewModel.submitSearchImmediate(track.artist)
+                openSubScreen(WireframeSubScreen.SEARCH)
+                triggerSearchQuery(track.artist)
             }
         }
 
@@ -2281,7 +2844,6 @@ class PlayerActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
         })
 
-        // Equalizer preset chips
         val eqChipId = when (state.playback.eqPresetIndex) {
             1 -> R.id.chipEqBass
             2 -> R.id.chipEqVocal
@@ -2313,7 +2875,15 @@ class PlayerActivity : AppCompatActivity() {
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 1 -> showCreateOrEditPlaylistSheet(existingPlaylistId = playlistId)
-                2 -> viewModel.enqueueCollectionDetail()
+                2 -> {
+                    if (viewModel.collectionDetail.value?.userPlaylistId == playlistId) {
+                        viewModel.enqueueCollectionDetail()
+                    } else {
+                        viewModel.userPlaylists.value.firstOrNull { it.id == playlistId }?.let {
+                            viewModel.enqueueUserPlaylist(it)
+                        }
+                    }
+                }
                 3 -> showRenamePlaylistDialog(playlistId, title)
                 4 -> showDeletePlaylistConfirmDialog(playlistId, title)
             }

@@ -86,4 +86,16 @@
         android:textSize="11.5sp"
         tools:text="03:52" />
 
+    <ImageButton
+        android:id="@+id/btnItemMore"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="@string/action_player_more"
+        android:padding="12dp"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_more_vert"
+        android:visibility="gone"
+        app:tint="@color/vixy_text_secondary" />
+
 </LinearLayout>

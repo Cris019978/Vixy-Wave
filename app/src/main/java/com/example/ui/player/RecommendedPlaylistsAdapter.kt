@@ -13,6 +13,7 @@ import coil.load
 import com.example.R
 import com.example.data.model.RecommendedPlaylist
 import com.example.databinding.ItemRecommendedSquareCardBinding
+import com.example.theme.VeyraResolvedColors
 
 /**
  * Displays recommended playlists in an adaptive horizontal card carousel.
@@ -28,12 +29,23 @@ class RecommendedPlaylistsAdapter(
 
     @ColorInt
     private var accentColor: Int = 0xFFA32D44.toInt()
+    @ColorInt
+    private var primaryTextColor: Int = 0xFFF2F4F3.toInt()
+    @ColorInt
+    private var secondaryTextColor: Int = 0xFFA6A9AC.toInt()
 
     fun setAccentColor(@ColorInt accent: Int) {
         if (accentColor != accent) {
             accentColor = accent
             notifyDataSetChanged()
         }
+    }
+
+    fun updateThemeColors(palette: VeyraResolvedColors) {
+        if (primaryTextColor == palette.textPrimary && secondaryTextColor == palette.textSecondary) return
+        primaryTextColor = palette.textPrimary
+        secondaryTextColor = palette.textSecondary
+        if (itemCount > 0) notifyDataSetChanged()
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): PlaylistSquareViewHolder {
@@ -55,7 +67,9 @@ class RecommendedPlaylistsAdapter(
 
         fun bind(playlist: RecommendedPlaylist) {
             binding.tvPlaylistTitle.text = playlist.title
+            binding.tvPlaylistTitle.setTextColor(primaryTextColor)
             binding.tvPlaylistSubtitle.text = playlist.subtitle
+            binding.tvPlaylistSubtitle.setTextColor(secondaryTextColor)
             binding.tvPlaylistBadge.text = playlist.badge
             binding.ivPlaylistPlayCircle.imageTintList = ColorStateList.valueOf(accentColor)
 

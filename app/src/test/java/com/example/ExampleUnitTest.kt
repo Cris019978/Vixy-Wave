@@ -874,4 +874,33 @@ class ExampleUnitTest {
         assertEquals(2, playlist.trackCount)
         assertEquals("https://example.com/art.jpg", playlist.artworkUri)
     }
+
+    @Test
+    fun `wireframe theme mode, 8 accent swatches, appearance flags, and notifications resolve cleanly`() {
+        val defaults = VeyraThemeState()
+        assertEquals(com.example.theme.VeyraThemeMode.DARK, defaults.themeMode)
+        assertEquals(com.example.theme.VeyraThemeMode.LIGHT, com.example.theme.VeyraThemeMode.fromId("light"))
+        assertEquals(com.example.theme.VeyraThemeMode.DARK, com.example.theme.VeyraThemeMode.fromId("unknown"))
+        assertEquals(com.example.theme.VeyraThemeMode.AUTO, com.example.theme.VeyraThemeMode.fromId("auto"))
+
+        assertEquals(8, com.example.theme.VeyraAccent.entries.size)
+        assertTrue(defaults.dynamicBackground)
+        assertFalse(defaults.reduceAnimations)
+        assertTrue(defaults.syncLyricsEnabled)
+        assertEquals("Usuario", defaults.userName)
+
+        assertEquals(5, com.example.ui.player.WireframeSubScreen.entries.size)
+        assertEquals(3, com.example.ui.player.LibraryFilterMode.entries.size)
+
+        val notif = com.example.ui.player.VixyNotificationItem(
+            id = "dl_1",
+            title = "Descarga completada",
+            message = "Canción de prueba",
+            timestampMs = 1_000L,
+            kind = com.example.ui.player.VixyNotificationKind.DOWNLOAD_COMPLETE,
+            trackId = "yt_1"
+        )
+        assertEquals(com.example.ui.player.VixyNotificationKind.DOWNLOAD_COMPLETE, notif.kind)
+        assertEquals("yt_1", notif.trackId)
+    }
 }

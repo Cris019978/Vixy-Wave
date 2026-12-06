@@ -12,6 +12,7 @@ import com.example.R
 import com.example.data.model.AudioSourceType
 import com.example.data.model.Track
 import com.example.databinding.ItemCollectionTrackBinding
+import com.example.theme.VeyraResolvedColors
 import com.example.theme.VeyraTimeFormatter
 
 class CollectionTracksAdapter(
@@ -22,12 +23,23 @@ class CollectionTracksAdapter(
 
     @ColorInt
     private var accentColor: Int = 0xFFA32D44.toInt()
+    @ColorInt
+    private var primaryTextColor: Int = 0xFFF2F4F3.toInt()
+    @ColorInt
+    private var secondaryTextColor: Int = 0xFFB5B0AE.toInt()
     private var activeTrackId: String? = null
     private var downloadingTrackIds: Set<String> = emptySet()
     private var onTrackLongClick: ((Track) -> Unit)? = null
 
     fun setOnTrackLongClickListener(listener: ((Track) -> Unit)?) {
         onTrackLongClick = listener
+    }
+
+    fun updateThemeColors(palette: VeyraResolvedColors) {
+        if (primaryTextColor == palette.textPrimary && secondaryTextColor == palette.textSecondary) return
+        primaryTextColor = palette.textPrimary
+        secondaryTextColor = palette.textSecondary
+        if (itemCount > 0) notifyDataSetChanged()
     }
 
     fun updateSelection(trackId: String?, @ColorInt accent: Int) {
@@ -86,11 +98,14 @@ class CollectionTracksAdapter(
 
             binding.tvCollectionIndex.text = "${index + 1}"
             binding.tvCollectionIndex.setTextColor(
-                if (isCurrent) accentColor else 0xFFB5B0AE.toInt()
+                if (isCurrent) accentColor else secondaryTextColor
             )
             binding.tvCollectionTrackTitle.setTextColor(
-                if (isCurrent) accentColor else 0xFFF2F4F3.toInt()
+                if (isCurrent) accentColor else primaryTextColor
             )
+            binding.tvCollectionTrackArtist.setTextColor(secondaryTextColor)
+            binding.tvCollectionTrackDuration.setTextColor(secondaryTextColor)
+            binding.btnCollectionTrackAddQueue.imageTintList = ColorStateList.valueOf(secondaryTextColor)
 
             if (fullBind) {
                 binding.tvCollectionTrackTitle.text = track.title
@@ -117,7 +132,7 @@ class CollectionTracksAdapter(
             when {
                 isLocal -> {
                     binding.btnCollectionTrackDownload.setImageResource(R.drawable.ic_check)
-                    binding.btnCollectionTrackDownload.imageTintList = ColorStateList.valueOf(0x88F2F4F3.toInt())
+                    binding.btnCollectionTrackDownload.imageTintList = ColorStateList.valueOf(secondaryTextColor)
                     binding.btnCollectionTrackDownload.alpha = 0.7f
                     binding.btnCollectionTrackDownload.contentDescription =
                         binding.root.context.getString(R.string.style2_menu_local_available)
@@ -138,7 +153,7 @@ class CollectionTracksAdapter(
                 }
                 else -> {
                     binding.btnCollectionTrackDownload.setImageResource(R.drawable.ic_download)
-                    binding.btnCollectionTrackDownload.imageTintList = ColorStateList.valueOf(0xFFB5B0AE.toInt())
+                    binding.btnCollectionTrackDownload.imageTintList = ColorStateList.valueOf(secondaryTextColor)
                     binding.btnCollectionTrackDownload.alpha = 1f
                     binding.btnCollectionTrackDownload.contentDescription =
                         binding.root.context.getString(R.string.action_download_track)

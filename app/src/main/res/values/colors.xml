@@ -10,6 +10,7 @@
     <color name="vixy_burgundy_mid">#681928</color>
     <color name="vixy_burgundy_bright">#A32D44</color>
 
+    <color name="vixy_alabaster">#F2F4F3</color>
     <color name="vixy_text_primary">#F2F4F3</color>
     <color name="vixy_text_secondary">#B5B0AE</color>
     <color name="vixy_text_muted">#787270</color>
@@ -17,21 +18,33 @@
     <!-- Configurable Veyra Accents (Default: Burgundy) -->
     <color name="veyra_accent_signal_red">#A32D44</color>
     <color name="veyra_accent_amber_pulse">#FFB000</color>
-    <color name="veyra_accent_acid_lime">#C6FF00</color>
-    <color name="veyra_accent_ice_cyan">#00E5FF</color>
+    <color name="veyra_accent_acid_lime">#4CAF50</color>
+    <color name="veyra_accent_ice_cyan">#00BCD4</color>
     <color name="veyra_accent_mono_white">#F2F4F3</color>
+    <color name="veyra_accent_cobalt_blue">#3B82F6</color>
+    <color name="veyra_accent_violet">#8B5CF6</color>
+    <color name="veyra_accent_coral">#F43F5E</color>
 
     <color name="vixy_track_inactive">#302729</color>
     <color name="vixy_track_buffer">#573E44</color>
 
-    <!-- Soft Surface & Card Tokens -->
-    <color name="vixy_soft_card_surface">#151213</color>
-    <color name="vixy_soft_card_elevated">#1E181A</color>
-    <color name="vixy_soft_pill_fill">#28181C</color>
-    <color name="vixy_soft_border">#1EF2F4F3</color>
-    <color name="vixy_soft_chip_unchecked">#171314</color>
-    <color name="vixy_soft_chip_checked">#49111C</color>
+    <!-- Soft Surface & Card Tokens (Dark Wireframe) -->
+    <color name="vixy_soft_card_surface">#18181A</color>
+    <color name="vixy_soft_card_elevated">#222226</color>
+    <color name="vixy_soft_pill_fill">#242428</color>
+    <color name="vixy_soft_border">#1FF2F4F3</color>
+    <color name="vixy_soft_chip_unchecked">#1C1C1F</color>
+    <color name="vixy_soft_chip_checked">#F2F4F3</color>
     <color name="vixy_soft_glow_top">#A849111C</color>
     <color name="vixy_scrim_mid">#580A0908</color>
     <color name="vixy_scrim_bottom">#F20A0908</color>
+
+    <!-- Wireframe Light Theme Tokens -->
+    <color name="vixy_light_bg">#F4F4F6</color>
+    <color name="vixy_light_card">#FFFFFF</color>
+    <color name="vixy_light_elevated">#EAEAEF</color>
+    <color name="vixy_light_border">#1A0A0908</color>
+    <color name="vixy_light_text_primary">#111113</color>
+    <color name="vixy_light_text_secondary">#5A5A62</color>
+    <color name="vixy_light_text_muted">#8A8A94</color>
 </resources>

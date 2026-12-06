@@ -1,5 +1,7 @@
 package com.example.ui.player
 
+import android.content.res.ColorStateList
+import android.graphics.drawable.GradientDrawable
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -12,7 +14,9 @@ import com.example.R
 import com.example.data.model.AudioSourceType
 import com.example.data.model.Track
 import com.example.databinding.ItemQueueTrackBinding
+import com.example.theme.VeyraResolvedColors
 import com.example.theme.VeyraTimeFormatter
+import kotlin.math.max
 
 class QueueAdapter(
     private val onTrackClicked: (Track) -> Unit
@@ -20,10 +24,31 @@ class QueueAdapter(
 
     private var activeTrackId: String? = null
     @ColorInt private var accentColor: Int = 0xFFA32D44.toInt()
+    @ColorInt private var textPrimaryColor: Int? = null
+    @ColorInt private var textSecondaryColor: Int? = null
+    @ColorInt private var cardSurfaceColor: Int? = null
+    @ColorInt private var cardStrokeColor: Int? = null
     private var onPositionClicked: ((Int, Track) -> Unit)? = null
+    private var onMoreClicked: ((View, Track) -> Unit)? = null
 
     fun setOnPositionClickedListener(listener: ((Int, Track) -> Unit)?) {
         onPositionClicked = listener
+    }
+
+    fun setOnMoreClickedListener(listener: ((View, Track) -> Unit)?) {
+        onMoreClicked = listener
+    }
+
+    fun updateThemeColors(palette: VeyraResolvedColors) {
+        if (textPrimaryColor == palette.textPrimary &&
+            textSecondaryColor == palette.textSecondary &&
+            cardSurfaceColor == palette.elevatedSurface
+        ) return
+        textPrimaryColor = palette.textPrimary
+        textSecondaryColor = palette.textSecondary
+        cardSurfaceColor = palette.elevatedSurface
+        cardStrokeColor = palette.hairline
+        if (itemCount > 0) notifyDataSetChanged()
     }
 
     fun updateSelection(trackId: String?, @ColorInt accent: Int) {
@@ -67,6 +92,20 @@ class QueueAdapter(
         fun bind(track: Track, position: Int, fullBind: Boolean = true) {
             val context = binding.root.context
             val isActive = track.id == activeTrackId
+            val primaryColor = textPrimaryColor ?: context.getColor(R.color.vixy_text_primary)
+            val secondaryColor = textSecondaryColor ?: context.getColor(R.color.vixy_text_secondary)
+
+            val surface = cardSurfaceColor
+            val stroke = cardStrokeColor
+            if (surface != null && stroke != null) {
+                val density = binding.root.resources.displayMetrics.density
+                binding.root.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 14f * density
+                    setColor(surface)
+                    setStroke(max(1, (1f * density).toInt()), stroke)
+                }
+            }
 
             if (fullBind) {
                 binding.tvItemTitle.text = track.title
@@ -88,6 +127,17 @@ class QueueAdapter(
                         onTrackClicked(track)
                     }
                 }
+                val moreListener = onMoreClicked
+                if (moreListener != null) {
+                    binding.btnItemMore.visibility = View.VISIBLE
+                    binding.btnItemMore.imageTintList = ColorStateList.valueOf(secondaryColor)
+                    binding.btnItemMore.setOnClickListener { anchor ->
+                        moreListener(anchor, track)
+                    }
+                } else {
+                    binding.btnItemMore.visibility = View.GONE
+                    binding.btnItemMore.setOnClickListener(null)
+                }
             }
 
             binding.tvItemSourceBadge.text = when {
@@ -99,12 +149,10 @@ class QueueAdapter(
             }
             binding.activeIndicatorBar.visibility = if (isActive) View.VISIBLE else View.INVISIBLE
             binding.activeIndicatorBar.setBackgroundColor(accentColor)
-            binding.tvItemTitle.setTextColor(
-                if (isActive) accentColor else context.getColor(R.color.vixy_text_primary)
-            )
-            binding.tvItemSourceBadge.setTextColor(
-                if (isActive) accentColor else context.getColor(R.color.vixy_text_secondary)
-            )
+            binding.tvItemTitle.setTextColor(if (isActive) accentColor else primaryColor)
+            binding.tvItemSubtitle.setTextColor(secondaryColor)
+            binding.tvItemDuration.setTextColor(secondaryColor)
+            binding.tvItemSourceBadge.setTextColor(if (isActive) accentColor else secondaryColor)
         }
     }
 

@@ -1,7 +1,10 @@
 package com.example.ui.player
 
+import android.content.res.ColorStateList
+import android.graphics.drawable.GradientDrawable
 import android.view.LayoutInflater
 import android.view.ViewGroup
+import androidx.annotation.ColorInt
 import androidx.core.net.toUri
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
@@ -12,7 +15,9 @@ import com.example.data.model.CatalogSearchItem
 import com.example.data.model.RemoteMusicCollection
 import com.example.data.model.Track
 import com.example.databinding.ItemSearchResultBinding
+import com.example.theme.VeyraResolvedColors
 import com.example.theme.VeyraTimeFormatter
+import kotlin.math.max
 
 class SearchResultsAdapter(
     private val onPlayTrackClicked: (Track) -> Unit,
@@ -20,6 +25,20 @@ class SearchResultsAdapter(
     private val onOpenCollectionClicked: (RemoteMusicCollection) -> Unit,
     private val onAddCollectionToQueueClicked: (RemoteMusicCollection) -> Unit
 ) : ListAdapter<CatalogSearchItem, SearchResultsAdapter.SearchViewHolder>(SearchDiffCallback) {
+
+    @ColorInt private var primaryTextColor: Int = 0xFFF2F4F3.toInt()
+    @ColorInt private var secondaryTextColor: Int = 0xFFA6A9AC.toInt()
+    @ColorInt private var cardSurfaceColor: Int = 0xFF18181A.toInt()
+    @ColorInt private var cardStrokeColor: Int = 0x22FFFFFF
+
+    fun updateThemeColors(palette: VeyraResolvedColors) {
+        if (primaryTextColor == palette.textPrimary && cardSurfaceColor == palette.elevatedSurface) return
+        primaryTextColor = palette.textPrimary
+        secondaryTextColor = palette.textSecondary
+        cardSurfaceColor = palette.elevatedSurface
+        cardStrokeColor = palette.hairline
+        if (itemCount > 0) notifyDataSetChanged()
+    }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): SearchViewHolder {
         val binding = ItemSearchResultBinding.inflate(
@@ -39,6 +58,17 @@ class SearchResultsAdapter(
     ) : RecyclerView.ViewHolder(binding.root) {
 
         fun bind(item: CatalogSearchItem) {
+            val density = binding.root.resources.displayMetrics.density
+            binding.root.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 14f * density
+                setColor(cardSurfaceColor)
+                setStroke(max(1, (1f * density).toInt()), cardStrokeColor)
+            }
+            binding.tvSearchTitle.setTextColor(primaryTextColor)
+            binding.tvSearchSubtitle.setTextColor(secondaryTextColor)
+            binding.btnSearchAddQueue.imageTintList = ColorStateList.valueOf(secondaryTextColor)
+
             when (item) {
                 is CatalogSearchItem.Song -> {
                     val track = item.track
