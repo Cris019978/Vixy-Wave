@@ -69,6 +69,16 @@
         <item name="cornerSize">16dp</item>
     </style>
 
+    <style name="ShapeAppearance.Vixy.ReleaseSquare" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">14dp</item>
+    </style>
+
+    <style name="ShapeAppearance.Vixy.Circle" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">50%</item>
+    </style>
+
     <style name="Widget.Vixy.SoftFilterChip" parent="Widget.Material3.Chip.Filter">
         <item name="chipCornerRadius">100dp</item>
         <item name="chipStrokeWidth">0dp</item>

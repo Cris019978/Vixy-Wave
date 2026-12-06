@@ -95,6 +95,7 @@ class NewPipeCatalogClient(
                 RemoteSearchFilter.ALL -> listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS)
                 RemoteSearchFilter.SONGS -> listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS)
                 RemoteSearchFilter.ALBUMS -> listOf(YoutubeSearchQueryHandlerFactory.MUSIC_ALBUMS)
+                RemoteSearchFilter.ARTISTS -> listOf(YoutubeSearchQueryHandlerFactory.MUSIC_SONGS)
                 RemoteSearchFilter.PLAYLISTS -> listOf(YoutubeSearchQueryHandlerFactory.MUSIC_PLAYLISTS)
             }
 

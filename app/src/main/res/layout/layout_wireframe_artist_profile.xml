@@ -1,0 +1,228 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/artistProfileScrollRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:clickable="true"
+    android:fillViewport="true"
+    android:focusable="true"
+    android:visibility="gone"
+    tools:visibility="visible">
+
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+
+        <!-- Atmospheric Blurred/Tinted Top Hero -->
+        <FrameLayout
+            android:id="@+id/artistHeroContainer"
+            android:layout_width="match_parent"
+            android:layout_height="170dp">
+
+            <ImageView
+                android:id="@+id/ivArtistHeroBackdrop"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:alpha="0.48"
+                android:contentDescription="@null"
+                android:scaleType="centerCrop"
+                android:src="@drawable/artwork_vixy_placeholder_1796229770135" />
+
+            <View
+                android:id="@+id/viewArtistHeroScrim"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@drawable/bg_artist_hero_scrim" />
+
+            <ImageButton
+                android:id="@+id/btnArtistProfileBack"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_gravity="top|start"
+                android:layout_marginStart="10dp"
+                android:layout_marginTop="10dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/action_back"
+                android:padding="12dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_back"
+                app:tint="@color/vixy_text_primary" />
+        </FrameLayout>
+
+        <!-- Main Rounded-Top Profile Surface -->
+        <LinearLayout
+            android:id="@+id/artistProfileSurface"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_marginTop="88dp"
+            android:background="@drawable/bg_artist_surface_top_rounded"
+            android:orientation="vertical"
+            android:paddingTop="58dp"
+            android:paddingBottom="24dp">
+
+            <TextView
+                android:id="@+id/tvArtistProfileName"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="@font/space_grotesk"
+                android:gravity="center"
+                android:maxLines="2"
+                android:paddingHorizontal="24dp"
+                android:textColor="@color/vixy_text_primary"
+                android:textSize="23sp"
+                android:textStyle="bold"
+                tools:text="Imagine Dragons" />
+
+            <TextView
+                android:id="@+id/tvArtistProfileOrigin"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:fontFamily="@font/space_grotesk"
+                android:gravity="center"
+                android:paddingHorizontal="24dp"
+                android:textColor="@color/vixy_text_secondary"
+                android:textSize="13sp"
+                tools:text="Perfil de Artista (Local/Híbrido)" />
+
+            <!-- Action Pills: Reproducir & Aleatorio -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="18dp"
+                android:orientation="horizontal"
+                android:paddingHorizontal="20dp">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnArtistPlay"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="0dp"
+                    android:layout_height="48dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:fontFamily="@font/space_grotesk"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="@string/artist_profile_play"
+                    android:textAllCaps="false"
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    app:cornerRadius="100dp"
+                    app:icon="@drawable/ic_play"
+                    app:iconGravity="textStart"
+                    app:iconPadding="8dp"
+                    app:iconSize="16dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnArtistShuffle"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="0dp"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:fontFamily="@font/space_grotesk"
+                    android:insetTop="0dp"
+                    android:insetBottom="0dp"
+                    android:text="@string/artist_profile_shuffle"
+                    android:textAllCaps="false"
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    app:cornerRadius="100dp"
+                    app:icon="@drawable/ic_shuffle"
+                    app:iconGravity="textStart"
+                    app:iconPadding="8dp"
+                    app:iconSize="16dp" />
+            </LinearLayout>
+
+            <com.example.ui.views.MorphingLoaderView
+                android:id="@+id/artistProfileMorphingLoader"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="16dp"
+                android:visibility="gone"
+                app:vixyAccentColor="@color/veyra_accent_signal_red"
+                app:vixyLobeCount="7"
+                app:vixyStrokeWidth="2.5dp" />
+
+            <!-- Lanzamientos -->
+            <TextView
+                android:id="@+id/tvArtistReleasesHeader"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="20dp"
+                android:layout_marginTop="22dp"
+                android:fontFamily="@font/space_grotesk"
+                android:text="@string/artist_profile_releases"
+                android:textColor="@color/vixy_text_primary"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvArtistReleases"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:clipToPadding="false"
+                android:paddingHorizontal="20dp"
+                tools:listitem="@layout/item_artist_release" />
+
+            <!-- Canciones Principales -->
+            <TextView
+                android:id="@+id/tvArtistTopSongsHeader"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="20dp"
+                android:layout_marginTop="20dp"
+                android:fontFamily="@font/space_grotesk"
+                android:text="@string/artist_profile_top_songs"
+                android:textColor="@color/vixy_text_primary"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvArtistTopTracks"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:nestedScrollingEnabled="false"
+                android:paddingHorizontal="20dp"
+                tools:listitem="@layout/item_artist_track" />
+
+            <TextView
+                android:id="@+id/tvArtistEmptyState"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="20dp"
+                android:layout_marginTop="14dp"
+                android:background="@drawable/bg_wireframe_card"
+                android:fontFamily="@font/space_grotesk"
+                android:gravity="center"
+                android:padding="18dp"
+                android:text="@string/artist_profile_empty_tracks"
+                android:textColor="@color/vixy_text_secondary"
+                android:textSize="13sp"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <!-- Overlapping Centered Circular Artist Portrait -->
+        <com.google.android.material.imageview.ShapeableImageView
+            android:id="@+id/ivArtistAvatar"
+            android:layout_width="92dp"
+            android:layout_height="92dp"
+            android:layout_gravity="top|center_horizontal"
+            android:layout_marginTop="42dp"
+            android:contentDescription="@string/artist_profile_cd_avatar"
+            android:elevation="6dp"
+            android:padding="2dp"
+            android:scaleType="centerCrop"
+            android:src="@drawable/artwork_vixy_placeholder_1796229770135"
+            app:shapeAppearanceOverlay="@style/ShapeAppearance.Vixy.Circle"
+            app:strokeColor="@color/vixy_soft_border"
+            app:strokeWidth="1.5dp" />
+
+    </FrameLayout>
+</androidx.core.widget.NestedScrollView>

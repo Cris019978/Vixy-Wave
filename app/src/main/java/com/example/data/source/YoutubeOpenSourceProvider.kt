@@ -3,6 +3,8 @@ package com.example.data.source
 import com.example.data.model.AudioSourceType
 import com.example.data.model.CatalogSearchResult
 import com.example.data.model.RecommendedPlaylist
+import com.example.data.model.RemoteArtistProfile
+import com.example.data.model.RemoteArtistResult
 import com.example.data.model.RemoteMusicCollection
 import com.example.data.model.RemoteSearchFilter
 import com.example.data.model.RemoteSourceError
@@ -14,6 +16,8 @@ import com.example.data.source.newpipe.NewPipeCatalogClient
 import com.example.data.source.newpipe.NewPipeStreamResolver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -59,7 +63,8 @@ class YoutubeOpenSourceProvider(
             items = catalog.songs,
             nextPageToken = catalog.nextPageToken,
             providerId = providerId,
-            collections = catalog.collections
+            collections = catalog.collections,
+            artists = catalog.artists
         )
     }
 
@@ -69,11 +74,84 @@ class YoutubeOpenSourceProvider(
         pageToken: String?
     ): CatalogSearchResult = withContext(Dispatchers.IO) {
         coroutineContext.ensureActive()
-        newPipeClient.searchMusic(
-            query = query,
-            filter = filter,
-            continuationToken = pageToken
-        )
+        when {
+            filter == RemoteSearchFilter.ARTISTS -> {
+                val innerTubeArtists = runCatching {
+                    client.searchMusic(
+                        query = query,
+                        filter = RemoteSearchFilter.ARTISTS,
+                        continuationToken = pageToken
+                    )
+                }.getOrNull()
+
+                val directArtists = innerTubeArtists?.artists.orEmpty()
+                if (directArtists.isNotEmpty() || !pageToken.isNullOrBlank()) {
+                    return@withContext CatalogSearchResult(
+                        query = query,
+                        filter = filter,
+                        songs = emptyList(),
+                        collections = emptyList(),
+                        artists = ArtistSearchMatcher.rankRemoteArtists(query, directArtists),
+                        nextPageToken = innerTubeArtists?.nextPageToken,
+                        providerId = providerId
+                    )
+                }
+
+                // Fallback: derive artist entries from NewPipe song results when InnerTube is unreachable
+                val songSearch = newPipeClient.searchMusic(
+                    query = query,
+                    filter = RemoteSearchFilter.SONGS,
+                    continuationToken = null
+                )
+                val derivedArtists = songSearch.songs
+                    .flatMap { track ->
+                        ArtistSearchMatcher.splitArtistCredits(track.artist).map { name ->
+                            RemoteArtistResult(
+                                id = "np_art_${ArtistSearchMatcher.normalize(name).hashCode()}",
+                                browseId = null,
+                                name = name,
+                                subtitle = "Artista",
+                                artworkUri = track.artworkUri,
+                                providerId = providerId
+                            )
+                        }
+                    }
+                    .let { ArtistSearchMatcher.rankRemoteArtists(query, it) }
+                    .filter { ArtistSearchMatcher.scoreArtistMatch(query, it.name) >= 380 }
+
+                CatalogSearchResult(
+                    query = query,
+                    filter = filter,
+                    songs = songSearch.songs.take(8),
+                    collections = emptyList(),
+                    artists = derivedArtists,
+                    nextPageToken = null,
+                    providerId = providerId
+                )
+            }
+            filter == RemoteSearchFilter.ALL && pageToken == null -> coroutineScope {
+                val mainDeferred = async {
+                    newPipeClient.searchMusic(query = query, filter = filter, continuationToken = null)
+                }
+                val artistDeferred = async {
+                    runCatching {
+                        client.searchMusic(
+                            query = query,
+                            filter = RemoteSearchFilter.ARTISTS,
+                            continuationToken = null
+                        ).artists
+                    }.getOrDefault(emptyList())
+                }
+                val main = mainDeferred.await()
+                val artists = ArtistSearchMatcher.rankRemoteArtists(query, artistDeferred.await())
+                main.copy(artists = artists)
+            }
+            else -> newPipeClient.searchMusic(
+                query = query,
+                filter = filter,
+                continuationToken = pageToken
+            )
+        }
     }
 
     override suspend fun fetchExploreMixes(): List<RecommendedPlaylist> = withContext(Dispatchers.IO) {
@@ -86,6 +164,77 @@ class YoutubeOpenSourceProvider(
             coroutineContext.ensureActive()
             newPipeClient.browseCollectionTracks(browseId)
         }
+
+    override suspend fun fetchArtistProfile(
+        browseId: String?,
+        artistName: String
+    ): RemoteArtistProfile = withContext(Dispatchers.IO) {
+        coroutineContext.ensureActive()
+        val cleanName = ArtistSearchMatcher.cleanArtistDisplayName(artistName).ifBlank { artistName.trim() }
+
+        val innerTubeProfile = runCatching {
+            client.browseArtistProfile(browseId = browseId, artistName = cleanName)
+        }.getOrNull()
+
+        val hasEnoughSongs = (innerTubeProfile?.topSongs?.size ?: 0) >= 6
+        val hasReleases = innerTubeProfile?.releases?.isNotEmpty() == true
+
+        if (hasEnoughSongs && hasReleases && innerTubeProfile != null) {
+            return@withContext innerTubeProfile
+        }
+
+        coroutineScope {
+            val songsFallbackDeferred = if (!hasEnoughSongs) {
+                async {
+                    runCatching {
+                        newPipeClient.searchMusic(cleanName, RemoteSearchFilter.SONGS, null).songs
+                    }.getOrDefault(emptyList())
+                }
+            } else null
+
+            val albumsFallbackDeferred = if (!hasReleases) {
+                async {
+                    runCatching {
+                        newPipeClient.searchMusic(cleanName, RemoteSearchFilter.ALBUMS, null).collections
+                    }.getOrDefault(emptyList())
+                }
+            } else null
+
+            val fallbackSongs = songsFallbackDeferred?.await().orEmpty()
+                .filter { ArtistSearchMatcher.isSameArtist(it.artist, cleanName) ||
+                    ArtistSearchMatcher.scoreArtistMatch(cleanName, it.artist) >= 500
+                }
+                .ifEmpty { songsFallbackDeferred?.await().orEmpty() }
+
+            val fallbackAlbums = albumsFallbackDeferred?.await().orEmpty()
+                .filter {
+                    ArtistSearchMatcher.scoreArtistMatch(cleanName, it.subtitle) >= 420 ||
+                        it.subtitle.contains(cleanName, ignoreCase = true) ||
+                        it.title.contains(cleanName, ignoreCase = true)
+                }
+                .ifEmpty { albumsFallbackDeferred?.await().orEmpty().take(6) }
+
+            val mergedSongs = ((innerTubeProfile?.topSongs.orEmpty()) + fallbackSongs)
+                .distinctBy { it.id }
+                .take(20)
+            val mergedReleases = ((innerTubeProfile?.releases.orEmpty()) + fallbackAlbums)
+                .distinctBy { ArtistSearchMatcher.normalize(it.title).ifBlank { it.browseId } }
+                .take(15)
+
+            val resolvedArtwork = innerTubeProfile?.artworkUri
+                ?: mergedReleases.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri
+                ?: mergedSongs.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri
+
+            RemoteArtistProfile(
+                name = innerTubeProfile?.name?.ifBlank { cleanName } ?: cleanName,
+                browseId = innerTubeProfile?.browseId ?: browseId,
+                artworkUri = resolvedArtwork,
+                bannerUri = innerTubeProfile?.bannerUri ?: resolvedArtwork,
+                topSongs = mergedSongs,
+                releases = mergedReleases
+            )
+        }
+    }
 
     override suspend fun resolvePlayableStream(track: Track): ResolvedAudioStream =
         withContext(Dispatchers.IO) {

@@ -87,6 +87,7 @@ enum class RemoteSearchFilter {
     ALL,
     SONGS,
     ALBUMS,
+    ARTISTS,
     PLAYLISTS
 }
 
@@ -94,6 +95,48 @@ enum class RemoteCollectionKind(val labelEs: String) {
     ALBUM("Álbum"),
     PLAYLIST("Playlist")
 }
+
+enum class ArtistOriginKind(val labelEs: String) {
+    LOCAL("Perfil de Artista (Local)"),
+    ONLINE("Perfil de Artista (Online)"),
+    HYBRID("Perfil de Artista (Local/Híbrido)")
+}
+
+/**
+ * Remote artist candidate returned by an [com.example.data.source.AudioSourceProvider].
+ */
+data class RemoteArtistResult(
+    val id: String,
+    val browseId: String? = null,
+    val name: String,
+    val subtitle: String = "Artista",
+    val artworkUri: String? = null,
+    val providerId: String
+)
+
+/**
+ * Direct-access artist banner surfaced at the top of search results for exact or fuzzy matches.
+ */
+data class ArtistProfileShortcut(
+    val name: String,
+    val browseId: String? = null,
+    val artworkUri: String? = null,
+    val origin: ArtistOriginKind = ArtistOriginKind.ONLINE,
+    val subtitle: String = origin.labelEs,
+    val matchScore: Int = 0
+)
+
+/**
+ * Remote artist discography & top songs fetched from InnerTube / NewPipe.
+ */
+data class RemoteArtistProfile(
+    val name: String,
+    val browseId: String? = null,
+    val artworkUri: String? = null,
+    val bannerUri: String? = null,
+    val topSongs: List<Track> = emptyList(),
+    val releases: List<RemoteMusicCollection> = emptyList()
+)
 
 /**
  * Remote album or playlist returned by an [com.example.data.source.AudioSourceProvider]
@@ -110,7 +153,7 @@ data class RemoteMusicCollection(
 )
 
 /**
- * Unified catalog item for presenting songs, albums, and playlists in search results.
+ * Unified catalog item for presenting songs, artists, albums, and playlists in search results.
  */
 sealed interface CatalogSearchItem {
     val stableId: String
@@ -122,23 +165,36 @@ sealed interface CatalogSearchItem {
     data class Collection(val collection: RemoteMusicCollection) : CatalogSearchItem {
         override val stableId: String get() = "col_${collection.id}"
     }
+
+    data class Artist(val artist: RemoteArtistResult) : CatalogSearchItem {
+        override val stableId: String get() = "art_${artist.id}"
+    }
 }
 
 /**
- * Paginated search response containing playable tracks and/or music collections.
+ * Paginated search response containing playable tracks, artists, and music collections.
  */
 data class CatalogSearchResult(
     val query: String,
     val filter: RemoteSearchFilter = RemoteSearchFilter.ALL,
     val songs: List<Track> = emptyList(),
     val collections: List<RemoteMusicCollection> = emptyList(),
+    val artists: List<RemoteArtistResult> = emptyList(),
     val nextPageToken: String? = null,
     val providerId: String
 ) {
     val hasMore: Boolean get() = !nextPageToken.isNullOrBlank()
 
     fun toDisplayItems(): List<CatalogSearchItem> =
-        songs.map(CatalogSearchItem::Song) + collections.map(CatalogSearchItem::Collection)
+        if (filter == RemoteSearchFilter.ARTISTS) {
+            artists.map(CatalogSearchItem::Artist) +
+                songs.map(CatalogSearchItem::Song) +
+                collections.map(CatalogSearchItem::Collection)
+        } else {
+            songs.map(CatalogSearchItem::Song) +
+                collections.map(CatalogSearchItem::Collection) +
+                artists.map(CatalogSearchItem::Artist)
+        }
 }
 
 /**
@@ -149,12 +205,21 @@ data class SearchResultPage(
     val items: List<Track>,
     val nextPageToken: String? = null,
     val providerId: String,
-    val collections: List<RemoteMusicCollection> = emptyList()
+    val collections: List<RemoteMusicCollection> = emptyList(),
+    val artists: List<RemoteArtistResult> = emptyList(),
+    val artistShortcut: ArtistProfileShortcut? = null
 ) {
     val hasMore: Boolean get() = !nextPageToken.isNullOrBlank()
 
-    fun toCatalogItems(): List<CatalogSearchItem> =
-        items.map(CatalogSearchItem::Song) + collections.map(CatalogSearchItem::Collection)
+    fun toCatalogItems(filter: RemoteSearchFilter = RemoteSearchFilter.ALL): List<CatalogSearchItem> =
+        if (filter == RemoteSearchFilter.ARTISTS) {
+            artists.map(CatalogSearchItem::Artist) +
+                items.map(CatalogSearchItem::Song) +
+                collections.map(CatalogSearchItem::Collection)
+        } else {
+            items.map(CatalogSearchItem::Song) +
+                collections.map(CatalogSearchItem::Collection)
+        }
 }
 
 /**

@@ -78,6 +78,7 @@ class YouTubeMusicInnerTubeClient(
             RemoteSearchFilter.ALL -> null
             RemoteSearchFilter.SONGS -> SEARCH_PARAM_SONGS
             RemoteSearchFilter.ALBUMS -> SEARCH_PARAM_ALBUMS
+            RemoteSearchFilter.ARTISTS -> SEARCH_PARAM_ARTISTS
             RemoteSearchFilter.PLAYLISTS -> SEARCH_PARAM_PLAYLISTS
         }
 
@@ -103,7 +104,11 @@ class YouTubeMusicInnerTubeClient(
                 query = trimmed,
                 filter = filter
             )
-            if (parsed.songs.isNotEmpty() || parsed.collections.isNotEmpty() || !continuationToken.isNullOrBlank()) {
+            if (parsed.songs.isNotEmpty() ||
+                parsed.collections.isNotEmpty() ||
+                parsed.artists.isNotEmpty() ||
+                !continuationToken.isNullOrBlank()
+            ) {
                 return@withContext parsed
             }
         }
@@ -122,6 +127,7 @@ class YouTubeMusicInnerTubeClient(
                     filter = filter,
                     songs = fallbackTracks,
                     collections = emptyList(),
+                    artists = emptyList(),
                     nextPageToken = null,
                     providerId = providerId
                 )
@@ -132,6 +138,52 @@ class YouTubeMusicInnerTubeClient(
             throw mapNetworkError(primaryFailure)
         }
         CatalogSearchResult(query = trimmed, filter = filter, providerId = providerId)
+    }
+
+    suspend fun browseArtistProfile(
+        browseId: String?,
+        artistName: String
+    ): com.example.data.model.RemoteArtistProfile = withContext(Dispatchers.IO) {
+        val cleanName = com.example.data.source.ArtistSearchMatcher.cleanArtistDisplayName(artistName)
+        var resolvedBrowseId = normalizeArtistBrowseId(browseId)
+
+        if (resolvedBrowseId.isNullOrBlank() && cleanName.isNotBlank()) {
+            val artistSearch = runCatching {
+                searchMusic(cleanName, RemoteSearchFilter.ARTISTS, continuationToken = null)
+            }.getOrNull()
+            val bestRemote = artistSearch?.artists
+                ?.maxByOrNull { com.example.data.source.ArtistSearchMatcher.scoreArtistMatch(cleanName, it.name) }
+            if (bestRemote != null &&
+                com.example.data.source.ArtistSearchMatcher.scoreArtistMatch(cleanName, bestRemote.name) >= 480
+            ) {
+                resolvedBrowseId = normalizeArtistBrowseId(bestRemote.browseId)
+            }
+        }
+
+        if (!resolvedBrowseId.isNullOrBlank()) {
+            val payload = InnerTubeBrowseRequest(
+                context = webRemixContext(),
+                browseId = resolvedBrowseId
+            )
+            val body = runCatching {
+                postYouTubeMusic("browse", json.encodeToString(payload))
+            }.getOrNull()
+            if (!body.isNullOrBlank()) {
+                val parsed = parseArtistProfile(
+                    jsonText = body,
+                    artistName = cleanName,
+                    browseId = resolvedBrowseId
+                )
+                if (parsed.topSongs.isNotEmpty() || parsed.releases.isNotEmpty() || !parsed.artworkUri.isNullOrBlank()) {
+                    return@withContext parsed
+                }
+            }
+        }
+
+        com.example.data.model.RemoteArtistProfile(
+            name = cleanName.ifBlank { artistName },
+            browseId = resolvedBrowseId
+        )
     }
 
     suspend fun fetchExploreMixes(maxCollections: Int = 6): List<RecommendedPlaylist> =
@@ -306,6 +358,7 @@ class YouTubeMusicInnerTubeClient(
 
         val songs = mutableListOf<Track>()
         val collections = mutableListOf<RemoteMusicCollection>()
+        val artists = mutableListOf<com.example.data.model.RemoteArtistResult>()
         var nextToken: String? = null
 
         val shelfRenderers = mutableListOf<JsonObject>()
@@ -331,10 +384,16 @@ class YouTubeMusicInnerTubeClient(
                                 RemoteSearchFilter.ALL -> true
                                 RemoteSearchFilter.ALBUMS -> parsed.collection.kind == RemoteCollectionKind.ALBUM
                                 RemoteSearchFilter.PLAYLISTS -> parsed.collection.kind == RemoteCollectionKind.PLAYLIST
-                                RemoteSearchFilter.SONGS -> false
+                                RemoteSearchFilter.SONGS,
+                                RemoteSearchFilter.ARTISTS -> false
                             }
                             if (matchesFilter) {
                                 collections += parsed.collection
+                            }
+                        }
+                        is ParsedMusicEntry.ArtistEntry -> {
+                            if (filter == RemoteSearchFilter.ALL || filter == RemoteSearchFilter.ARTISTS) {
+                                artists += parsed.artist
                             }
                         }
                     }
@@ -342,17 +401,20 @@ class YouTubeMusicInnerTubeClient(
             }
         }
 
-        if (filter == RemoteSearchFilter.ALL) {
+        if (filter == RemoteSearchFilter.ALL || filter == RemoteSearchFilter.ARTISTS) {
             val cardShelves = mutableListOf<JsonObject>()
             collectObjectsByKey(root, "musicCardShelfRenderer", cardShelves)
             for (card in cardShelves) {
                 parseCardShelfTopResult(card)?.let { top ->
                     when (top) {
-                        is ParsedMusicEntry.SongEntry -> if (songs.none { it.id == top.track.id }) {
+                        is ParsedMusicEntry.SongEntry -> if (filter == RemoteSearchFilter.ALL && songs.none { it.id == top.track.id }) {
                             songs.add(0, top.track)
                         }
-                        is ParsedMusicEntry.CollectionEntry -> if (collections.none { it.browseId == top.collection.browseId }) {
+                        is ParsedMusicEntry.CollectionEntry -> if (filter == RemoteSearchFilter.ALL && collections.none { it.browseId == top.collection.browseId }) {
                             collections.add(0, top.collection)
+                        }
+                        is ParsedMusicEntry.ArtistEntry -> if (artists.none { it.browseId == top.artist.browseId && it.name.equals(top.artist.name, ignoreCase = true) }) {
+                            artists.add(0, top.artist)
                         }
                     }
                 }
@@ -364,8 +426,91 @@ class YouTubeMusicInnerTubeClient(
             filter = filter,
             songs = songs.distinctBy { it.id },
             collections = collections.distinctBy { it.browseId },
+            artists = artists.distinctBy { it.browseId ?: it.name.lowercase(Locale.ROOT) },
             nextPageToken = nextToken,
             providerId = providerId
+        )
+    }
+
+    internal fun parseArtistProfile(
+        jsonText: String,
+        artistName: String,
+        browseId: String? = null
+    ): com.example.data.model.RemoteArtistProfile {
+        val cleanFallbackName = com.example.data.source.ArtistSearchMatcher.cleanArtistDisplayName(artistName)
+        val root = runCatching { json.parseToJsonElement(jsonText) }.getOrNull()
+            ?: return com.example.data.model.RemoteArtistProfile(name = cleanFallbackName, browseId = browseId)
+
+        val headers = mutableListOf<JsonObject>()
+        collectObjectsByKey(root, "musicImmersiveHeaderRenderer", headers)
+        collectObjectsByKey(root, "musicVisualHeaderRenderer", headers)
+        collectObjectsByKey(root, "musicDetailHeaderRenderer", headers)
+        collectObjectsByKey(root, "musicResponsiveHeaderRenderer", headers)
+
+        val headerTitle = headers.firstNotNullOfOrNull { h ->
+            extractRunsText(h.objOrNull("title")).takeIf { it.isNotBlank() }
+        }?.let(com.example.data.source.ArtistSearchMatcher::cleanArtistDisplayName)
+            ?.ifBlank { cleanFallbackName }
+            ?: cleanFallbackName
+
+        val headerArtwork = headers.firstNotNullOfOrNull { h ->
+            extractSquareThumbnailUrl(
+                h.objOrNull("thumbnail")?.objOrNull("musicThumbnailRenderer")
+            ) ?: extractSquareThumbnailUrl(
+                h.objOrNull("foregroundThumbnail")?.objOrNull("musicThumbnailRenderer")
+            )
+        }
+
+        val topSongs = mutableListOf<Track>()
+        val rowRenderers = mutableListOf<JsonObject>()
+        collectObjectsByKey(root, "musicResponsiveListItemRenderer", rowRenderers)
+        for (row in rowRenderers) {
+            val parsed = parseResponsiveMusicItem(row, fallbackArtwork = headerArtwork, defaultAlbum = headerTitle)
+            if (parsed is ParsedMusicEntry.SongEntry) {
+                val track = parsed.track
+                val fixedArtist = if (track.artist == "YouTube Music") headerTitle else track.artist
+                topSongs += track.copy(artist = fixedArtist)
+            }
+        }
+
+        val releases = mutableListOf<RemoteMusicCollection>()
+        val twoRowItems = mutableListOf<JsonObject>()
+        collectObjectsByKey(root, "musicTwoRowItemRenderer", twoRowItems)
+        for (item in twoRowItems) {
+            val colBrowseId = item.objOrNull("navigationEndpoint")
+                ?.objOrNull("browseEndpoint")
+                ?.strOrNull("browseId")
+                ?.takeIf { it.isNotBlank() }
+                ?: continue
+            val kind = classifyCollectionKind(colBrowseId) ?: continue
+            if (kind != RemoteCollectionKind.ALBUM) continue
+            val title = extractRunsText(item.objOrNull("title")).ifBlank { continue }
+            val subtitle = extractRunsText(item.objOrNull("subtitle")).ifBlank { headerTitle }
+            val art = extractSquareThumbnailUrl(
+                item.objOrNull("thumbnailRenderer")?.objOrNull("musicThumbnailRenderer")
+            )
+            releases += RemoteMusicCollection(
+                id = "ytm_${colBrowseId.hashCode()}",
+                browseId = colBrowseId,
+                title = title,
+                subtitle = subtitle,
+                artworkUri = art,
+                kind = RemoteCollectionKind.ALBUM,
+                providerId = providerId
+            )
+        }
+
+        val resolvedAvatar = headerArtwork
+            ?: topSongs.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri
+            ?: releases.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri
+
+        return com.example.data.model.RemoteArtistProfile(
+            name = headerTitle,
+            browseId = browseId,
+            artworkUri = resolvedAvatar,
+            bannerUri = headerArtwork ?: resolvedAvatar,
+            topSongs = topSongs.distinctBy { it.id }.take(20),
+            releases = releases.distinctBy { it.browseId }.take(15)
         )
     }
 
@@ -471,6 +616,7 @@ class YouTubeMusicInnerTubeClient(
     private sealed interface ParsedMusicEntry {
         data class SongEntry(val track: Track) : ParsedMusicEntry
         data class CollectionEntry(val collection: RemoteMusicCollection) : ParsedMusicEntry
+        data class ArtistEntry(val artist: com.example.data.model.RemoteArtistResult) : ParsedMusicEntry
     }
 
     private fun parseCardShelfTopResult(card: JsonObject): ParsedMusicEntry? {
@@ -507,6 +653,18 @@ class YouTubeMusicInnerTubeClient(
         }
 
         val browseId = onTap?.objOrNull("browseEndpoint")?.strOrNull("browseId")
+        if (!browseId.isNullOrBlank() && isArtistBrowseId(browseId)) {
+            return ParsedMusicEntry.ArtistEntry(
+                com.example.data.model.RemoteArtistResult(
+                    id = "ytm_art_${browseId.hashCode()}",
+                    browseId = normalizeArtistBrowseId(browseId),
+                    name = com.example.data.source.ArtistSearchMatcher.cleanArtistDisplayName(title),
+                    subtitle = subtitle.ifBlank { "Artista" },
+                    artworkUri = artwork,
+                    providerId = providerId
+                )
+            )
+        }
         val kind = browseId?.let(::classifyCollectionKind)
         if (!browseId.isNullOrBlank() && kind != null) {
             return ParsedMusicEntry.CollectionEntry(
@@ -583,6 +741,18 @@ class YouTubeMusicInnerTubeClient(
             ?.objOrNull("browseEndpoint")
             ?.strOrNull("browseId")
             ?: return null
+        if (isArtistBrowseId(browseId)) {
+            return ParsedMusicEntry.ArtistEntry(
+                com.example.data.model.RemoteArtistResult(
+                    id = "ytm_art_${browseId.hashCode()}",
+                    browseId = normalizeArtistBrowseId(browseId),
+                    name = com.example.data.source.ArtistSearchMatcher.cleanArtistDisplayName(title),
+                    subtitle = subtitleFull.ifBlank { "Artista" },
+                    artworkUri = artwork,
+                    providerId = providerId
+                )
+            )
+        }
         val kind = classifyCollectionKind(browseId) ?: return null
 
         return ParsedMusicEntry.CollectionEntry(
@@ -696,6 +866,15 @@ class YouTubeMusicInnerTubeClient(
         )
     }
 
+    private fun isArtistBrowseId(browseId: String): Boolean =
+        browseId.startsWith("UC") || browseId.startsWith("MPLAUC")
+
+    private fun normalizeArtistBrowseId(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        return if (trimmed.startsWith("MPLA")) trimmed.removePrefix("MPLA") else trimmed
+    }
+
     private fun classifyCollectionKind(browseId: String): RemoteCollectionKind? {
         return when {
             browseId.startsWith("MPREb_") || browseId.startsWith("OLAK5uy_") ->
@@ -783,6 +962,7 @@ class YouTubeMusicInnerTubeClient(
 
         private const val SEARCH_PARAM_SONGS = "EgWKAQIIAWoKEAMQBBAJEAoQBQ%3D%3D"
         private const val SEARCH_PARAM_ALBUMS = "EgWKAQIYAWoKEAMQBBAJEAoQBQ%3D%3D"
+        private const val SEARCH_PARAM_ARTISTS = "EgWKAQIgAWoKEAMQBBAJEAoQBQ%3D%3D"
         private const val SEARCH_PARAM_PLAYLISTS = "EgWKAQIoAWoKEAMQBBAJEAoQBQ%3D%3D"
 
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()

@@ -33,6 +33,7 @@ import androidx.annotation.ColorInt
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.PopupMenu
 import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -97,7 +98,8 @@ enum class WireframeSubScreen {
     SEARCH,
     PLAYLISTS,
     APPEARANCE,
-    NOTIFICATIONS
+    NOTIFICATIONS,
+    ARTIST_PROFILE
 }
 
 enum class LibraryFilterMode {
@@ -109,7 +111,7 @@ enum class LibraryFilterMode {
 /**
  * Main Activity for Vixy (Veyra Team).
  * Hosts the wireframe 4-tab shell (Inicio, Explorar, Biblioteca, Ajustes),
- * 4 dedicated sub-screens (Búsqueda, Listas de reproducción, Apariencia, Notificaciones),
+ * dedicated sub-screens (Búsqueda, Listas de reproducción, Apariencia, Notificaciones, Perfil de Artista),
  * persistent clean Mini-Player, Collection Detail overlay, and Dual-Style Full Player.
  */
 class PlayerActivity : AppCompatActivity() {
@@ -120,6 +122,7 @@ class PlayerActivity : AppCompatActivity() {
     private val playlistsUi get() = homeUi.playlistsInclude
     private val appearanceUi get() = homeUi.appearanceInclude
     private val notificationsUi get() = homeUi.notificationsInclude
+    private val artistProfileUi get() = homeUi.artistProfileInclude
     private val viewModel: PlayerViewModel by viewModels()
 
     private lateinit var mostPlayedAdapter: MostPlayedAdapter
@@ -131,7 +134,8 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var playlistRowsAdapter: PlaylistListRowsAdapter
     private lateinit var notificationsAdapter: NotificationsAdapter
     private lateinit var collectionTracksAdapter: CollectionTracksAdapter
-
+    private lateinit var artistReleasesAdapter: ArtistReleasesAdapter
+    private lateinit var artistTopTracksAdapter: ArtistTopTracksAdapter
     private lateinit var style2Controller: PlayerStyle2Controller
 
     private var queueAdapter: QueueAdapter? = null
@@ -143,6 +147,8 @@ class PlayerActivity : AppCompatActivity() {
     private var lastLoadedNextArtworkKey: String? = null
     private var currentHomeTab: Int = 0
     private var activeSubScreen: WireframeSubScreen = WireframeSubScreen.NONE
+    private var artistReturnSubScreen: WireframeSubScreen = WireframeSubScreen.NONE
+    private var currentArtistShortcut: com.example.data.model.ArtistProfileShortcut? = null
     private var libraryFilterMode: LibraryFilterMode = LibraryFilterMode.SONGS
     private var isLyricsVisible: Boolean = false
     private var lastLyricsTrackId: String? = null
@@ -327,18 +333,25 @@ class PlayerActivity : AppCompatActivity() {
         homeUi.rvLibraryTracks.adapter = libraryAdapter
 
         libraryGroupsAdapter = LibraryGroupsAdapter { group ->
-            val badge = if (libraryFilterMode == LibraryFilterMode.ALBUMS) "ÁLBUM" else "ARTISTA"
-            viewModel.openSmartCollection(
-                title = group.title,
-                subtitle = group.subtitle,
-                badge = badge,
-                tracks = group.tracks
-            )
+            if (libraryFilterMode == LibraryFilterMode.ARTISTS) {
+                openArtistProfileScreen(
+                    artistName = group.title,
+                    browseId = null,
+                    artworkUri = group.artworkUri
+                )
+            } else {
+                viewModel.openSmartCollection(
+                    title = group.title,
+                    subtitle = group.subtitle,
+                    badge = "ÁLBUM",
+                    tracks = group.tracks
+                )
+            }
         }
         homeUi.rvLibraryGroups.layoutManager = LinearLayoutManager(this)
         homeUi.rvLibraryGroups.adapter = libraryGroupsAdapter
 
-        // Sub-Screen: Búsqueda (Recent queries + Online results)
+        // Sub-Screen: Búsqueda (Recent queries + Online/Fuzzy results)
         recentSearchesAdapter = RecentSearchesAdapter(
             onQueryClicked = { query -> triggerSearchQuery(query) },
             onRemoveClicked = { query -> viewModel.removeRecentSearch(query) }
@@ -358,10 +371,44 @@ class PlayerActivity : AppCompatActivity() {
             },
             onAddCollectionToQueueClicked = { collection ->
                 viewModel.enqueueCollection(collection)
+            },
+            onOpenArtistClicked = { artist ->
+                openArtistProfileScreen(
+                    artistName = artist.name,
+                    browseId = artist.browseId,
+                    artworkUri = artist.artworkUri
+                )
             }
         )
         searchUi.rvInlineSearchResults.layoutManager = LinearLayoutManager(this)
         searchUi.rvInlineSearchResults.adapter = inlineSearchAdapter
+
+        // Sub-Screen: Perfil de Artista
+        artistReleasesAdapter = ArtistReleasesAdapter { release ->
+            when (release) {
+                is ArtistReleaseUiItem.RemoteAlbum -> viewModel.openRemoteCollection(release.collection)
+                is ArtistReleaseUiItem.LocalAlbum -> viewModel.openSmartCollection(
+                    title = release.title,
+                    subtitle = release.subtitle,
+                    badge = "ÁLBUM",
+                    tracks = release.tracks
+                )
+            }
+        }
+        artistProfileUi.rvArtistReleases.layoutManager =
+            LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        artistProfileUi.rvArtistReleases.adapter = artistReleasesAdapter
+
+        artistTopTracksAdapter = ArtistTopTracksAdapter(
+            onTrackClicked = { index, _ ->
+                viewModel.playArtistProfileAt(startIndex = index, shuffle = false)
+            },
+            onMoreClicked = { anchor, track ->
+                showLibraryTrackPopupMenu(anchor, track)
+            }
+        )
+        artistProfileUi.rvArtistTopTracks.layoutManager = LinearLayoutManager(this)
+        artistProfileUi.rvArtistTopTracks.adapter = artistTopTracksAdapter
 
         // Sub-Screen: Listas de reproducción
         playlistRowsAdapter = PlaylistListRowsAdapter(
@@ -597,11 +644,34 @@ class PlayerActivity : AppCompatActivity() {
             val filter = when (checkedIds.firstOrNull()) {
                 R.id.chipSearchSongs -> RemoteSearchFilter.SONGS
                 R.id.chipSearchAlbums -> RemoteSearchFilter.ALBUMS
+                R.id.chipSearchArtists -> RemoteSearchFilter.ARTISTS
                 R.id.chipSearchPlaylists -> RemoteSearchFilter.PLAYLISTS
                 else -> RemoteSearchFilter.ALL
             }
             viewModel.setSearchFilter(filter)
         }
+        val openShortcutProfile = {
+            currentArtistShortcut?.let { shortcut ->
+                openArtistProfileScreen(
+                    artistName = shortcut.name,
+                    browseId = shortcut.browseId,
+                    artworkUri = shortcut.artworkUri
+                )
+            }
+            Unit
+        }
+        searchUi.cardSearchArtistShortcut.setOnClickListener { openShortcutProfile() }
+        searchUi.btnSearchGoToProfile.setOnClickListener { openShortcutProfile() }
+
+        // Sub-Screen: Perfil de Artista controls
+        artistProfileUi.btnArtistProfileBack.setOnClickListener { closeSubScreen() }
+        artistProfileUi.btnArtistPlay.setOnClickListener {
+            viewModel.playArtistProfileAt(startIndex = 0, shuffle = false)
+        }
+        artistProfileUi.btnArtistShuffle.setOnClickListener {
+            viewModel.playArtistProfileAt(startIndex = 0, shuffle = true)
+        }
+
         searchUi.btnInlineSearchRetry.setOnClickListener { viewModel.retrySearch() }
         searchUi.btnInlineSearchLoadMore.setOnClickListener { viewModel.loadNextSearchPage() }
 
@@ -881,6 +951,10 @@ class PlayerActivity : AppCompatActivity() {
     private fun selectHomeTab(index: Int, animate: Boolean = true) {
         val clamped = index.coerceIn(0, 3)
         currentHomeTab = clamped
+        if (activeSubScreen == WireframeSubScreen.ARTIST_PROFILE) {
+            viewModel.closeArtistProfile()
+        }
+        artistReturnSubScreen = WireframeSubScreen.NONE
         activeSubScreen = WireframeSubScreen.NONE
         hideKeyboard(searchUi.etInlineSearchQuery)
 
@@ -892,6 +966,23 @@ class PlayerActivity : AppCompatActivity() {
         if (clamped == 3) {
             updateCacheUsageLabel()
         }
+    }
+
+    private fun openArtistProfileScreen(
+        artistName: String,
+        browseId: String? = null,
+        artworkUri: String? = null
+    ) {
+        if (activeSubScreen != WireframeSubScreen.ARTIST_PROFILE) {
+            artistReturnSubScreen = activeSubScreen
+        }
+        hideKeyboard(searchUi.etInlineSearchQuery)
+        viewModel.openArtistProfile(
+            artistName = artistName,
+            browseId = browseId,
+            initialArtworkUri = artworkUri
+        )
+        openSubScreen(WireframeSubScreen.ARTIST_PROFILE)
     }
 
     private fun openSubScreen(screen: WireframeSubScreen, focusSearch: Boolean = false) {
@@ -917,6 +1008,9 @@ class PlayerActivity : AppCompatActivity() {
                 val palette = VeyraThemeResolver.resolve(this, state.theme)
                 syncSettingsAppearanceCards(state, palette)
             }
+            WireframeSubScreen.ARTIST_PROFILE -> {
+                artistProfileUi.artistProfileScrollRoot.scrollTo(0, 0)
+            }
             WireframeSubScreen.NOTIFICATIONS -> Unit
             WireframeSubScreen.NONE -> Unit
         }
@@ -924,6 +1018,15 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun closeSubScreen() {
         hideKeyboard(searchUi.etInlineSearchQuery)
+        if (activeSubScreen == WireframeSubScreen.ARTIST_PROFILE) {
+            viewModel.closeArtistProfile()
+            val returnTarget = artistReturnSubScreen
+            artistReturnSubScreen = WireframeSubScreen.NONE
+            if (returnTarget != WireframeSubScreen.NONE && returnTarget != WireframeSubScreen.ARTIST_PROFILE) {
+                openSubScreen(returnTarget, focusSearch = false)
+                return
+            }
+        }
         activeSubScreen = WireframeSubScreen.NONE
         syncScreenVisibility(animate = !viewModel.uiState.value.theme.reduceAnimations)
         syncMiniPlayerAndDockVisibility(viewModel.uiState.value)
@@ -941,7 +1044,8 @@ class PlayerActivity : AppCompatActivity() {
             WireframeSubScreen.SEARCH to searchUi.root,
             WireframeSubScreen.PLAYLISTS to playlistsUi.root,
             WireframeSubScreen.APPEARANCE to appearanceUi.root,
-            WireframeSubScreen.NOTIFICATIONS to notificationsUi.root
+            WireframeSubScreen.NOTIFICATIONS to notificationsUi.root,
+            WireframeSubScreen.ARTIST_PROFILE to artistProfileUi.root
         )
 
         val targetView: View = if (activeSubScreen != WireframeSubScreen.NONE) {
@@ -982,14 +1086,16 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun syncMiniPlayerAndDockVisibility(state: PlayerUiState) {
-        val showNav = activeSubScreen == WireframeSubScreen.NONE
+        val showNav = activeSubScreen == WireframeSubScreen.NONE ||
+            activeSubScreen == WireframeSubScreen.ARTIST_PROFILE
         homeUi.bottomNavDivider.visibility = if (showNav) View.VISIBLE else View.GONE
         homeUi.bottomNavWireframe.visibility = if (showNav) View.VISIBLE else View.GONE
 
         val subScreenAllowsMini = when (activeSubScreen) {
             WireframeSubScreen.NONE,
             WireframeSubScreen.PLAYLISTS,
-            WireframeSubScreen.NOTIFICATIONS -> true
+            WireframeSubScreen.NOTIFICATIONS,
+            WireframeSubScreen.ARTIST_PROFILE -> true
             WireframeSubScreen.SEARCH,
             WireframeSubScreen.APPEARANCE -> false
         }
@@ -1077,6 +1183,11 @@ class PlayerActivity : AppCompatActivity() {
                     }
                 }
                 launch {
+                    viewModel.artistProfile.collect { profile ->
+                        renderArtistProfile(profile)
+                    }
+                }
+                launch {
                     viewModel.lyricsState.collect { lyrics ->
                         renderLyricsState(lyrics)
                     }
@@ -1158,6 +1269,7 @@ class PlayerActivity : AppCompatActivity() {
             binding.remainingTimeProgressView.setVisualStyle(state.theme.progressStyle)
         }
         collectionTracksAdapter.updateSelection(state.currentTrack?.id, palette.accent)
+        artistTopTracksAdapter.updatePlayingTrack(state.currentTrack?.id)
 
         syncSettingsAppearanceCards(state, palette)
         applyDisplayMode(state.theme.displayMode)
@@ -1615,6 +1727,7 @@ class PlayerActivity : AppCompatActivity() {
             searchUi.chipSearchAll,
             searchUi.chipSearchSongs,
             searchUi.chipSearchAlbums,
+            searchUi.chipSearchArtists,
             searchUi.chipSearchPlaylists,
             searchUi.chipTrendRock,
             searchUi.chipTrendPop,
@@ -1628,6 +1741,53 @@ class PlayerActivity : AppCompatActivity() {
             chip.chipStrokeColor = chipStrokeStateList
             chip.chipStrokeWidth = strokePx
         }
+
+        // Direct Search Artist Shortcut & Artist Profile Screen theming
+        searchUi.cardSearchArtistShortcut.background =
+            makeRoundedRectDrawable(palette.elevatedSurface, palette.hairline, 18f)
+        searchUi.tvSearchArtistName.setTextColor(palette.textPrimary)
+        searchUi.tvSearchArtistMeta.setTextColor(palette.textSecondary)
+        searchUi.tvSearchNearbyHeader.setTextColor(palette.textSecondary)
+        searchUi.btnSearchGoToProfile.backgroundTintList = ColorStateList.valueOf(palette.cardElevated)
+        searchUi.btnSearchGoToProfile.setTextColor(palette.textPrimary)
+        searchUi.btnSearchGoToProfile.strokeColor = ColorStateList.valueOf(palette.hairline)
+        searchUi.btnSearchGoToProfile.strokeWidth = max(1, (1f * resources.displayMetrics.density).toInt())
+
+        val topRadiusPx = 28f * resources.displayMetrics.density
+        artistProfileUi.artistProfileSurface.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadii = floatArrayOf(
+                topRadiusPx, topRadiusPx,
+                topRadiusPx, topRadiusPx,
+                0f, 0f,
+                0f, 0f
+            )
+            setColor(palette.background)
+        }
+        artistProfileUi.artistHeroContainer.setBackgroundColor(palette.cardElevated)
+        artistProfileUi.viewArtistHeroScrim.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(
+                if (palette.isLightTheme) 0x33F2F4F3 else 0x330B1413,
+                palette.background
+            )
+        )
+        artistProfileUi.btnArtistProfileBack.imageTintList = primaryTint
+        artistProfileUi.tvArtistProfileName.setTextColor(palette.textPrimary)
+        artistProfileUi.tvArtistProfileOrigin.setTextColor(palette.textSecondary)
+        artistProfileUi.btnArtistPlay.backgroundTintList = ColorStateList.valueOf(palette.elevatedSurface)
+        artistProfileUi.btnArtistPlay.setTextColor(palette.textPrimary)
+        artistProfileUi.btnArtistPlay.iconTint = primaryTint
+        artistProfileUi.btnArtistShuffle.backgroundTintList = ColorStateList.valueOf(palette.elevatedSurface)
+        artistProfileUi.btnArtistShuffle.setTextColor(palette.textPrimary)
+        artistProfileUi.btnArtistShuffle.iconTint = primaryTint
+        artistProfileUi.tvArtistReleasesHeader.setTextColor(palette.textPrimary)
+        artistProfileUi.tvArtistTopSongsHeader.setTextColor(palette.textPrimary)
+        artistProfileUi.tvArtistEmptyState.background =
+            makeRoundedRectDrawable(palette.elevatedSurface, palette.hairline, 18f)
+        artistProfileUi.tvArtistEmptyState.setTextColor(palette.textSecondary)
+        artistProfileUi.artistProfileMorphingLoader.setAccentColor(palette.accent)
+        artistProfileUi.ivArtistAvatar.strokeColor = ColorStateList.valueOf(palette.hairline)
 
         // Collection Detail theme adaptation
         binding.tvCollectionTitle.setTextColor(palette.textPrimary)
@@ -1655,6 +1815,8 @@ class PlayerActivity : AppCompatActivity() {
         recentSearchesAdapter.updateThemeColors(palette)
         playlistRowsAdapter.updateThemeColors(palette)
         notificationsAdapter.updateThemeColors(palette)
+        artistReleasesAdapter.updateThemeColors(palette)
+        artistTopTracksAdapter.updateThemeColors(palette)
 
         updateBottomNavTabsVisual(palette)
     }
@@ -2149,6 +2311,9 @@ class PlayerActivity : AppCompatActivity() {
         syncSearchPanelsVisibility()
         when (searchState) {
             RemoteLoadState.Idle -> {
+                currentArtistShortcut = null
+                searchUi.cardSearchArtistShortcut.visibility = View.GONE
+                searchUi.tvSearchNearbyHeader.visibility = View.GONE
                 searchUi.rvInlineSearchResults.visibility = View.GONE
                 searchUi.inlineSearchLoadingContainer.visibility = View.GONE
                 searchUi.inlineSearchMorphingLoader.setLoading(false)
@@ -2162,6 +2327,9 @@ class PlayerActivity : AppCompatActivity() {
                 searchUi.inlineSearchLoadingContainer.visibility = View.VISIBLE
                 searchUi.inlineSearchMorphingLoader.setLoading(true)
                 if (!searchState.isPagination) {
+                    currentArtistShortcut = null
+                    searchUi.cardSearchArtistShortcut.visibility = View.GONE
+                    searchUi.tvSearchNearbyHeader.visibility = View.GONE
                     searchUi.rvInlineSearchResults.visibility = View.GONE
                     searchUi.btnInlineSearchLoadMore.visibility = View.GONE
                 }
@@ -2170,12 +2338,48 @@ class PlayerActivity : AppCompatActivity() {
                 searchUi.inlineSearchLoadingContainer.visibility = View.GONE
                 searchUi.inlineSearchMorphingLoader.setLoading(false)
                 searchUi.inlineSearchStatusContainer.visibility = View.GONE
-                searchUi.rvInlineSearchResults.visibility = View.VISIBLE
-                inlineSearchAdapter.submitList(searchState.data.toCatalogItems())
+
+                val shortcut = searchState.data.artistShortcut
+                currentArtistShortcut = shortcut
+                if (shortcut != null) {
+                    searchUi.cardSearchArtistShortcut.visibility = View.VISIBLE
+                    searchUi.tvSearchArtistName.text = shortcut.name
+                    searchUi.tvSearchArtistMeta.text = shortcut.subtitle
+                    val fallbackArt = shortcut.artworkUri
+                        ?: searchState.data.items.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri
+                    searchUi.ivSearchArtistAvatar.load(fallbackArt?.toUri()) {
+                        size(144, 144)
+                        crossfade(180)
+                        placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
+                        error(R.drawable.artwork_vixy_placeholder_1796229770135)
+                    }
+                } else {
+                    searchUi.cardSearchArtistShortcut.visibility = View.GONE
+                }
+
+                val activeFilter = if (searchUi.chipSearchArtists.isChecked) {
+                    RemoteSearchFilter.ARTISTS
+                } else {
+                    RemoteSearchFilter.ALL
+                }
+                val displayItems = searchState.data.toCatalogItems(activeFilter)
+                searchUi.tvSearchNearbyHeader.visibility =
+                    if (shortcut != null && displayItems.isNotEmpty() && activeFilter != RemoteSearchFilter.ARTISTS) {
+                        View.VISIBLE
+                    } else {
+                        View.GONE
+                    }
+
+                searchUi.rvInlineSearchResults.visibility =
+                    if (displayItems.isNotEmpty()) View.VISIBLE else View.GONE
+                inlineSearchAdapter.submitList(displayItems)
                 searchUi.btnInlineSearchLoadMore.visibility =
                     if (searchState.data.hasMore) View.VISIBLE else View.GONE
             }
             is RemoteLoadState.Empty -> {
+                currentArtistShortcut = null
+                searchUi.cardSearchArtistShortcut.visibility = View.GONE
+                searchUi.tvSearchNearbyHeader.visibility = View.GONE
                 searchUi.rvInlineSearchResults.visibility = View.GONE
                 searchUi.inlineSearchLoadingContainer.visibility = View.GONE
                 searchUi.inlineSearchMorphingLoader.setLoading(false)
@@ -2185,6 +2389,9 @@ class PlayerActivity : AppCompatActivity() {
                 searchUi.btnInlineSearchLoadMore.visibility = View.GONE
             }
             is RemoteLoadState.Error -> {
+                currentArtistShortcut = null
+                searchUi.cardSearchArtistShortcut.visibility = View.GONE
+                searchUi.tvSearchNearbyHeader.visibility = View.GONE
                 searchUi.rvInlineSearchResults.visibility = View.GONE
                 searchUi.inlineSearchLoadingContainer.visibility = View.GONE
                 searchUi.inlineSearchMorphingLoader.setLoading(false)
@@ -2194,6 +2401,56 @@ class PlayerActivity : AppCompatActivity() {
                     if (searchState.canRetry) View.VISIBLE else View.GONE
                 searchUi.btnInlineSearchLoadMore.visibility = View.GONE
             }
+        }
+    }
+
+    private fun renderArtistProfile(profile: ArtistProfileUiState?) {
+        if (profile == null) {
+            artistProfileUi.artistProfileMorphingLoader.setLoading(false)
+            return
+        }
+
+        artistProfileUi.tvArtistProfileName.text = profile.artistName
+        artistProfileUi.tvArtistProfileOrigin.text = profile.origin.labelEs
+
+        val avatarUri = profile.artworkUri?.toUri()
+        artistProfileUi.ivArtistAvatar.load(avatarUri) {
+            size(240, 240)
+            crossfade(200)
+            placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
+            error(R.drawable.artwork_vixy_placeholder_1796229770135)
+        }
+        val bannerUri = (profile.bannerUri ?: profile.artworkUri)?.toUri()
+        artistProfileUi.ivArtistHeroBackdrop.load(bannerUri) {
+            crossfade(240)
+            transformations(blurTransformation)
+            placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
+            error(R.drawable.artwork_vixy_placeholder_1796229770135)
+        }
+
+        artistProfileUi.artistProfileMorphingLoader.visibility =
+            if (profile.isLoading) View.VISIBLE else View.GONE
+        artistProfileUi.artistProfileMorphingLoader.setLoading(profile.isLoading)
+
+        val hasReleases = profile.releases.isNotEmpty()
+        artistProfileUi.tvArtistReleasesHeader.visibility = if (hasReleases) View.VISIBLE else View.GONE
+        artistProfileUi.rvArtistReleases.visibility = if (hasReleases) View.VISIBLE else View.GONE
+        artistReleasesAdapter.submitList(profile.releases)
+
+        val hasTracks = profile.topTracks.isNotEmpty()
+        artistProfileUi.tvArtistTopSongsHeader.visibility = if (hasTracks) View.VISIBLE else View.GONE
+        artistProfileUi.rvArtistTopTracks.visibility = if (hasTracks) View.VISIBLE else View.GONE
+        artistTopTracksAdapter.submitList(profile.topTracks)
+
+        artistProfileUi.btnArtistPlay.isEnabled = hasTracks
+        artistProfileUi.btnArtistShuffle.isEnabled = hasTracks
+
+        artistProfileUi.tvArtistEmptyState.visibility =
+            if (!profile.isLoading && !hasTracks && !hasReleases) View.VISIBLE else View.GONE
+        if (!profile.errorMessage.isNullOrBlank()) {
+            artistProfileUi.tvArtistEmptyState.text = profile.errorMessage
+        } else {
+            artistProfileUi.tvArtistEmptyState.text = getString(R.string.artist_profile_empty_tracks)
         }
     }
 
@@ -2803,8 +3060,11 @@ class PlayerActivity : AppCompatActivity() {
             if (track.artist.isNotBlank()) {
                 setLyricsOverlayVisible(false)
                 viewModel.collapsePlayer()
-                openSubScreen(WireframeSubScreen.SEARCH)
-                triggerSearchQuery(track.artist)
+                openArtistProfileScreen(
+                    artistName = track.artist,
+                    browseId = null,
+                    artworkUri = track.artworkUri
+                )
             }
         }
 

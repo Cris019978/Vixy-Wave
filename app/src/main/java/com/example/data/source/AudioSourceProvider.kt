@@ -3,6 +3,7 @@ package com.example.data.source
 import com.example.data.model.AudioSourceType
 import com.example.data.model.CatalogSearchResult
 import com.example.data.model.RecommendedPlaylist
+import com.example.data.model.RemoteArtistProfile
 import com.example.data.model.RemoteSearchFilter
 import com.example.data.model.ResolvedAudioStream
 import com.example.data.model.SearchResultPage
@@ -44,7 +45,7 @@ interface AudioSourceProvider {
     }
 
     /**
-     * Searches songs, albums, and playlists with optional filter scoping.
+     * Searches songs, artists, albums, and playlists with optional filter scoping.
      */
     suspend fun searchCatalog(
         query: String,
@@ -55,12 +56,16 @@ interface AudioSourceProvider {
         return CatalogSearchResult(
             query = page.query,
             filter = filter,
-            songs = if (filter == RemoteSearchFilter.ALBUMS || filter == RemoteSearchFilter.PLAYLISTS) {
+            songs = if (filter == RemoteSearchFilter.ALBUMS ||
+                filter == RemoteSearchFilter.PLAYLISTS ||
+                filter == RemoteSearchFilter.ARTISTS
+            ) {
                 emptyList()
             } else {
                 page.items
             },
             collections = page.collections,
+            artists = page.artists,
             nextPageToken = page.nextPageToken,
             providerId = page.providerId
         )
@@ -75,6 +80,11 @@ interface AudioSourceProvider {
      * Resolves tracks inside a remote album or playlist identified by [browseId].
      */
     suspend fun fetchCollectionTracks(browseId: String): List<Track> = emptyList()
+
+    /**
+     * Fetches remote artist portrait, top songs, and albums ("Lanzamientos").
+     */
+    suspend fun fetchArtistProfile(browseId: String?, artistName: String): RemoteArtistProfile? = null
 
     /**
      * Resolves a lazy or expiring track URI into a direct HTTP/content audio stream

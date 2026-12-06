@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.VixyApp
+import com.example.data.model.ArtistOriginKind
 import com.example.data.model.AudioSourceType
 import com.example.data.model.RecommendedPlaylist
 import com.example.data.model.RemoteLoadState
@@ -16,6 +17,7 @@ import com.example.data.preferences.VixySoundPreferencesState
 import com.example.data.repository.LyricsRepository
 import com.example.data.repository.RecommendationTopic
 import com.example.data.repository.TrackLyrics
+import com.example.data.source.ArtistSearchMatcher
 import com.example.playback.CacheManager
 import com.example.playback.PlaybackController
 import com.example.playback.PlaybackStateSnapshot
@@ -61,6 +63,18 @@ data class CollectionDetailState(
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val userPlaylistId: String? = null
+)
+
+data class ArtistProfileUiState(
+    val artistName: String,
+    val browseId: String? = null,
+    val artworkUri: String? = null,
+    val bannerUri: String? = null,
+    val origin: ArtistOriginKind = ArtistOriginKind.ONLINE,
+    val releases: List<ArtistReleaseUiItem> = emptyList(),
+    val topTracks: List<Track> = emptyList(),
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null
 )
 
 enum class VixyNotificationKind {
@@ -150,6 +164,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _collectionDetail = MutableStateFlow<CollectionDetailState?>(null)
     val collectionDetail: StateFlow<CollectionDetailState?> = _collectionDetail.asStateFlow()
 
+    private val _artistProfile = MutableStateFlow<ArtistProfileUiState?>(null)
+    val artistProfile: StateFlow<ArtistProfileUiState?> = _artistProfile.asStateFlow()
+
     private val _lyricsState = MutableStateFlow<LyricsLoadState>(LyricsLoadState.Idle)
     val lyricsState: StateFlow<LyricsLoadState> = _lyricsState.asStateFlow()
 
@@ -184,6 +201,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var resolveJob: Job? = null
     private var recommendationJob: Job? = null
     private var collectionDetailJob: Job? = null
+    private var artistProfileJob: Job? = null
     private var lyricsJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var lastSearchQuery: String = ""
@@ -567,13 +585,25 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             )
             _searchState.value = when (result) {
                 is RemoteLoadState.Success -> {
-                    val mergedSongs = (current.data.items + result.data.items).distinctBy { it.id }
+                    val mergedSongs = (current.data.items + result.data.items)
+                        .distinctBy { it.id }
+                        .let { songs ->
+                            val shortcutName = current.data.artistShortcut?.name
+                            if (!shortcutName.isNullOrBlank()) {
+                                ArtistSearchMatcher.prioritizeSongsForArtist(songs, shortcutName, current.data.query)
+                            } else {
+                                songs
+                            }
+                        }
                     val mergedCols =
                         (current.data.collections + result.data.collections).distinctBy { it.browseId }
+                    val mergedArtists =
+                        (current.data.artists + result.data.artists).distinctBy { it.browseId ?: it.name.lowercase() }
                     RemoteLoadState.Success(
                         current.data.copy(
                             items = mergedSongs,
                             collections = mergedCols,
+                            artists = mergedArtists,
                             nextPageToken = result.data.nextPageToken
                         )
                     )
@@ -1093,6 +1123,166 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             trackRepository.saveRemoteTracksToLibrary(tracks)
             playbackController.enqueueTracks(tracks)
             _events.tryEmit("Añadida a la cola: ${detail.title} (${tracks.size} pistas)")
+        }
+    }
+
+    fun closeArtistProfile() {
+        artistProfileJob?.cancel()
+        _artistProfile.value = null
+    }
+
+    fun openArtistProfile(
+        artistName: String,
+        browseId: String? = null,
+        initialArtworkUri: String? = null
+    ) {
+        val cleanName = ArtistSearchMatcher.cleanArtistDisplayName(artistName)
+            .ifBlank { artistName.trim() }
+        if (cleanName.isBlank()) return
+
+        artistProfileJob?.cancel()
+
+        val allLibraryTracks = uiState.value.allTracks
+        val localTracks = allLibraryTracks.filter { track ->
+            (track.sourceType == AudioSourceType.LOCAL || track.isCachedOffline) &&
+                ArtistSearchMatcher.isSameArtist(track.artist, cleanName)
+        }.sortedWith(compareByDescending<Track> { it.playCount }.thenBy { it.title })
+
+        val localAlbums = localTracks
+            .filter { it.album.isNotBlank() && !it.album.equals("YouTube Music", ignoreCase = true) }
+            .groupBy { it.album.trim() }
+            .entries
+            .map { (albumTitle, tracks) ->
+                ArtistReleaseUiItem.LocalAlbum(
+                    key = "${ArtistSearchMatcher.normalize(cleanName)}_${ArtistSearchMatcher.normalize(albumTitle)}",
+                    title = albumTitle,
+                    subtitle = "Local · ${tracks.size} pistas",
+                    artworkUri = tracks.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri,
+                    tracks = tracks
+                )
+            }
+
+        val hasLocalOnlyTracks = localTracks.any { it.sourceType == AudioSourceType.LOCAL }
+        val initialArtwork = initialArtworkUri
+            ?: localTracks.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri
+        val initialOrigin = if (hasLocalOnlyTracks) ArtistOriginKind.HYBRID else ArtistOriginKind.ONLINE
+
+        _artistProfile.value = ArtistProfileUiState(
+            artistName = cleanName,
+            browseId = browseId,
+            artworkUri = initialArtwork,
+            bannerUri = initialArtwork,
+            origin = initialOrigin,
+            releases = localAlbums,
+            topTracks = localTracks,
+            isLoading = true
+        )
+
+        artistProfileJob = viewModelScope.launch {
+            val remoteResult = trackRepository.fetchArtistProfile(cleanName, browseId)
+            val remote = remoteResult.getOrNull()
+
+            if (remote != null && (remote.topSongs.isNotEmpty() || remote.releases.isNotEmpty())) {
+                val localKeys = localTracks.map {
+                    "${ArtistSearchMatcher.normalize(it.title)}|${ArtistSearchMatcher.normalize(it.artist)}"
+                }.toSet()
+                val dedupedRemoteSongs = remote.topSongs.filterNot { rt ->
+                    "${ArtistSearchMatcher.normalize(rt.title)}|${ArtistSearchMatcher.normalize(rt.artist)}" in localKeys
+                }
+                val mergedTracks = (localTracks + dedupedRemoteSongs).distinctBy { it.id }
+
+                val localAlbumNorms = localAlbums.map { ArtistSearchMatcher.normalize(it.title) }.toSet()
+                val remoteReleases = remote.releases
+                    .filterNot { ArtistSearchMatcher.normalize(it.title) in localAlbumNorms }
+                    .map { ArtistReleaseUiItem.RemoteAlbum(it) }
+                val mergedReleases: List<ArtistReleaseUiItem> = localAlbums + remoteReleases
+
+                val resolvedOrigin = when {
+                    hasLocalOnlyTracks && (remote.topSongs.isNotEmpty() || remote.releases.isNotEmpty()) ->
+                        ArtistOriginKind.HYBRID
+                    hasLocalOnlyTracks -> ArtistOriginKind.LOCAL
+                    else -> ArtistOriginKind.ONLINE
+                }
+                val resolvedArt = remote.artworkUri
+                    ?: initialArtwork
+                    ?: mergedReleases.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri
+                    ?: mergedTracks.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri
+
+                _artistProfile.value = ArtistProfileUiState(
+                    artistName = remote.name.ifBlank { cleanName },
+                    browseId = remote.browseId ?: browseId,
+                    artworkUri = resolvedArt,
+                    bannerUri = remote.bannerUri ?: resolvedArt,
+                    origin = resolvedOrigin,
+                    releases = mergedReleases,
+                    topTracks = mergedTracks,
+                    isLoading = false,
+                    errorMessage = null
+                )
+            } else {
+                val fallbackOrigin = if (hasLocalOnlyTracks) ArtistOriginKind.LOCAL else ArtistOriginKind.ONLINE
+                _artistProfile.value = ArtistProfileUiState(
+                    artistName = cleanName,
+                    browseId = browseId,
+                    artworkUri = initialArtwork,
+                    bannerUri = initialArtwork,
+                    origin = fallbackOrigin,
+                    releases = localAlbums,
+                    topTracks = localTracks,
+                    isLoading = false,
+                    errorMessage = if (localTracks.isEmpty()) {
+                        remoteResult.exceptionOrNull()?.localizedMessage
+                    } else null
+                )
+            }
+        }
+    }
+
+    fun playArtistProfileAt(startIndex: Int = 0, shuffle: Boolean = false) {
+        val profile = _artistProfile.value ?: return
+        val tracks = profile.topTracks
+        if (tracks.isEmpty()) {
+            _events.tryEmit("No hay pistas disponibles para ${profile.artistName}.")
+            return
+        }
+        val queueOrder = if (shuffle) {
+            tracks.shuffled()
+        } else {
+            val clamped = startIndex.coerceIn(0, tracks.lastIndex)
+            if (clamped == 0) tracks else tracks.drop(clamped) + tracks.take(clamped)
+        }
+
+        if (shuffle && !playbackController.state.value.shuffleEnabled) {
+            playbackController.toggleShuffle()
+        }
+
+        resolveJob?.cancel()
+        resolveJob = viewModelScope.launch {
+            isResolvingStream.value = true
+            try {
+                val firstTrack = queueOrder.first()
+                val preparedFirst = trackRepository.prepareTrackForPlayback(firstTrack)
+                preparedFirst.onSuccess { readyFirst ->
+                    val rest = queueOrder.drop(1)
+                    trackRepository.saveRemoteTracksToLibrary(rest)
+                    val fullQueue = listOf(readyFirst) + rest
+                    playbackController.setQueueAndPlay(
+                        tracks = fullQueue,
+                        startIndex = 0,
+                        startPositionMs = 0L,
+                        autoPlay = true
+                    )
+                    if (lastRecordedPlayTrackId == readyFirst.id) {
+                        lastRecordedPlayTrackId = null
+                    }
+                }.onFailure { err ->
+                    _events.tryEmit(err.localizedMessage ?: "No se pudo reproducir la pista.")
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } finally {
+                isResolvingStream.value = false
+            }
         }
     }
 

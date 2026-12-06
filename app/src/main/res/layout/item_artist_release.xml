@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/artistReleaseRoot"
+    android:layout_width="134dp"
+    android:layout_height="wrap_content"
+    android:layout_marginEnd="12dp"
+    android:clickable="true"
+    android:focusable="true"
+    android:foreground="?attr/selectableItemBackgroundBorderless"
+    android:orientation="vertical">
+
+    <com.google.android.material.imageview.ShapeableImageView
+        android:id="@+id/ivArtistReleaseArt"
+        android:layout_width="134dp"
+        android:layout_height="134dp"
+        android:contentDescription="@string/cd_album_art"
+        android:scaleType="centerCrop"
+        android:src="@drawable/artwork_vixy_placeholder_1796229770135"
+        app:shapeAppearanceOverlay="@style/ShapeAppearance.Vixy.ReleaseSquare" />
+
+    <TextView
+        android:id="@+id/tvArtistReleaseTitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:ellipsize="end"
+        android:fontFamily="@font/space_grotesk"
+        android:maxLines="1"
+        android:textColor="@color/vixy_text_primary"
+        android:textSize="13.5sp"
+        android:textStyle="bold"
+        tools:text="Mercury - Act 1" />
+
+    <TextView
+        android:id="@+id/tvArtistReleaseSubtitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:ellipsize="end"
+        android:fontFamily="@font/space_grotesk"
+        android:maxLines="1"
+        android:textColor="@color/vixy_text_secondary"
+        android:textSize="12sp"
+        tools:text="Álbum · 2021" />
+
+</LinearLayout>

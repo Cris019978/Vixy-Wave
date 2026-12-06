@@ -889,7 +889,8 @@ class ExampleUnitTest {
         assertTrue(defaults.syncLyricsEnabled)
         assertEquals("Usuario", defaults.userName)
 
-        assertEquals(5, com.example.ui.player.WireframeSubScreen.entries.size)
+        assertEquals(6, com.example.ui.player.WireframeSubScreen.entries.size)
+        assertEquals(5, com.example.data.model.RemoteSearchFilter.entries.size)
         assertEquals(3, com.example.ui.player.LibraryFilterMode.entries.size)
 
         val notif = com.example.ui.player.VixyNotificationItem(
@@ -1128,5 +1129,222 @@ class ExampleUnitTest {
         assertFalse(com.example.ui.views.SwipeUpGestureLogic.shouldCommitSwipeUp(upwardDistancePx = 80f, velocityY = -200f, density = 3f))
         assertTrue(com.example.ui.views.SwipeUpGestureLogic.shouldCommitSwipeUp(upwardDistancePx = 180f, velocityY = -100f, density = 3f))
         assertTrue(com.example.ui.views.SwipeUpGestureLogic.shouldCommitSwipeUp(upwardDistancePx = 90f, velocityY = -1100f, density = 3f))
+    }
+
+    @Test
+    fun `artist search matcher handles case accents partial tokens typos hybrid origin and prioritizes artist songs`() {
+        val localTracks = listOf(
+            Track(
+                id = "loc_1",
+                title = "Believer",
+                artist = "Imagine Dragons",
+                album = "Evolve",
+                durationMs = 204_000L,
+                uri = "content://media/external/audio/media/10",
+                artworkUri = "content://local/evolve.jpg",
+                sourceType = AudioSourceType.LOCAL
+            ),
+            Track(
+                id = "loc_2",
+                title = "Cómo Te Voy a Olvidar",
+                artist = "Los Ángeles Azules",
+                album = "Cómo Te Voy a Olvidar",
+                durationMs = 252_000L,
+                uri = "content://media/external/audio/media/11",
+                sourceType = AudioSourceType.LOCAL
+            )
+        )
+        val remoteSongs = listOf(
+            Track(
+                id = "yt_other",
+                title = "Dragons Lair",
+                artist = "Other Band",
+                album = "Fantasy",
+                durationMs = 190_000L,
+                uri = "vixy-yt://other1",
+                sourceType = AudioSourceType.REMOTE_FREE
+            ),
+            Track(
+                id = "yt_thunder",
+                title = "Thunder",
+                artist = "Imagine Dragons",
+                album = "Evolve",
+                durationMs = 187_000L,
+                uri = "vixy-yt://thunder1",
+                artworkUri = "https://lh3.googleusercontent.com/art=w544-h544-l90-rj",
+                sourceType = AudioSourceType.REMOTE_FREE
+            )
+        )
+
+        val matcher = com.example.data.source.ArtistSearchMatcher
+
+        // Lowercase, uppercase, 1st word, 2nd word, and typo queries resolve to Imagine Dragons as HYBRID
+        for (query in listOf("imagine dragons", "IMAGINE DRAGONS", "imagine", "dragons", "imagne", "drgons")) {
+            val shortcut = matcher.resolveBestArtistShortcut(
+                query = query,
+                localTracks = localTracks,
+                remoteSongs = remoteSongs
+            )
+            assertNotNull("Expected artist shortcut for '$query'", shortcut)
+            assertEquals("Imagine Dragons", shortcut!!.name)
+            assertEquals(com.example.data.model.ArtistOriginKind.HYBRID, shortcut.origin)
+        }
+
+        // Accent-insensitive 2nd and 3rd part matching ("angeles", "azules")
+        for (query in listOf("angeles", "azules", "los angeles")) {
+            val shortcut = matcher.resolveBestArtistShortcut(
+                query = query,
+                localTracks = localTracks,
+                remoteSongs = emptyList()
+            )
+            assertNotNull("Expected artist shortcut for '$query'", shortcut)
+            assertEquals("Los Ángeles Azules", shortcut!!.name)
+            assertEquals(com.example.data.model.ArtistOriginKind.LOCAL, shortcut.origin)
+        }
+
+        // Prioritize artist's own songs above unrelated tracks matching a word in title
+        val prioritized = matcher.prioritizeSongsForArtist(
+            songs = remoteSongs,
+            matchedArtistName = "Imagine Dragons",
+            query = "dragons"
+        )
+        assertEquals("yt_thunder", prioritized.first().id)
+    }
+
+    @Test
+    fun `innertube client parses artist search items and full artist profile releases and songs`() {
+        val client = com.example.data.source.innertube.YouTubeMusicInnerTubeClient()
+
+        val artistSearchJson = """
+            {
+              "contents": {
+                "tabbedSearchResultsRenderer": {
+                  "tabs": [
+                    {
+                      "tabRenderer": {
+                        "content": {
+                          "sectionListRenderer": {
+                            "contents": [
+                              {
+                                "musicCardShelfRenderer": {
+                                  "title": { "runs": [{ "text": "Imagine Dragons" }] },
+                                  "subtitle": { "runs": [{ "text": "Artista · 32 M oyentes mensuales" }] },
+                                  "thumbnail": {
+                                    "musicThumbnailRenderer": {
+                                      "thumbnail": {
+                                        "thumbnails": [{ "url": "https://lh3.googleusercontent.com/id_art=w226-h226-l90-rj", "width": 226 }]
+                                      }
+                                    }
+                                  },
+                                  "onTap": {
+                                    "browseEndpoint": { "browseId": "UCpx_k19S2vUut58P1T_R5rQ" }
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+
+        val searchCatalog = client.parseMusicSearchCatalog(
+            jsonText = artistSearchJson,
+            query = "imagine",
+            filter = RemoteSearchFilter.ARTISTS
+        )
+        assertEquals(1, searchCatalog.artists.size)
+        assertEquals("Imagine Dragons", searchCatalog.artists.first().name)
+        assertEquals("UCpx_k19S2vUut58P1T_R5rQ", searchCatalog.artists.first().browseId)
+        assertEquals(
+            "https://lh3.googleusercontent.com/id_art=w544-h544-l90-rj",
+            searchCatalog.artists.first().artworkUri
+        )
+
+        val artistBrowseJson = """
+            {
+              "header": {
+                "musicImmersiveHeaderRenderer": {
+                  "title": { "runs": [{ "text": "Imagine Dragons" }] },
+                  "thumbnail": {
+                    "musicThumbnailRenderer": {
+                      "thumbnail": {
+                        "thumbnails": [{ "url": "https://lh3.googleusercontent.com/hero=w544-h544-l90-rj", "width": 544 }]
+                      }
+                    }
+                  }
+                }
+              },
+              "contents": {
+                "singleColumnBrowseResultsRenderer": {
+                  "tabs": [
+                    {
+                      "tabRenderer": {
+                        "content": {
+                          "sectionListRenderer": {
+                            "contents": [
+                              {
+                                "musicShelfRenderer": {
+                                  "contents": [
+                                    {
+                                      "musicResponsiveListItemRenderer": {
+                                        "playlistItemData": { "videoId": "7wtfhZwyrcc" },
+                                        "flexColumns": [
+                                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Believer" }] } } },
+                                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Imagine Dragons" }, { "text": " • " }, { "text": "Evolve" }, { "text": " • " }, { "text": "3:24" }] } } }
+                                        ]
+                                      }
+                                    }
+                                  ]
+                                }
+                              },
+                              {
+                                "musicCarouselShelfRenderer": {
+                                  "contents": [
+                                    {
+                                      "musicTwoRowItemRenderer": {
+                                        "title": { "runs": [{ "text": "Mercury - Act 1" }] },
+                                        "subtitle": { "runs": [{ "text": "Álbum • 2021" }] },
+                                        "navigationEndpoint": {
+                                          "browseEndpoint": { "browseId": "MPREb_mercury123" }
+                                        },
+                                        "thumbnailRenderer": {
+                                          "musicThumbnailRenderer": {
+                                            "thumbnail": {
+                                              "thumbnails": [{ "url": "https://lh3.googleusercontent.com/mercury=w544-h544-l90-rj", "width": 544 }]
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+
+        val parsedProfile = client.parseArtistProfile(
+            jsonText = artistBrowseJson,
+            artistName = "Imagine Dragons",
+            browseId = "UCpx_k19S2vUut58P1T_R5rQ"
+        )
+        assertEquals("Imagine Dragons", parsedProfile.name)
+        assertEquals(1, parsedProfile.topSongs.size)
+        assertEquals("Believer", parsedProfile.topSongs.first().title)
+        assertEquals(1, parsedProfile.releases.size)
+        assertEquals("Mercury - Act 1", parsedProfile.releases.first().title)
+        assertEquals("MPREb_mercury123", parsedProfile.releases.first().browseId)
     }
 }

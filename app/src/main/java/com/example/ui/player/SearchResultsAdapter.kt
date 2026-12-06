@@ -12,18 +12,22 @@ import androidx.recyclerview.widget.RecyclerView
 import coil.load
 import com.example.R
 import com.example.data.model.CatalogSearchItem
+import com.example.data.model.RemoteArtistResult
 import com.example.data.model.RemoteMusicCollection
 import com.example.data.model.Track
 import com.example.databinding.ItemSearchResultBinding
 import com.example.theme.VeyraResolvedColors
 import com.example.theme.VeyraTimeFormatter
+import com.google.android.material.shape.RelativeCornerSize
+import com.google.android.material.shape.ShapeAppearanceModel
 import kotlin.math.max
 
 class SearchResultsAdapter(
     private val onPlayTrackClicked: (Track) -> Unit,
     private val onAddTrackToQueueClicked: (Track) -> Unit,
     private val onOpenCollectionClicked: (RemoteMusicCollection) -> Unit,
-    private val onAddCollectionToQueueClicked: (RemoteMusicCollection) -> Unit
+    private val onAddCollectionToQueueClicked: (RemoteMusicCollection) -> Unit,
+    private val onOpenArtistClicked: (RemoteArtistResult) -> Unit = {}
 ) : ListAdapter<CatalogSearchItem, SearchResultsAdapter.SearchViewHolder>(SearchDiffCallback) {
 
     @ColorInt private var primaryTextColor: Int = 0xFFF2F4F3.toInt()
@@ -57,6 +61,15 @@ class SearchResultsAdapter(
         private val binding: ItemSearchResultBinding
     ) : RecyclerView.ViewHolder(binding.root) {
 
+        private val smallThumbShape: ShapeAppearanceModel by lazy {
+            val radiusPx = 16f * binding.root.resources.displayMetrics.density
+            ShapeAppearanceModel.builder().setAllCornerSizes(radiusPx).build()
+        }
+
+        private val circleShape: ShapeAppearanceModel by lazy {
+            ShapeAppearanceModel.builder().setAllCornerSizes(RelativeCornerSize(0.5f)).build()
+        }
+
         fun bind(item: CatalogSearchItem) {
             val density = binding.root.resources.displayMetrics.density
             binding.root.background = GradientDrawable().apply {
@@ -72,8 +85,13 @@ class SearchResultsAdapter(
             when (item) {
                 is CatalogSearchItem.Song -> {
                     val track = item.track
+                    binding.ivSearchThumb.shapeAppearanceModel = smallThumbShape
                     binding.tvSearchTitle.text = track.title
-                    val badge = if (track.isCachedOffline) "CACHED" else "YTM"
+                    val badge = when {
+                        track.sourceType == com.example.data.model.AudioSourceType.LOCAL -> "LOCAL"
+                        track.isCachedOffline -> "CACHED"
+                        else -> "YTM"
+                    }
                     binding.tvSearchSubtitle.text =
                         "${track.artist} · ${VeyraTimeFormatter.formatElapsed(track.durationMs)} · $badge"
                     binding.ivSearchThumb.load(track.parsedArtworkUri()) {
@@ -81,11 +99,15 @@ class SearchResultsAdapter(
                         placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
                         error(R.drawable.artwork_vixy_placeholder_1796229770135)
                     }
+                    binding.btnSearchAddQueue.setImageResource(R.drawable.ic_add_queue)
+                    binding.btnSearchAddQueue.contentDescription =
+                        binding.root.context.getString(R.string.action_add_to_queue)
                     binding.root.setOnClickListener { onPlayTrackClicked(track) }
                     binding.btnSearchAddQueue.setOnClickListener { onAddTrackToQueueClicked(track) }
                 }
                 is CatalogSearchItem.Collection -> {
                     val collection = item.collection
+                    binding.ivSearchThumb.shapeAppearanceModel = smallThumbShape
                     binding.tvSearchTitle.text = collection.title
                     binding.tvSearchSubtitle.text =
                         "${collection.kind.labelEs} · ${collection.subtitle}"
@@ -94,10 +116,29 @@ class SearchResultsAdapter(
                         placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
                         error(R.drawable.artwork_vixy_placeholder_1796229770135)
                     }
+                    binding.btnSearchAddQueue.setImageResource(R.drawable.ic_add_queue)
+                    binding.btnSearchAddQueue.contentDescription =
+                        binding.root.context.getString(R.string.action_add_to_queue)
                     binding.root.setOnClickListener { onOpenCollectionClicked(collection) }
                     binding.btnSearchAddQueue.setOnClickListener {
                         onAddCollectionToQueueClicked(collection)
                     }
+                }
+                is CatalogSearchItem.Artist -> {
+                    val artist = item.artist
+                    binding.ivSearchThumb.shapeAppearanceModel = circleShape
+                    binding.tvSearchTitle.text = artist.name
+                    binding.tvSearchSubtitle.text = artist.subtitle.ifBlank { "Artista" }
+                    binding.ivSearchThumb.load(artist.artworkUri?.toUri()) {
+                        crossfade(180)
+                        placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
+                        error(R.drawable.artwork_vixy_placeholder_1796229770135)
+                    }
+                    binding.btnSearchAddQueue.setImageResource(R.drawable.ic_chevron_right)
+                    binding.btnSearchAddQueue.contentDescription =
+                        binding.root.context.getString(R.string.search_artist_go_profile)
+                    binding.root.setOnClickListener { onOpenArtistClicked(artist) }
+                    binding.btnSearchAddQueue.setOnClickListener { onOpenArtistClicked(artist) }
                 }
             }
         }
