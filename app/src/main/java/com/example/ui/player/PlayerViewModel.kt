@@ -12,6 +12,7 @@ import com.example.data.model.RemoteSearchFilter
 import com.example.data.model.SearchResultPage
 import com.example.data.model.Track
 import com.example.data.model.UserPlaylist
+import com.example.data.preferences.VixySoundPreferencesState
 import com.example.data.repository.LyricsRepository
 import com.example.data.repository.RecommendationTopic
 import com.example.data.repository.TrackLyrics
@@ -125,8 +126,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val app = application as VixyApp
     private val trackRepository = app.trackRepository
     private val themePrefs = app.themePreferencesRepository
+    private val audioPrefs = app.audioPreferences
     private val lyricsRepository = LyricsRepository()
     private val playbackController = PlaybackController(application, viewModelScope)
+    val soundPreferences: StateFlow<VixySoundPreferencesState> = audioPrefs.state
 
     private val queueFilter = MutableStateFlow(QueueFilter.ALL)
     private val isScanning = MutableStateFlow(false)
@@ -312,12 +315,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun observeAudioEffectsSync() {
         viewModelScope.launch {
-            themePrefs.themeState
-                .map { it.loudnessEnhancerEnabled to it.bassBoostEnabled }
-                .distinctUntilChanged()
-                .collect { (loudness, bass) ->
-                    playbackController.setAudioEffects(loudness, bass)
-                }
+            audioPrefs.state.collect { sound ->
+                playbackController.setAudioEffects(
+                    smartNormalizationEnabled = sound.smartNormalizationEnabled,
+                    bassBoostEnabled = sound.bassBoostEnabled
+                )
+            }
         }
     }
 
@@ -1383,16 +1386,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { themePrefs.setSyncLyricsEnabled(enabled) }
     }
 
-    fun setLoudnessEnhancerEnabled(enabled: Boolean) {
-        val currentBass = uiState.value.theme.bassBoostEnabled
-        playbackController.setAudioEffects(loudnessEnabled = enabled, bassBoostEnabled = currentBass)
-        viewModelScope.launch { themePrefs.setLoudnessEnhancerEnabled(enabled) }
+    fun setSmartNormalizationEnabled(enabled: Boolean) {
+        val confirmed = audioPrefs.setSmartNormalizationEnabled(enabled)
+        playbackController.setAudioEffects(
+            smartNormalizationEnabled = confirmed.smartNormalizationEnabled,
+            bassBoostEnabled = confirmed.bassBoostEnabled
+        )
     }
 
     fun setBassBoostEnabled(enabled: Boolean) {
-        val currentLoudness = uiState.value.theme.loudnessEnhancerEnabled
-        playbackController.setAudioEffects(loudnessEnabled = currentLoudness, bassBoostEnabled = enabled)
-        viewModelScope.launch { themePrefs.setBassBoostEnabled(enabled) }
+        val confirmed = audioPrefs.setBassBoostEnabled(enabled)
+        playbackController.setAudioEffects(
+            smartNormalizationEnabled = confirmed.smartNormalizationEnabled,
+            bassBoostEnabled = confirmed.bassBoostEnabled
+        )
     }
 
     fun setUserDisplayName(name: String) {

@@ -541,13 +541,13 @@ class PlayerActivity : AppCompatActivity() {
                 .setPositiveButton(android.R.string.ok, null)
                 .show()
         }
-        homeUi.rowSoundLoudness.setOnClickListener { homeUi.switchSoundLoudness.toggle() }
+        homeUi.rowSoundLoudness.setOnClickListener { homeUi.switchSoundLoudness.performClick() }
         homeUi.switchSoundLoudness.setOnCheckedChangeListener { _, isChecked ->
-            if (!isSyncingSettingsUi) viewModel.setLoudnessEnhancerEnabled(isChecked)
+            viewModel.setSmartNormalizationEnabled(isChecked)
         }
-        homeUi.rowSoundBassBoost.setOnClickListener { homeUi.switchSoundBassBoost.toggle() }
+        homeUi.rowSoundBassBoost.setOnClickListener { homeUi.switchSoundBassBoost.performClick() }
         homeUi.switchSoundBassBoost.setOnCheckedChangeListener { _, isChecked ->
-            if (!isSyncingSettingsUi) viewModel.setBassBoostEnabled(isChecked)
+            viewModel.setBassBoostEnabled(isChecked)
         }
 
         // Sub-Screen 1: Búsqueda controls
@@ -1063,6 +1063,21 @@ class PlayerActivity : AppCompatActivity() {
                     }
                 }
                 launch {
+                    viewModel.soundPreferences.collect { sound ->
+                        val reduceAnim = viewModel.uiState.value.theme.reduceAnimations
+                        homeUi.switchSoundLoudness.setReduceAnimations(reduceAnim)
+                        homeUi.switchSoundLoudness.setChecked(
+                            checked = sound.smartNormalizationEnabled,
+                            animate = !reduceAnim
+                        )
+                        homeUi.switchSoundBassBoost.setReduceAnimations(reduceAnim)
+                        homeUi.switchSoundBassBoost.setChecked(
+                            checked = sound.bassBoostEnabled,
+                            animate = !reduceAnim
+                        )
+                    }
+                }
+                launch {
                     viewModel.events.collect { message ->
                         Snackbar.make(binding.root, message, Snackbar.LENGTH_SHORT).show()
                     }
@@ -1388,6 +1403,8 @@ class PlayerActivity : AppCompatActivity() {
         )
         card18.forEach { it.background = makeRoundedRectDrawable(palette.elevatedSurface, palette.hairline, 18f) }
         homeUi.dividerSettingsSound.setBackgroundColor(palette.hairline)
+        homeUi.switchSoundLoudness.setAdaptiveSurface(palette.isLightTheme, palette.accent)
+        homeUi.switchSoundBassBoost.setAdaptiveSurface(palette.isLightTheme, palette.accent)
 
         homeUi.homeSearchPill.background = makeRoundedRectDrawable(palette.elevatedSurface, palette.hairline, 24f)
         searchUi.searchBarBox.background = makeRoundedRectDrawable(palette.elevatedSurface, palette.hairline, 24f)
@@ -1770,17 +1787,9 @@ class PlayerActivity : AppCompatActivity() {
         )
         appearanceUi.tvSettingProgressValue.text = state.theme.progressStyle.labelEs
 
-        // Sonido section (LoudnessEnhancer + BassBoost Uiverse switches)
+        // Sonido switches respect reduceAnimations preference
         homeUi.switchSoundLoudness.setReduceAnimations(state.theme.reduceAnimations)
-        homeUi.switchSoundLoudness.setChecked(
-            checked = state.theme.loudnessEnhancerEnabled,
-            animate = !state.theme.reduceAnimations
-        )
         homeUi.switchSoundBassBoost.setReduceAnimations(state.theme.reduceAnimations)
-        homeUi.switchSoundBassBoost.setChecked(
-            checked = state.theme.bassBoostEnabled,
-            animate = !state.theme.reduceAnimations
-        )
 
         isSyncingSettingsUi = false
     }

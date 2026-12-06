@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.core.net.toUri
 import com.example.data.local.VixyDatabase
 import com.example.data.preferences.ThemePreferencesRepository
+import com.example.data.preferences.VixyAudioPreferences
 import com.example.data.repository.TrackRepository
 import com.example.data.source.LocalMediaStoreProvider
 import com.example.data.source.YoutubeOpenSourceProvider
@@ -24,6 +25,9 @@ class VixyApp : Application() {
         private set
 
     lateinit var themePreferencesRepository: ThemePreferencesRepository
+        private set
+
+    lateinit var audioPreferences: VixyAudioPreferences
         private set
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -92,5 +96,6 @@ class VixyApp : Application() {
         )
 
         themePreferencesRepository = ThemePreferencesRepository(this)
+        audioPreferences = VixyAudioPreferences(this)
     }
 }

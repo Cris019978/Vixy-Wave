@@ -905,22 +905,36 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun `audio effects manager toggles independently, rebinds sessions, and releases safely`() {
-        assertFalse(VeyraThemeState().loudnessEnhancerEnabled)
-        assertFalse(VeyraThemeState().bassBoostEnabled)
+    fun `vixy audio effects manager supports dynamics processing, fallback, bass boost, and clean lifecycle`() {
+        // Conservative fixed defaults preserve musical dynamics without heavy compression or clipping
+        assertEquals(2.0f, com.example.playback.VixyAudioDefaults.MBC_RATIO, 0.01f)
+        assertEquals(-18.0f, com.example.playback.VixyAudioDefaults.MBC_THRESHOLD_DB, 0.01f)
+        assertEquals(-1.5f, com.example.playback.VixyAudioDefaults.LIMITER_THRESHOLD_DB, 0.01f)
+        assertEquals(350, com.example.playback.VixyAudioDefaults.FALLBACK_LOUDNESS_GAIN_MB)
+        assertEquals(450.toShort(), com.example.playback.VixyAudioDefaults.BASS_BOOST_STRENGTH)
 
-        class FakeLoudness(val sessionId: Int, var failOnApply: Boolean = false) :
-            com.example.playback.LoudnessEffectHandle {
+        class FakeDynamics(val sessionId: Int, var failOnEnable: Boolean = false) :
+            com.example.playback.DynamicsNormalizationHandle {
+            var active = false
+            var released = false
+            override fun setEnabled(enabled: Boolean) {
+                if (failOnEnable && enabled) throw IllegalStateException("HAL rejected DynamicsProcessing")
+                active = enabled
+            }
+            override fun release() {
+                released = true
+            }
+        }
+
+        class FakeFallbackLoudness(val sessionId: Int) : com.example.playback.FallbackLoudnessHandle {
             var gainMb = 0
-            var isEffectEnabled = false
+            var active = false
             var released = false
             override fun setTargetGain(gainMb: Int) {
-                if (failOnApply) throw IllegalStateException("DSP busy")
                 this.gainMb = gainMb
             }
             override fun setEnabled(enabled: Boolean) {
-                if (failOnApply && enabled) throw IllegalStateException("DSP busy")
-                this.isEffectEnabled = enabled
+                active = enabled
             }
             override fun release() {
                 released = true
@@ -928,91 +942,129 @@ class ExampleUnitTest {
         }
 
         class FakeBass(val sessionId: Int, override val strengthSupported: Boolean = true) :
-            com.example.playback.BassBoostEffectHandle {
+            com.example.playback.BassBoostHandle {
             var currentStrength: Short = 0
-            var isEffectEnabled = false
+            var active = false
             var released = false
             override fun setStrength(strength: Short) {
-                this.currentStrength = strength
+                currentStrength = strength
             }
             override fun setEnabled(enabled: Boolean) {
-                this.isEffectEnabled = enabled
+                active = enabled
             }
             override fun release() {
                 released = true
             }
         }
 
-        val loudnessInstances = mutableListOf<FakeLoudness>()
-        val bassInstances = mutableListOf<FakeBass>()
-        var throwOnCreateLoudness = false
+        var dynamicsSupported = true
+        var failDynamicsEnable = false
+        val dynamicsCreated = mutableListOf<FakeDynamics>()
+        val fallbackCreated = mutableListOf<FakeFallbackLoudness>()
+        val bassCreated = mutableListOf<FakeBass>()
 
-        val manager = com.example.playback.AudioEffectsManager(
-            engineFactory = object : com.example.playback.AudioEffectEngineFactory {
-                override fun createLoudnessEnhancer(audioSessionId: Int): com.example.playback.LoudnessEffectHandle? {
-                    if (throwOnCreateLoudness) throw UnsupportedOperationException("Unavailable")
-                    return FakeLoudness(audioSessionId).also { loudnessInstances += it }
+        val manager = com.example.playback.VixyAudioEffectsManager(
+            backend = object : com.example.playback.VixyAudioEffectBackend {
+                override fun isDynamicsProcessingSupported(): Boolean = dynamicsSupported
+                override fun isLoudnessEnhancerSupported(): Boolean = true
+                override fun isBassBoostSupported(): Boolean = true
+
+                override fun createDynamicsNormalization(audioSessionId: Int): com.example.playback.DynamicsNormalizationHandle? {
+                    if (!dynamicsSupported) return null
+                    return FakeDynamics(audioSessionId, failDynamicsEnable).also { dynamicsCreated += it }
                 }
 
-                override fun createBassBoost(audioSessionId: Int): com.example.playback.BassBoostEffectHandle? {
-                    return FakeBass(audioSessionId).also { bassInstances += it }
+                override fun createFallbackLoudness(audioSessionId: Int): com.example.playback.FallbackLoudnessHandle? {
+                    return FakeFallbackLoudness(audioSessionId).also { fallbackCreated += it }
+                }
+
+                override fun createBassBoost(audioSessionId: Int): com.example.playback.BassBoostHandle? {
+                    return FakeBass(audioSessionId).also { bassCreated += it }
                 }
             }
         )
 
-        // Invalid sessions must never attach
+        // 1. Saved preferences restored before valid session must wait for valid session & active playback
+        manager.setAudioEffects(smartNormalizationEnabled = true, bassBoostEnabled = false)
         manager.onAudioSessionIdChanged(androidx.media3.common.C.AUDIO_SESSION_ID_UNSET)
-        manager.updateToggles(loudnessEnabled = true, bassBoostEnabled = false)
-        assertFalse(manager.isLoudnessAttached)
-        assertFalse(manager.isBassAttached)
+        assertEquals(com.example.playback.NormalizationEngineMode.NONE, manager.activeNormalizationMode)
+        assertFalse(manager.isBassBoostAttached)
 
-        // Valid session attaches only requested effect
-        manager.onAudioSessionIdChanged(42)
-        assertTrue(manager.isLoudnessAttached)
-        assertFalse(manager.isBassAttached)
-        assertEquals(1, loudnessInstances.size)
-        assertTrue(loudnessInstances[0].isEffectEnabled)
-        assertEquals(com.example.playback.AudioEffectsConfig.DEFAULT_LOUDNESS_GAIN_MB, loudnessInstances[0].gainMb)
+        // 2. Valid session + STATE_READY attaches only Smart Normalization (DynamicsProcessing)
+        manager.onAudioSessionIdChanged(101)
+        manager.onPlaybackStateChanged(androidx.media3.common.Player.STATE_READY, 101)
+        assertEquals(
+            com.example.playback.NormalizationEngineMode.DYNAMICS_PROCESSING,
+            manager.activeNormalizationMode
+        )
+        assertEquals(1, dynamicsCreated.size)
+        assertTrue(dynamicsCreated[0].active)
+        assertFalse(manager.isBassBoostAttached)
 
-        // Enable BassBoost independently
-        manager.updateToggles(loudnessEnabled = true, bassBoostEnabled = true)
-        assertTrue(manager.isBassAttached)
-        assertEquals(1, bassInstances.size)
-        assertTrue(bassInstances[0].isEffectEnabled)
-        assertEquals(com.example.playback.AudioEffectsConfig.DEFAULT_BASS_STRENGTH, bassInstances[0].currentStrength)
+        // 3. Enable Bass Boost simultaneously -> both active without duplicate DynamicsProcessing instances
+        manager.setAudioEffects(smartNormalizationEnabled = true, bassBoostEnabled = true)
+        assertEquals(1, dynamicsCreated.size)
+        assertTrue(manager.isBassBoostAttached)
+        assertEquals(1, bassCreated.size)
+        assertTrue(bassCreated[0].active)
+        assertEquals(com.example.playback.VixyAudioDefaults.BASS_BOOST_STRENGTH, bassCreated[0].currentStrength)
 
-        // Disable Loudness independently while keeping BassBoost active
-        manager.updateToggles(loudnessEnabled = false, bassBoostEnabled = true)
-        assertFalse(loudnessInstances[0].isEffectEnabled)
-        assertTrue(bassInstances[0].isEffectEnabled)
+        // 4. Track change keeping same sessionId does NOT duplicate or recreate effects unnecessarily
+        manager.onTrackChanged(101, androidx.media3.common.Player.STATE_READY)
+        assertEquals(1, dynamicsCreated.size)
+        assertEquals(1, bassCreated.size)
 
-        // Session change releases previous handles and recreates active ones on new session
-        manager.onAudioSessionIdChanged(77)
-        assertTrue(loudnessInstances[0].released)
-        assertTrue(bassInstances[0].released)
-        assertEquals(77, manager.currentSessionId)
-        assertFalse(manager.isLoudnessAttached)
-        assertTrue(manager.isBassAttached)
-        assertEquals(77, bassInstances.last().sessionId)
+        // 5. Disable Smart Normalization individually -> releases DynamicsProcessing while Bass Boost stays active
+        manager.setAudioEffects(smartNormalizationEnabled = false, bassBoostEnabled = true)
+        assertTrue(dynamicsCreated[0].released)
+        assertEquals(com.example.playback.NormalizationEngineMode.NONE, manager.activeNormalizationMode)
+        assertTrue(manager.isBassBoostAttached)
+        assertTrue(bassCreated[0].active)
 
-        // Playback ended safely disables and releases, then re-attaches when ready
-        manager.onPlaybackStateChanged(androidx.media3.common.Player.STATE_ENDED, 77)
-        assertTrue(bassInstances.last().released)
-        assertFalse(manager.isBassAttached)
+        // 6. Session ID change releases previous BassBoost and recreates on new session
+        manager.onAudioSessionIdChanged(202)
+        assertTrue(bassCreated[0].released)
+        assertEquals(202, manager.currentSessionId)
+        assertEquals(2, bassCreated.size)
+        assertEquals(202, bassCreated[1].sessionId)
+        assertTrue(bassCreated[1].active)
 
-        manager.onPlaybackStateChanged(androidx.media3.common.Player.STATE_READY, 77)
-        assertTrue(manager.isBassAttached)
-        assertTrue(bassInstances.last().isEffectEnabled)
+        // 7. Device without DynamicsProcessing falls back cleanly to conservative LoudnessEnhancer
+        dynamicsSupported = false
+        manager.setAudioEffects(smartNormalizationEnabled = true, bassBoostEnabled = true)
+        assertEquals(
+            com.example.playback.NormalizationEngineMode.LOUDNESS_ENHANCER_FALLBACK,
+            manager.activeNormalizationMode
+        )
+        assertEquals(1, fallbackCreated.size)
+        assertTrue(fallbackCreated[0].active)
+        assertEquals(com.example.playback.VixyAudioDefaults.FALLBACK_LOUDNESS_GAIN_MB, fallbackCreated[0].gainMb)
+        assertTrue(bassCreated[1].active)
 
-        // Exception during Loudness creation doesn't crash or disrupt BassBoost
-        throwOnCreateLoudness = true
-        manager.updateToggles(loudnessEnabled = true, bassBoostEnabled = true)
-        assertFalse(manager.isLoudnessAttached)
-        assertTrue(manager.isBassAttached)
+        // 8. Playback ended releases all resources cleanly; resuming STATE_READY re-attaches
+        manager.onPlaybackStateChanged(androidx.media3.common.Player.STATE_ENDED, 202)
+        assertTrue(fallbackCreated[0].released)
+        assertTrue(bassCreated[1].released)
+        assertEquals(com.example.playback.NormalizationEngineMode.NONE, manager.activeNormalizationMode)
+        assertFalse(manager.isBassBoostAttached)
 
-        // Service destroy release clears all resources
+        // 9. Runtime DynamicsProcessing failure falls back automatically to LoudnessEnhancer without crashing
+        dynamicsSupported = true
+        failDynamicsEnable = true
+        manager.onPlaybackStateChanged(androidx.media3.common.Player.STATE_READY, 202)
+        assertEquals(
+            com.example.playback.NormalizationEngineMode.LOUDNESS_ENHANCER_FALLBACK,
+            manager.activeNormalizationMode
+        )
+        assertTrue(dynamicsCreated.last().released)
+        assertTrue(fallbackCreated.last().active)
+        assertTrue(bassCreated.last().active)
+
+        // 10. Disabling both + release clears everything cleanly
+        manager.setAudioEffects(smartNormalizationEnabled = false, bassBoostEnabled = false)
+        assertTrue(fallbackCreated.last().released)
+        assertTrue(bassCreated.last().released)
         manager.release()
-        assertTrue(bassInstances.last().released)
         assertEquals(androidx.media3.common.C.AUDIO_SESSION_ID_UNSET, manager.currentSessionId)
     }
 }

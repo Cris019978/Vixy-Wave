@@ -360,10 +360,10 @@
 
     <!-- Sonido Section in Ajustes -->
     <string name="settings_sound_section">Sonido</string>
-    <string name="sound_loudness_title">Normalización / Ganancia</string>
-    <string name="sound_loudness_subtitle">Mejora y equilibra el volumen con LoudnessEnhancer</string>
-    <string name="sound_bass_title">Refuerzo de graves (Bass)</string>
-    <string name="sound_bass_subtitle">Potencia las frecuencias bajas en la sesión activa</string>
+    <string name="sound_loudness_title">Normalización inteligente</string>
+    <string name="sound_loudness_subtitle">Equilibra el volumen entre canciones y controla los picos de audio.</string>
+    <string name="sound_bass_title">Refuerzo de graves</string>
+    <string name="sound_bass_subtitle">Realza las frecuencias graves para dar más profundidad al sonido.</string>
     <string name="sound_switch_on">Activado</string>
     <string name="sound_switch_off">Desactivado</string>
 </resources>

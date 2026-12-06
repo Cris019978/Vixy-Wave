@@ -110,8 +110,6 @@ data class VeyraThemeState(
     val dynamicBackground: Boolean = true,
     val reduceAnimations: Boolean = false,
     val syncLyricsEnabled: Boolean = true,
-    val loudnessEnhancerEnabled: Boolean = false,
-    val bassBoostEnabled: Boolean = false,
     val userName: String = "Usuario"
 )
 

@@ -344,19 +344,19 @@ class PlaybackController(
         )
     }
 
-    fun setAudioEffects(loudnessEnabled: Boolean, bassBoostEnabled: Boolean) {
-        pendingAudioEffects = loudnessEnabled to bassBoostEnabled
+    fun setAudioEffects(smartNormalizationEnabled: Boolean, bassBoostEnabled: Boolean) {
+        pendingAudioEffects = smartNormalizationEnabled to bassBoostEnabled
         val mediaController = controller ?: return
-        sendAudioEffectsCommand(mediaController, loudnessEnabled, bassBoostEnabled)
+        sendAudioEffectsCommand(mediaController, smartNormalizationEnabled, bassBoostEnabled)
     }
 
     private fun sendAudioEffectsCommand(
         mediaController: MediaController,
-        loudnessEnabled: Boolean,
+        smartNormalizationEnabled: Boolean,
         bassBoostEnabled: Boolean
     ) {
         val args = Bundle().apply {
-            putBoolean(VixyPlaybackService.ARG_LOUDNESS_ENABLED, loudnessEnabled)
+            putBoolean(VixyPlaybackService.ARG_NORMALIZATION_ENABLED, smartNormalizationEnabled)
             putBoolean(VixyPlaybackService.ARG_BASS_ENABLED, bassBoostEnabled)
         }
         mediaController.sendCustomCommand(

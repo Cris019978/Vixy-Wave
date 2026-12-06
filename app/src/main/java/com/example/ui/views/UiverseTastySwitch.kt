@@ -13,6 +13,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.os.SystemClock
 import android.util.AttributeSet
 import android.view.View
 import android.view.animation.AccelerateDecelerateInterpolator
@@ -29,8 +30,8 @@ import kotlin.math.roundToInt
 
 /**
  * Native Android adaptation of the Uiverse.io toggle switch (vihstorck/tasty-dodo-27).
- * Preserves exact 46x24dp pill geometry, sliding under-thumb white bar, 18dp circle with soft drop
- * shadow, overshoot cubic-bezier(0.27, 0.2, 0.25, 1.51) slide, and cross-to-check SVG morph.
+ * Enhanced for Vixy dark/light surfaces with safe tap debouncing, zero ghost callbacks during
+ * programmatic state sync, and smooth 180ms morphing animations.
  */
 class UiverseTastySwitch @JvmOverloads constructor(
     context: Context,
@@ -53,16 +54,18 @@ class UiverseTastySwitch @JvmOverloads constructor(
     private val effectEndLeftPx = trackWidthPx - effectWidthPx - effectStartLeftPx // 29.5dp
 
     @ColorInt
-    private var uncheckedBgColor: Int = DEFAULT_UNCHECKED_BG
+    private var uncheckedBgColor: Int = DEFAULT_DARK_UNCHECKED_BG
     @ColorInt
     private var checkedBgColor: Int = DEFAULT_CHECKED_BG
+    @ColorInt
+    private var trackBorderColor: Int = DEFAULT_DARK_BORDER
     @ColorInt
     private var circleColor: Int = Color.WHITE
 
     private var checkedState: Boolean = false
     private var reduceAnimations: Boolean = false
+    private var lastUserTapElapsedMs: Long = 0L
 
-    //circle/icon progress can overshoot slightly past 0..1 with cubic-bezier(0.27, 0.2, 0.25, 1.51)
     private var circleProgress: Float = 0f
     private var effectProgress: Float = 0f
     private var trackColorProgress: Float = 0f
@@ -76,6 +79,11 @@ class UiverseTastySwitch @JvmOverloads constructor(
 
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
+    }
+    private val trackBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1f * density
+        color = trackBorderColor
     }
     private val effectPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -119,7 +127,7 @@ class UiverseTastySwitch @JvmOverloads constructor(
 
         context.withStyledAttributes(attrs, R.styleable.UiverseTastySwitch) {
             checkedState = getBoolean(R.styleable.UiverseTastySwitch_tastyChecked, false)
-            uncheckedBgColor = getColor(R.styleable.UiverseTastySwitch_tastyUncheckedBg, DEFAULT_UNCHECKED_BG)
+            uncheckedBgColor = getColor(R.styleable.UiverseTastySwitch_tastyUncheckedBg, DEFAULT_DARK_UNCHECKED_BG)
             checkedBgColor = getColor(R.styleable.UiverseTastySwitch_tastyCheckedBg, DEFAULT_CHECKED_BG)
             circleColor = getColor(R.styleable.UiverseTastySwitch_tastyCircleColor, Color.WHITE)
         }
@@ -140,9 +148,15 @@ class UiverseTastySwitch @JvmOverloads constructor(
         reduceAnimations = reduce
     }
 
-    fun setSwitchColors(@ColorInt uncheckedBg: Int, @ColorInt checkedBg: Int) {
-        uncheckedBgColor = uncheckedBg
-        checkedBgColor = checkedBg
+    fun setAdaptiveSurface(isLightTheme: Boolean, @ColorInt accentColor: Int) {
+        uncheckedBgColor = if (isLightTheme) DEFAULT_LIGHT_UNCHECKED_BG else DEFAULT_DARK_UNCHECKED_BG
+        trackBorderColor = if (isLightTheme) DEFAULT_LIGHT_BORDER else DEFAULT_DARK_BORDER
+        // Keep cohesive Vixy accent while maintaining clear ON contrast on dark surfaces
+        checkedBgColor = if (accentColor == 0xFFF2F4F3.toInt() && !isLightTheme) {
+            DEFAULT_CHECKED_BG
+        } else {
+            accentColor
+        }
         updatePaints()
         invalidate()
     }
@@ -153,6 +167,10 @@ class UiverseTastySwitch @JvmOverloads constructor(
         setChecked(checked, animate = isAttachedToWindow && !reduceAnimations)
     }
 
+    /**
+     * Programmatic state synchronization (does NOT notify [checkedChangeListener], preventing
+     * ghost callbacks when UI binds to confirmed ViewModel/SharedPreferences state).
+     */
     fun setChecked(checked: Boolean, animate: Boolean) {
         if (checkedState == checked) return
         checkedState = checked
@@ -168,14 +186,20 @@ class UiverseTastySwitch @JvmOverloads constructor(
             trackColorProgress = target
             invalidate()
         }
-        checkedChangeListener?.invoke(this, checked)
     }
 
     override fun toggle() {
-        setChecked(!checkedState, animate = !reduceAnimations)
+        val next = !checkedState
+        setChecked(next, animate = !reduceAnimations)
+        checkedChangeListener?.invoke(this, next)
     }
 
     override fun performClick(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastUserTapElapsedMs < TAP_DEBOUNCE_MS) {
+            return true
+        }
+        lastUserTapElapsedMs = now
         toggle()
         return super.performClick()
     }
@@ -193,6 +217,7 @@ class UiverseTastySwitch @JvmOverloads constructor(
 
     private fun updatePaints() {
         circlePaint.color = circleColor
+        trackBorderPaint.color = trackBorderColor
         crossPaint.color = uncheckedBgColor
         checkPaint.color = checkedBgColor
     }
@@ -252,11 +277,15 @@ class UiverseTastySwitch @JvmOverloads constructor(
         val top = (height - trackHeightPx) * 0.5f
         val trackRadius = trackHeightPx * 0.5f
 
-        // 1. Track pill background
+        // 1. Track pill background + subtle cohesive border
         val bgFraction = trackColorProgress.coerceIn(0f, 1f)
         trackPaint.color = argbEvaluator.evaluate(bgFraction, uncheckedBgColor, checkedBgColor) as Int
         trackRect.set(left, top, left + trackWidthPx, top + trackHeightPx)
         canvas.drawRoundRect(trackRect, trackRadius, trackRadius, trackPaint)
+        if (bgFraction < 0.99f) {
+            trackBorderPaint.alpha = ((1f - bgFraction) * Color.alpha(trackBorderColor)).roundToInt()
+            canvas.drawRoundRect(trackRect, trackRadius, trackRadius, trackBorderPaint)
+        }
 
         // 2. Under-thumb horizontal white pill effect (z-index: 1)
         val effectLeft = left + effectStartLeftPx + (effectEndLeftPx - effectStartLeftPx) * effectProgress.coerceIn(0f, 1f)
@@ -270,7 +299,6 @@ class UiverseTastySwitch @JvmOverloads constructor(
         val circleCx = startCx + (endCx - startCx) * circleProgress
         val circleCy = top + trackHeightPx * 0.5f
 
-        // Soft drop shadow matching 0 2px 5px rgba(0, 0, 0, 0.22)
         canvas.drawCircle(circleCx, circleCy + 1.4f * density, circleRadiusPx + 0.9f * density, shadowOuterPaint)
         canvas.drawCircle(circleCx, circleCy + 0.9f * density, circleRadiusPx + 0.2f * density, shadowInnerPaint)
         canvas.drawCircle(circleCx, circleCy, circleRadiusPx, circlePaint)
@@ -281,7 +309,7 @@ class UiverseTastySwitch @JvmOverloads constructor(
         val checkScale = iconT.coerceAtLeast(0f)
 
         if (crossScale > 0.01f) {
-            val halfCross = 3f * density // 6dp total size
+            val halfCross = 3f * density
             crossPath.reset()
             crossPath.moveTo(circleCx - halfCross, circleCy - halfCross)
             crossPath.lineTo(circleCx + halfCross, circleCy + halfCross)
@@ -295,7 +323,6 @@ class UiverseTastySwitch @JvmOverloads constructor(
         }
 
         if (checkScale > 0.01f) {
-            // 10dp checkmark geometry matching CSS SVG viewBox 24x24
             val size = 10f * density
             val x0 = circleCx - size * 0.34f
             val y0 = circleCy + size * 0.02f
@@ -317,8 +344,12 @@ class UiverseTastySwitch @JvmOverloads constructor(
     }
 
     companion object {
-        private const val TRANSITION_DURATION_MS = 200L
-        private const val DEFAULT_UNCHECKED_BG = 0xFF838383.toInt() // rgb(131, 131, 131)
-        private const val DEFAULT_CHECKED_BG = 0xFF1676DF.toInt() // #1676DF
+        private const val TRANSITION_DURATION_MS = 180L
+        private const val TAP_DEBOUNCE_MS = 220L
+        private const val DEFAULT_DARK_UNCHECKED_BG = 0xFF4B4E57.toInt()
+        private const val DEFAULT_LIGHT_UNCHECKED_BG = 0xFF838383.toInt()
+        private const val DEFAULT_DARK_BORDER = 0x29FFFFFF
+        private const val DEFAULT_LIGHT_BORDER = 0x1F000000
+        private const val DEFAULT_CHECKED_BG = 0xFF1676DF.toInt()
     }
 }
