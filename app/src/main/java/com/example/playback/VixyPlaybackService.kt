@@ -15,9 +15,16 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
+import com.example.VixyApp
 import com.example.ui.player.PlayerActivity
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 /**
  * Core background audio engine for Vixy (Veyra Team).
@@ -25,7 +32,8 @@ import com.google.common.util.concurrent.ListenableFuture
  * Responsibilities:
  * - Hosts a single ExoPlayer instance backed by Media3 SimpleCache (CacheDataSource).
  * - Handles Audio Focus and automatic pause on headphone/Bluetooth disconnect (AudioBecomingNoisy).
- * - Hosts native Android Equalizer presets tied to ExoPlayer's audioSessionId.
+ * - Hosts native Android Equalizer presets and AudioEffectsManager (LoudnessEnhancer + BassBoost)
+ *   tied to ExoPlayer's active audioSessionId.
  * - Exposes a system-integrated MediaSession for lockscreen, notification, and BT controls.
  */
 @OptIn(UnstableApi::class)
@@ -35,6 +43,8 @@ class VixyPlaybackService : MediaSessionService() {
     private var equalizer: Equalizer? = null
     private var attachedAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
     private var currentEqPresetIndex: Int = 0
+    private val audioEffectsManager = AudioEffectsManager()
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onCreate() {
         super.onCreate()
@@ -58,6 +68,11 @@ class VixyPlaybackService : MediaSessionService() {
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 attachEqualizerIfReady(audioSessionId)
+                audioEffectsManager.onAudioSessionIdChanged(audioSessionId)
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                audioEffectsManager.onPlaybackStateChanged(playbackState, player.audioSessionId)
             }
         })
 
@@ -77,6 +92,18 @@ class VixyPlaybackService : MediaSessionService() {
             .build()
 
         attachEqualizerIfReady(player.audioSessionId)
+        audioEffectsManager.onAudioSessionIdChanged(player.audioSessionId)
+
+        serviceScope.launch {
+            val prefs = (application as? VixyApp)?.themePreferencesRepository?.themeState?.first()
+            if (prefs != null) {
+                audioEffectsManager.onAudioSessionIdChanged(player.audioSessionId)
+                audioEffectsManager.updateToggles(
+                    loudnessEnabled = prefs.loudnessEnhancerEnabled,
+                    bassBoostEnabled = prefs.bassBoostEnabled
+                )
+            }
+        }
     }
 
     private fun attachEqualizerIfReady(audioSessionId: Int) {
@@ -145,6 +172,8 @@ class VixyPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        serviceScope.cancel()
+        audioEffectsManager.release()
         runCatching { equalizer?.release() }
         equalizer = null
         mediaSession?.run {
@@ -163,6 +192,7 @@ class VixyPlaybackService : MediaSessionService() {
             val baseResult = super.onConnect(session, controller)
             val sessionCommands = baseResult.availableSessionCommands.buildUpon()
                 .add(SessionCommand(CMD_SET_EQ_PRESET, Bundle.EMPTY))
+                .add(SessionCommand(CMD_SET_AUDIO_EFFECTS, Bundle.EMPTY))
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(sessionCommands)
@@ -176,14 +206,30 @@ class VixyPlaybackService : MediaSessionService() {
             customCommand: SessionCommand,
             args: Bundle
         ): ListenableFuture<SessionResult> {
-            if (customCommand.customAction == CMD_SET_EQ_PRESET) {
-                val presetIndex = args.getInt(ARG_PRESET_INDEX, 0)
-                val player = session.player
-                if (player is ExoPlayer) {
-                    attachEqualizerIfReady(player.audioSessionId)
+            when (customCommand.customAction) {
+                CMD_SET_EQ_PRESET -> {
+                    val presetIndex = args.getInt(ARG_PRESET_INDEX, 0)
+                    val player = session.player
+                    if (player is ExoPlayer) {
+                        attachEqualizerIfReady(player.audioSessionId)
+                    }
+                    applyEqualizerCurve(presetIndex)
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
-                applyEqualizerCurve(presetIndex)
-                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                CMD_SET_AUDIO_EFFECTS -> {
+                    val loudnessEnabled = args.getBoolean(ARG_LOUDNESS_ENABLED, false)
+                    val bassBoostEnabled = args.getBoolean(ARG_BASS_ENABLED, false)
+                    val player = session.player
+                    if (player is ExoPlayer) {
+                        audioEffectsManager.onAudioSessionIdChanged(player.audioSessionId)
+                        audioEffectsManager.onPlaybackStateChanged(player.playbackState, player.audioSessionId)
+                    }
+                    audioEffectsManager.updateToggles(
+                        loudnessEnabled = loudnessEnabled,
+                        bassBoostEnabled = bassBoostEnabled
+                    )
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
             }
             return super.onCustomCommand(session, controller, customCommand, args)
         }
@@ -192,5 +238,8 @@ class VixyPlaybackService : MediaSessionService() {
     companion object {
         const val CMD_SET_EQ_PRESET = "com.example.vixy.CMD_SET_EQ_PRESET"
         const val ARG_PRESET_INDEX = "preset_index"
+        const val CMD_SET_AUDIO_EFFECTS = "com.example.vixy.CMD_SET_AUDIO_EFFECTS"
+        const val ARG_LOUDNESS_ENABLED = "loudness_enabled"
+        const val ARG_BASS_ENABLED = "bass_boost_enabled"
     }
 }

@@ -541,6 +541,14 @@ class PlayerActivity : AppCompatActivity() {
                 .setPositiveButton(android.R.string.ok, null)
                 .show()
         }
+        homeUi.rowSoundLoudness.setOnClickListener { homeUi.switchSoundLoudness.toggle() }
+        homeUi.switchSoundLoudness.setOnCheckedChangeListener { _, isChecked ->
+            if (!isSyncingSettingsUi) viewModel.setLoudnessEnhancerEnabled(isChecked)
+        }
+        homeUi.rowSoundBassBoost.setOnClickListener { homeUi.switchSoundBassBoost.toggle() }
+        homeUi.switchSoundBassBoost.setOnCheckedChangeListener { _, isChecked ->
+            if (!isSyncingSettingsUi) viewModel.setBassBoostEnabled(isChecked)
+        }
 
         // Sub-Screen 1: Búsqueda controls
         searchUi.btnSearchBack.setOnClickListener { closeSubScreen() }
@@ -1372,12 +1380,14 @@ class PlayerActivity : AppCompatActivity() {
             homeUi.libraryPermissionBanner,
             homeUi.libraryEmptyContainer,
             homeUi.cardSettingsAccount,
+            homeUi.cardSettingsSound,
             searchUi.inlineSearchStatusContainer,
             playlistsUi.cardCreatePlaylist,
             appearanceUi.cardAppearancePlayerBox,
             notificationsUi.tvNotificationsEmpty
         )
         card18.forEach { it.background = makeRoundedRectDrawable(palette.elevatedSurface, palette.hairline, 18f) }
+        homeUi.dividerSettingsSound.setBackgroundColor(palette.hairline)
 
         homeUi.homeSearchPill.background = makeRoundedRectDrawable(palette.elevatedSurface, palette.hairline, 24f)
         searchUi.searchBarBox.background = makeRoundedRectDrawable(palette.elevatedSurface, palette.hairline, 24f)
@@ -1416,6 +1426,9 @@ class PlayerActivity : AppCompatActivity() {
             homeUi.tvRowStorage,
             homeUi.tvRowPrivacy,
             homeUi.tvRowAbout,
+            homeUi.tvSettingsSoundHeader,
+            homeUi.tvSoundLoudnessTitle,
+            homeUi.tvSoundBassTitle,
             searchUi.tvSearchOverlayTitle,
             searchUi.etInlineSearchQuery,
             searchUi.tvSearchRecentHeader,
@@ -1457,6 +1470,8 @@ class PlayerActivity : AppCompatActivity() {
             homeUi.tvSettingsThemeSummary,
             homeUi.tvSettingsNotifCount,
             homeUi.tvCacheUsage,
+            homeUi.tvSoundLoudnessSub,
+            homeUi.tvSoundBassSub,
             searchUi.tvInlineSearchStatusMessage,
             appearanceUi.tvAppearancePlayerStyleLabel,
             appearanceUi.tvAppearanceArtworkLabel,
@@ -1491,6 +1506,8 @@ class PlayerActivity : AppCompatActivity() {
             homeUi.ivRowStorage,
             homeUi.ivRowPrivacy,
             homeUi.ivRowAbout,
+            homeUi.ivSoundLoudness,
+            homeUi.ivSoundBassBoost,
             searchUi.btnSearchBack,
             playlistsUi.btnPlaylistsBack,
             playlistsUi.ivCreatePlaylistPlus,
@@ -1752,6 +1769,18 @@ class PlayerActivity : AppCompatActivity() {
             if (isFullscreen) accentColor else offTrack
         )
         appearanceUi.tvSettingProgressValue.text = state.theme.progressStyle.labelEs
+
+        // Sonido section (LoudnessEnhancer + BassBoost Uiverse switches)
+        homeUi.switchSoundLoudness.setReduceAnimations(state.theme.reduceAnimations)
+        homeUi.switchSoundLoudness.setChecked(
+            checked = state.theme.loudnessEnhancerEnabled,
+            animate = !state.theme.reduceAnimations
+        )
+        homeUi.switchSoundBassBoost.setReduceAnimations(state.theme.reduceAnimations)
+        homeUi.switchSoundBassBoost.setChecked(
+            checked = state.theme.bassBoostEnabled,
+            animate = !state.theme.reduceAnimations
+        )
 
         isSyncingSettingsUi = false
     }

@@ -357,4 +357,13 @@
     <string name="notifications_empty">No tienes notificaciones nuevas por ahora.</string>
     <string name="cd_notifications">Notificaciones</string>
     <string name="cd_clear_notifications">Limpiar notificaciones</string>
+
+    <!-- Sonido Section in Ajustes -->
+    <string name="settings_sound_section">Sonido</string>
+    <string name="sound_loudness_title">Normalización / Ganancia</string>
+    <string name="sound_loudness_subtitle">Mejora y equilibra el volumen con LoudnessEnhancer</string>
+    <string name="sound_bass_title">Refuerzo de graves (Bass)</string>
+    <string name="sound_bass_subtitle">Potencia las frecuencias bajas en la sesión activa</string>
+    <string name="sound_switch_on">Activado</string>
+    <string name="sound_switch_off">Desactivado</string>
 </resources>

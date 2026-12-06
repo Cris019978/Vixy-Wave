@@ -45,4 +45,11 @@
         <attr name="vixyNavAccentColor" format="color" />
         <attr name="vixyNavSelectedTab" format="integer" />
     </declare-styleable>
+
+    <declare-styleable name="UiverseTastySwitch">
+        <attr name="tastyChecked" format="boolean" />
+        <attr name="tastyUncheckedBg" format="color" />
+        <attr name="tastyCheckedBg" format="color" />
+        <attr name="tastyCircleColor" format="color" />
+    </declare-styleable>
 </resources>

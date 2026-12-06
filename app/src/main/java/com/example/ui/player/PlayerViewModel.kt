@@ -290,6 +290,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         observeUserPlaylistsSync()
         observeActivePlaybackForPlayCounts()
         observePlaybackErrors()
+        observeAudioEffectsSync()
     }
 
     private fun observeInitialQueueSeed() {
@@ -305,6 +306,17 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                         initialQueueSeeded = true
                         seedInitialQueue(tracks)
                     }
+                }
+        }
+    }
+
+    private fun observeAudioEffectsSync() {
+        viewModelScope.launch {
+            themePrefs.themeState
+                .map { it.loudnessEnhancerEnabled to it.bassBoostEnabled }
+                .distinctUntilChanged()
+                .collect { (loudness, bass) ->
+                    playbackController.setAudioEffects(loudness, bass)
                 }
         }
     }
@@ -1369,6 +1381,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setSyncLyricsEnabled(enabled: Boolean) {
         viewModelScope.launch { themePrefs.setSyncLyricsEnabled(enabled) }
+    }
+
+    fun setLoudnessEnhancerEnabled(enabled: Boolean) {
+        val currentBass = uiState.value.theme.bassBoostEnabled
+        playbackController.setAudioEffects(loudnessEnabled = enabled, bassBoostEnabled = currentBass)
+        viewModelScope.launch { themePrefs.setLoudnessEnhancerEnabled(enabled) }
+    }
+
+    fun setBassBoostEnabled(enabled: Boolean) {
+        val currentLoudness = uiState.value.theme.loudnessEnhancerEnabled
+        playbackController.setAudioEffects(loudnessEnabled = currentLoudness, bassBoostEnabled = enabled)
+        viewModelScope.launch { themePrefs.setBassBoostEnabled(enabled) }
     }
 
     fun setUserDisplayName(name: String) {

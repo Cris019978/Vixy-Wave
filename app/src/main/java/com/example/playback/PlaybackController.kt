@@ -55,6 +55,7 @@ class PlaybackController(
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var tickerJob: Job? = null
+    private var pendingAudioEffects: Pair<Boolean, Boolean>? = null
 
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
@@ -126,6 +127,9 @@ class PlaybackController(
                     controller = mediaController
                     mediaController.addListener(playerListener)
                     syncFromPlayer(mediaController)
+                    pendingAudioEffects?.let { (loudness, bass) ->
+                        sendAudioEffectsCommand(mediaController, loudness, bass)
+                    }
                 }
                 .onFailure { throwable ->
                     _state.update {
@@ -336,6 +340,27 @@ class PlaybackController(
         }
         mediaController.sendCustomCommand(
             SessionCommand(VixyPlaybackService.CMD_SET_EQ_PRESET, Bundle.EMPTY),
+            args
+        )
+    }
+
+    fun setAudioEffects(loudnessEnabled: Boolean, bassBoostEnabled: Boolean) {
+        pendingAudioEffects = loudnessEnabled to bassBoostEnabled
+        val mediaController = controller ?: return
+        sendAudioEffectsCommand(mediaController, loudnessEnabled, bassBoostEnabled)
+    }
+
+    private fun sendAudioEffectsCommand(
+        mediaController: MediaController,
+        loudnessEnabled: Boolean,
+        bassBoostEnabled: Boolean
+    ) {
+        val args = Bundle().apply {
+            putBoolean(VixyPlaybackService.ARG_LOUDNESS_ENABLED, loudnessEnabled)
+            putBoolean(VixyPlaybackService.ARG_BASS_ENABLED, bassBoostEnabled)
+        }
+        mediaController.sendCustomCommand(
+            SessionCommand(VixyPlaybackService.CMD_SET_AUDIO_EFFECTS, Bundle.EMPTY),
             args
         )
     }

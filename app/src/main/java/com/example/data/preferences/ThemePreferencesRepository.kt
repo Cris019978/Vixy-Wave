@@ -44,6 +44,8 @@ class ThemePreferencesRepository(private val context: Context) {
         val DYNAMIC_BACKGROUND = booleanPreferencesKey("veyra_dynamic_background")
         val REDUCE_ANIMATIONS = booleanPreferencesKey("veyra_reduce_animations")
         val SYNC_LYRICS_ENABLED = booleanPreferencesKey("veyra_sync_lyrics_enabled")
+        val LOUDNESS_ENHANCER_ENABLED = booleanPreferencesKey("vixy_sound_loudness_enabled")
+        val BASS_BOOST_ENABLED = booleanPreferencesKey("vixy_sound_bass_boost_enabled")
         val USER_NAME = stringPreferencesKey("veyra_user_name")
         val RECENT_SEARCHES_JSON = stringPreferencesKey("veyra_recent_searches_json")
         val LAST_TRACK_ID = stringPreferencesKey("last_track_id")
@@ -62,6 +64,8 @@ class ThemePreferencesRepository(private val context: Context) {
             dynamicBackground = prefs[Keys.DYNAMIC_BACKGROUND] ?: true,
             reduceAnimations = prefs[Keys.REDUCE_ANIMATIONS] ?: false,
             syncLyricsEnabled = prefs[Keys.SYNC_LYRICS_ENABLED] ?: true,
+            loudnessEnhancerEnabled = prefs[Keys.LOUDNESS_ENHANCER_ENABLED] ?: false,
+            bassBoostEnabled = prefs[Keys.BASS_BOOST_ENABLED] ?: false,
             userName = prefs[Keys.USER_NAME]?.takeIf { it.isNotBlank() } ?: "Usuario"
         )
     }
@@ -112,6 +116,14 @@ class ThemePreferencesRepository(private val context: Context) {
 
     suspend fun setSyncLyricsEnabled(enabled: Boolean) {
         context.vixyPrefsDataStore.edit { it[Keys.SYNC_LYRICS_ENABLED] = enabled }
+    }
+
+    suspend fun setLoudnessEnhancerEnabled(enabled: Boolean) {
+        context.vixyPrefsDataStore.edit { it[Keys.LOUDNESS_ENHANCER_ENABLED] = enabled }
+    }
+
+    suspend fun setBassBoostEnabled(enabled: Boolean) {
+        context.vixyPrefsDataStore.edit { it[Keys.BASS_BOOST_ENABLED] = enabled }
     }
 
     suspend fun setUserDisplayName(name: String) {

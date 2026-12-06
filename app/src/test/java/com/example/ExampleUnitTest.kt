@@ -903,4 +903,116 @@ class ExampleUnitTest {
         assertEquals(com.example.ui.player.VixyNotificationKind.DOWNLOAD_COMPLETE, notif.kind)
         assertEquals("yt_1", notif.trackId)
     }
+
+    @Test
+    fun `audio effects manager toggles independently, rebinds sessions, and releases safely`() {
+        assertFalse(VeyraThemeState().loudnessEnhancerEnabled)
+        assertFalse(VeyraThemeState().bassBoostEnabled)
+
+        class FakeLoudness(val sessionId: Int, var failOnApply: Boolean = false) :
+            com.example.playback.LoudnessEffectHandle {
+            var gainMb = 0
+            var isEffectEnabled = false
+            var released = false
+            override fun setTargetGain(gainMb: Int) {
+                if (failOnApply) throw IllegalStateException("DSP busy")
+                this.gainMb = gainMb
+            }
+            override fun setEnabled(enabled: Boolean) {
+                if (failOnApply && enabled) throw IllegalStateException("DSP busy")
+                this.isEffectEnabled = enabled
+            }
+            override fun release() {
+                released = true
+            }
+        }
+
+        class FakeBass(val sessionId: Int, override val strengthSupported: Boolean = true) :
+            com.example.playback.BassBoostEffectHandle {
+            var currentStrength: Short = 0
+            var isEffectEnabled = false
+            var released = false
+            override fun setStrength(strength: Short) {
+                this.currentStrength = strength
+            }
+            override fun setEnabled(enabled: Boolean) {
+                this.isEffectEnabled = enabled
+            }
+            override fun release() {
+                released = true
+            }
+        }
+
+        val loudnessInstances = mutableListOf<FakeLoudness>()
+        val bassInstances = mutableListOf<FakeBass>()
+        var throwOnCreateLoudness = false
+
+        val manager = com.example.playback.AudioEffectsManager(
+            engineFactory = object : com.example.playback.AudioEffectEngineFactory {
+                override fun createLoudnessEnhancer(audioSessionId: Int): com.example.playback.LoudnessEffectHandle? {
+                    if (throwOnCreateLoudness) throw UnsupportedOperationException("Unavailable")
+                    return FakeLoudness(audioSessionId).also { loudnessInstances += it }
+                }
+
+                override fun createBassBoost(audioSessionId: Int): com.example.playback.BassBoostEffectHandle? {
+                    return FakeBass(audioSessionId).also { bassInstances += it }
+                }
+            }
+        )
+
+        // Invalid sessions must never attach
+        manager.onAudioSessionIdChanged(androidx.media3.common.C.AUDIO_SESSION_ID_UNSET)
+        manager.updateToggles(loudnessEnabled = true, bassBoostEnabled = false)
+        assertFalse(manager.isLoudnessAttached)
+        assertFalse(manager.isBassAttached)
+
+        // Valid session attaches only requested effect
+        manager.onAudioSessionIdChanged(42)
+        assertTrue(manager.isLoudnessAttached)
+        assertFalse(manager.isBassAttached)
+        assertEquals(1, loudnessInstances.size)
+        assertTrue(loudnessInstances[0].isEffectEnabled)
+        assertEquals(com.example.playback.AudioEffectsConfig.DEFAULT_LOUDNESS_GAIN_MB, loudnessInstances[0].gainMb)
+
+        // Enable BassBoost independently
+        manager.updateToggles(loudnessEnabled = true, bassBoostEnabled = true)
+        assertTrue(manager.isBassAttached)
+        assertEquals(1, bassInstances.size)
+        assertTrue(bassInstances[0].isEffectEnabled)
+        assertEquals(com.example.playback.AudioEffectsConfig.DEFAULT_BASS_STRENGTH, bassInstances[0].currentStrength)
+
+        // Disable Loudness independently while keeping BassBoost active
+        manager.updateToggles(loudnessEnabled = false, bassBoostEnabled = true)
+        assertFalse(loudnessInstances[0].isEffectEnabled)
+        assertTrue(bassInstances[0].isEffectEnabled)
+
+        // Session change releases previous handles and recreates active ones on new session
+        manager.onAudioSessionIdChanged(77)
+        assertTrue(loudnessInstances[0].released)
+        assertTrue(bassInstances[0].released)
+        assertEquals(77, manager.currentSessionId)
+        assertFalse(manager.isLoudnessAttached)
+        assertTrue(manager.isBassAttached)
+        assertEquals(77, bassInstances.last().sessionId)
+
+        // Playback ended safely disables and releases, then re-attaches when ready
+        manager.onPlaybackStateChanged(androidx.media3.common.Player.STATE_ENDED, 77)
+        assertTrue(bassInstances.last().released)
+        assertFalse(manager.isBassAttached)
+
+        manager.onPlaybackStateChanged(androidx.media3.common.Player.STATE_READY, 77)
+        assertTrue(manager.isBassAttached)
+        assertTrue(bassInstances.last().isEffectEnabled)
+
+        // Exception during Loudness creation doesn't crash or disrupt BassBoost
+        throwOnCreateLoudness = true
+        manager.updateToggles(loudnessEnabled = true, bassBoostEnabled = true)
+        assertFalse(manager.isLoudnessAttached)
+        assertTrue(manager.isBassAttached)
+
+        // Service destroy release clears all resources
+        manager.release()
+        assertTrue(bassInstances.last().released)
+        assertEquals(androidx.media3.common.C.AUDIO_SESSION_ID_UNSET, manager.currentSessionId)
+    }
 }

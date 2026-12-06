@@ -1463,6 +1463,146 @@
                                 app:tint="@color/vixy_text_muted" />
                         </LinearLayout>
                     </LinearLayout>
+
+                    <!-- Sección Sonido (LoudnessEnhancer + BassBoost) -->
+                    <TextView
+                        android:id="@+id/tvSettingsSoundHeader"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="22dp"
+                        android:layout_marginBottom="10dp"
+                        android:fontFamily="@font/space_grotesk"
+                        android:text="@string/settings_sound_section"
+                        android:textColor="@color/vixy_text_primary"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:id="@+id/cardSettingsSound"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginBottom="12dp"
+                        android:background="@drawable/bg_wireframe_card"
+                        android:orientation="vertical"
+                        android:paddingHorizontal="14dp"
+                        android:paddingVertical="6dp">
+
+                        <LinearLayout
+                            android:id="@+id/rowSoundLoudness"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="?attr/selectableItemBackground"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center_vertical"
+                            android:minHeight="62dp"
+                            android:orientation="horizontal"
+                            android:paddingVertical="8dp">
+
+                            <ImageView
+                                android:id="@+id/ivSoundLoudness"
+                                android:layout_width="22dp"
+                                android:layout_height="22dp"
+                                android:importantForAccessibility="no"
+                                android:src="@drawable/ic_graphic_eq"
+                                app:tint="@color/vixy_text_primary" />
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="14dp"
+                                android:layout_marginEnd="12dp"
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:id="@+id/tvSoundLoudnessTitle"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:fontFamily="@font/space_grotesk"
+                                    android:text="@string/sound_loudness_title"
+                                    android:textColor="@color/vixy_text_primary"
+                                    android:textSize="15sp" />
+
+                                <TextView
+                                    android:id="@+id/tvSoundLoudnessSub"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:fontFamily="@font/space_grotesk"
+                                    android:text="@string/sound_loudness_subtitle"
+                                    android:textColor="@color/vixy_text_secondary"
+                                    android:textSize="12sp" />
+                            </LinearLayout>
+
+                            <com.example.ui.views.UiverseTastySwitch
+                                android:id="@+id/switchSoundLoudness"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:contentDescription="@string/sound_loudness_title" />
+                        </LinearLayout>
+
+                        <View
+                            android:id="@+id/dividerSettingsSound"
+                            android:layout_width="match_parent"
+                            android:layout_height="1dp"
+                            android:background="@color/vixy_hairline_border" />
+
+                        <LinearLayout
+                            android:id="@+id/rowSoundBassBoost"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="?attr/selectableItemBackground"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center_vertical"
+                            android:minHeight="62dp"
+                            android:orientation="horizontal"
+                            android:paddingVertical="8dp">
+
+                            <ImageView
+                                android:id="@+id/ivSoundBassBoost"
+                                android:layout_width="22dp"
+                                android:layout_height="22dp"
+                                android:importantForAccessibility="no"
+                                android:src="@drawable/ic_waves"
+                                app:tint="@color/vixy_text_primary" />
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="14dp"
+                                android:layout_marginEnd="12dp"
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:id="@+id/tvSoundBassTitle"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:fontFamily="@font/space_grotesk"
+                                    android:text="@string/sound_bass_title"
+                                    android:textColor="@color/vixy_text_primary"
+                                    android:textSize="15sp" />
+
+                                <TextView
+                                    android:id="@+id/tvSoundBassSub"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:fontFamily="@font/space_grotesk"
+                                    android:text="@string/sound_bass_subtitle"
+                                    android:textColor="@color/vixy_text_secondary"
+                                    android:textSize="12sp" />
+                            </LinearLayout>
+
+                            <com.example.ui.views.UiverseTastySwitch
+                                android:id="@+id/switchSoundBassBoost"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:contentDescription="@string/sound_bass_title" />
+                        </LinearLayout>
+                    </LinearLayout>
                 </LinearLayout>
             </androidx.core.widget.NestedScrollView>
 
