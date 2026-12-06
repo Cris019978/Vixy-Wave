@@ -2,6 +2,8 @@ package com.example.ui.player
 
 import android.Manifest
 import android.animation.ValueAnimator
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -51,11 +53,13 @@ import com.example.data.model.RemoteSearchFilter
 import com.example.data.model.SearchResultPage
 import com.example.data.model.Track
 import com.example.data.model.UserPlaylist
+import com.example.data.source.TrackMetadataInspector
 import com.example.data.source.YoutubeOpenSourceProvider
 import com.example.databinding.ActivityPlayerBinding
 import com.example.databinding.BottomSheetAudioEffectsBinding
 import com.example.databinding.BottomSheetCreatePlaylistBinding
 import com.example.databinding.BottomSheetQueueBinding
+import com.example.databinding.BottomSheetSongInfoBinding
 import com.example.databinding.BottomSheetTrackOptionsBinding
 import com.example.playback.CacheManager
 import com.example.theme.ArtworkDisplayStyle
@@ -73,6 +77,9 @@ import com.example.ui.views.ArtworkColorExtractor
 import com.example.ui.views.PullDownGestureLogic
 import com.example.ui.views.RemainingTimeProgressView
 import com.example.ui.views.SoftBlurTransformation
+import com.example.ui.views.SwipeUpConfig
+import com.example.ui.views.SwipeUpGestureLogic
+import com.example.ui.views.SwipeUpTouchController
 import com.example.ui.views.TopDragHandleLayout
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
@@ -158,6 +165,7 @@ class PlayerActivity : AppCompatActivity() {
     private var lastRecentMostPlayed: List<Track>? = null
     private var lastPlaylistSeedTracks: List<Track>? = null
     private var lastRenderedCollectionKey: String? = null
+    private var activeSongInfoDialog: BottomSheetDialog? = null
 
     private val fluidMotionInterpolator = PathInterpolator(0.22f, 1f, 0.36f, 1f)
 
@@ -797,11 +805,49 @@ class PlayerActivity : AppCompatActivity() {
             onOpenSleepTimer = { showSleepTimerDialog() },
             onOpenAudioEffects = { startEq -> showAudioEffectsSheet(startOnEqualizer = startEq) },
             onToggleDownloadTrack = { track -> viewModel.toggleDownloadOrRemoveTrack(track) },
-            onOverlayVisibilityChanged = { updateBackCallbackState() }
+            onOverlayVisibilityChanged = { updateBackCallbackState() },
+            onOpenSongInfo = { showSongInfoSheet() }
         )
         style2Controller.setArtworkDisplayStyle(viewModel.uiState.value.theme.artworkStyle)
         style2Controller.applyAmbientPalette(currentAmbientPalette)
         ViewCompat.requestApplyInsets(binding.playerRoot)
+
+        // Style 1 swipe-up for Song Info (strictly isolated from pull-down, seekbar, and scrolling lyrics)
+        val style1Density = resources.displayMetrics.density
+        val style1SeekExclusionPx = (18f * style1Density).toInt()
+        binding.playerStyleOneContainer.setCanStartPullPredicate { _, _ -> false }
+        binding.playerStyleOneContainer.setSwipeUpConfig(SwipeUpConfig())
+        binding.playerStyleOneContainer.setCanStartSwipeUpPredicate { localX, localY ->
+            !isLyricsVisible &&
+                !binding.playerStyleOneContainer.isTouchInsideDescendant(
+                    binding.remainingTimeProgressView,
+                    localX,
+                    localY,
+                    style1SeekExclusionPx
+                )
+        }
+        binding.playerStyleOneContainer.setOnSwipeUpListener(object : SwipeUpTouchController.OnSwipeUpListener {
+            override fun onSwipeUpProgress(upwardOffsetY: Float) {
+                binding.playerContentContainer.animate().cancel()
+                binding.playerContentContainer.translationY = -(upwardOffsetY * 0.14f).coerceAtMost(24f * style1Density)
+            }
+
+            override fun onSwipeUpReleased(upwardOffsetY: Float, velocityY: Float) {
+                binding.playerContentContainer.animate()
+                    .translationY(0f)
+                    .setDuration(180L)
+                    .setInterpolator(DecelerateInterpolator())
+                    .start()
+                if (SwipeUpGestureLogic.shouldCommitSwipeUp(
+                        upwardDistancePx = upwardOffsetY,
+                        velocityY = velocityY,
+                        density = style1Density
+                    )
+                ) {
+                    showSongInfoSheet()
+                }
+            }
+        })
 
         binding.btnBottomQueue.setOnClickListener { showQueueBottomSheet() }
         binding.btnNextTrackPill.setOnClickListener { showQueueBottomSheet() }
@@ -2792,6 +2838,69 @@ class PlayerActivity : AppCompatActivity() {
             dialog.dismiss()
         }
 
+        sheet.rowOptSongInfo.setOnClickListener {
+            dialog.dismiss()
+            showSongInfoSheet()
+        }
+
+        dialog.show()
+    }
+
+    private fun showSongInfoSheet() {
+        if (activeSongInfoDialog?.isShowing == true) return
+        val track = viewModel.uiState.value.currentTrack ?: return
+        val dialog = BottomSheetDialog(this, R.style.Theme_Vixy_SongInfoBottomSheetDialog)
+        val sheet = BottomSheetSongInfoBinding.inflate(layoutInflater)
+        dialog.setContentView(sheet.root)
+        dialog.window?.setDimAmount(0.76f)
+        dialog.behavior.apply {
+            state = BottomSheetBehavior.STATE_EXPANDED
+            skipCollapsed = true
+            isDraggable = true
+        }
+
+        sheet.ivSongInfoArtwork.load(track.parsedArtworkUri()) {
+            crossfade(160)
+            placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
+            error(R.drawable.artwork_vixy_placeholder_1796229770135)
+        }
+        sheet.tvSongInfoTitle.text = track.title
+        sheet.tvSongInfoArtist.text = track.artist
+        sheet.btnSongInfoClose.setOnClickListener { dialog.dismiss() }
+
+        sheet.tvSongInfoYear.text = getString(R.string.song_info_year_fmt, "…")
+        sheet.tvSongInfoCodec.text = getString(
+            R.string.song_info_codec_fmt,
+            TrackMetadataInspector.resolveCodecLabel(track.codec, null, null)
+        )
+        sheet.tvSongInfoBitrate.text = getString(
+            R.string.song_info_bitrate_fmt,
+            TrackMetadataInspector.formatBitrate(track.bitrateKbps)
+        )
+        sheet.tvSongInfoSize.text = getString(R.string.song_info_size_fmt, "…")
+        sheet.tvSongInfoLocalPath.text = getString(R.string.song_info_loading)
+
+        lifecycleScope.launch {
+            val info = TrackMetadataInspector.inspect(this@PlayerActivity, track)
+            if (!dialog.isShowing) return@launch
+            sheet.tvSongInfoYear.text = getString(R.string.song_info_year_fmt, info.year)
+            sheet.tvSongInfoCodec.text = getString(R.string.song_info_codec_fmt, info.codec)
+            sheet.tvSongInfoBitrate.text = getString(R.string.song_info_bitrate_fmt, info.bitrate)
+            sheet.tvSongInfoSize.text = getString(R.string.song_info_size_fmt, info.fileSize)
+            sheet.tvSongInfoLocalPath.text = info.localPath
+            sheet.tvSongInfoLocalPath.setOnClickListener {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                clipboard?.setPrimaryClip(ClipData.newPlainText("Vixy track path", info.localPath))
+                Snackbar.make(sheet.root, getString(R.string.song_info_path_copied), Snackbar.LENGTH_SHORT).show()
+            }
+        }
+
+        dialog.setOnDismissListener {
+            if (activeSongInfoDialog === dialog) {
+                activeSongInfoDialog = null
+            }
+        }
+        activeSongInfoDialog = dialog
         dialog.show()
     }
 

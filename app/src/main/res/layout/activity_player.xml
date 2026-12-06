@@ -331,7 +331,7 @@
         <!-- ============================================================ -->
         <!-- PLAYER STYLE 1: INMERSIVO (Original Waveform Player)         -->
         <!-- ============================================================ -->
-        <androidx.constraintlayout.widget.ConstraintLayout
+        <com.example.ui.views.PullDownConstraintLayout
             android:id="@+id/playerStyleOneContainer"
             android:layout_width="0dp"
             android:layout_height="0dp"
@@ -1051,7 +1051,7 @@
                     </LinearLayout>
                 </androidx.constraintlayout.widget.ConstraintLayout>
             </androidx.constraintlayout.widget.ConstraintLayout>
-        </androidx.constraintlayout.widget.ConstraintLayout>
+        </com.example.ui.views.PullDownConstraintLayout>
 
         <!-- ============================================================ -->
         <!-- PLAYER STYLE 2: MODULAR                                      -->

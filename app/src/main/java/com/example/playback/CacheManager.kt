@@ -317,6 +317,23 @@ object CacheManager {
         return runCatching { getCache(context).cacheSpace }.getOrDefault(0L)
     }
 
+    fun getCacheDirectoryPath(context: Context): String {
+        return File(context.applicationContext.cacheDir, CACHE_DIR_NAME).absolutePath
+    }
+
+    fun getTrackCachedBytes(context: Context, cacheKey: String): Long {
+        if (cacheKey.isBlank() || Looper.myLooper() == Looper.getMainLooper()) return 0L
+        return runCatching {
+            val cache = getCache(context)
+            val contentLength = ContentMetadata.getContentLength(cache.getContentMetadata(cacheKey))
+            if (contentLength > 0L) {
+                cache.getCachedBytes(cacheKey, 0L, contentLength)
+            } else {
+                cache.getCachedSpans(cacheKey).sumOf { it.length.coerceAtLeast(0L) }
+            }
+        }.getOrDefault(0L)
+    }
+
     fun clearCache(context: Context) {
         cachedKeyIndex.clear()
         runCatching {

@@ -366,4 +366,16 @@
     <string name="sound_bass_subtitle">Realza las frecuencias graves para dar más profundidad al sonido.</string>
     <string name="sound_switch_on">Activado</string>
     <string name="sound_switch_off">Desactivado</string>
+
+    <!-- Song Info Slide-Up Sheet -->
+    <string name="song_info_close">Cerrar</string>
+    <string name="song_info_year_fmt">Año: %1$s</string>
+    <string name="song_info_codec_fmt">Códec: %1$s</string>
+    <string name="song_info_bitrate_fmt">Bitrate: %1$s</string>
+    <string name="song_info_size_fmt">Tamaño del archivo: %1$s</string>
+    <string name="song_info_local_path_label">Ruta local:</string>
+    <string name="song_info_loading">Leyendo metadatos…</string>
+    <string name="song_info_path_copied">Ruta copiada al portapapeles</string>
+    <string name="player_option_song_info">Información de la canción</string>
+    <string name="player_option_song_info_sub">Códec, bitrate, tamaño y ruta local</string>
 </resources>

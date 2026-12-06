@@ -1067,4 +1067,66 @@ class ExampleUnitTest {
         manager.release()
         assertEquals(androidx.media3.common.C.AUDIO_SESSION_ID_UNSET, manager.currentSessionId)
     }
+
+    @Test
+    fun `track metadata inspector formats year, codec, bitrate, file size, and local paths cleanly`() {
+        val inspector = com.example.data.source.TrackMetadataInspector
+        assertEquals("2024", inspector.formatYear(2024, "Album_A"))
+        assertEquals("2021", inspector.formatYear(null, "Midnight (2021 Remaster)"))
+        assertEquals("N/D", inspector.formatYear(0, "No Year"))
+
+        assertEquals("FLAC", inspector.resolveCodecLabel("flac", null, null))
+        assertEquals("MP3", inspector.resolveCodecLabel("AUDIO", "audio/mpeg", "song.mp3"))
+        assertEquals("FLAC", inspector.resolveCodecLabel("AUDIO", "audio/x-flac", null))
+        assertEquals("AAC / M4A", inspector.resolveCodecLabel("mp4", null, null))
+
+        assertEquals("850 kbps", inspector.formatBitrate(850))
+        assertEquals("N/D", inspector.formatBitrate(0))
+
+        assertEquals("14.5 MB", inspector.formatFileSize((14.5 * 1024 * 1024).toLong()))
+        assertEquals("512 KB", inspector.formatFileSize(512L * 1024L))
+        assertEquals("N/D", inspector.formatFileSize(null))
+
+        assertEquals(
+            "/storage/emulated/0/Music/Artista_1/Album_A/Cancion_1.flac",
+            inspector.buildLocalDisplayPath(
+                directDataPath = "/storage/emulated/0/Music/Artista_1/Album_A/Cancion_1.flac",
+                relativePath = "Music/Artista_1/Album_A/",
+                displayName = "Cancion_1.flac",
+                fallbackUri = "content://media/external/audio/media/42"
+            )
+        )
+        assertEquals(
+            "/storage/emulated/0/Music/Artista_1/Album_A/Cancion_1.flac",
+            inspector.buildLocalDisplayPath(
+                directDataPath = null,
+                relativePath = "Music/Artista_1/Album_A/",
+                displayName = "Cancion_1.flac",
+                fallbackUri = "content://media/external/audio/media/42"
+            )
+        )
+    }
+
+    @Test
+    fun `swipe up gesture logic isolates deliberate upward swipe from pull down and horizontal scrub`() {
+        val touchSlop = 24
+        val config = com.example.ui.views.SwipeUpConfig()
+
+        // Downward pull or small upward jitter must NOT trigger swipe-up
+        assertFalse(com.example.ui.views.SwipeUpGestureLogic.shouldStartSwipeUp(dy = 60f, absDx = 4f, touchSlopPx = touchSlop, config = config))
+        assertFalse(com.example.ui.views.SwipeUpGestureLogic.shouldStartSwipeUp(dy = -30f, absDx = 4f, touchSlopPx = touchSlop, config = config))
+        assertFalse(com.example.ui.views.SwipeUpGestureLogic.shouldStartSwipeUp(dy = -60f, absDx = 45f, touchSlopPx = touchSlop, config = config))
+
+        // Deliberate upward drag triggers swipe-up
+        assertTrue(com.example.ui.views.SwipeUpGestureLogic.shouldStartSwipeUp(dy = -64f, absDx = 12f, touchSlopPx = touchSlop, config = config))
+
+        // Downward drag or horizontal seek scrub abandons swipe-up candidate
+        assertTrue(com.example.ui.views.SwipeUpGestureLogic.shouldAbandonSwipeUpCandidate(dy = 32f, absDx = 4f, touchSlopPx = touchSlop))
+        assertTrue(com.example.ui.views.SwipeUpGestureLogic.shouldAbandonSwipeUpCandidate(dy = -10f, absDx = 34f, touchSlopPx = touchSlop))
+
+        // Commit requires deliberate travel or strong upward fling
+        assertFalse(com.example.ui.views.SwipeUpGestureLogic.shouldCommitSwipeUp(upwardDistancePx = 80f, velocityY = -200f, density = 3f))
+        assertTrue(com.example.ui.views.SwipeUpGestureLogic.shouldCommitSwipeUp(upwardDistancePx = 180f, velocityY = -100f, density = 3f))
+        assertTrue(com.example.ui.views.SwipeUpGestureLogic.shouldCommitSwipeUp(upwardDistancePx = 90f, velocityY = -1100f, density = 3f))
+    }
 }

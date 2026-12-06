@@ -27,6 +27,9 @@ import com.example.ui.views.ArtworkAmbientPalette
 import com.example.ui.views.ArtworkColorExtractor
 import com.example.ui.views.PullDownConfig
 import com.example.ui.views.PullDownGestureLogic
+import com.example.ui.views.SwipeUpConfig
+import com.example.ui.views.SwipeUpGestureLogic
+import com.example.ui.views.SwipeUpTouchController
 import com.example.ui.views.TopDragHandleLayout
 import kotlin.math.abs
 
@@ -66,7 +69,8 @@ class PlayerStyle2Controller(
     private val onOpenSleepTimer: () -> Unit,
     private val onOpenAudioEffects: (startOnEqualizer: Boolean) -> Unit,
     private val onToggleDownloadTrack: (Track) -> Unit,
-    private val onOverlayVisibilityChanged: () -> Unit
+    private val onOverlayVisibilityChanged: () -> Unit,
+    private val onOpenSongInfo: () -> Unit = {}
 ) {
 
     private val context = binding.root.context
@@ -183,6 +187,41 @@ class PlayerStyle2Controller(
             !isOverlayOpen() && isInside70PercentTitleZone(localY)
         }
         binding.style2MainStage.setOnPullDownListener(pullDownListener)
+
+        val density = context.resources.displayMetrics.density
+        val seekExclusionPadPx = (18f * density).toInt()
+        binding.style2MainStage.setSwipeUpConfig(SwipeUpConfig())
+        binding.style2MainStage.setCanStartSwipeUpPredicate { localX, localY ->
+            !isOverlayOpen() &&
+                !binding.style2MainStage.isTouchInsideDescendant(
+                    binding.seekStyle2Progress,
+                    localX,
+                    localY,
+                    seekExclusionPadPx
+                )
+        }
+        binding.style2MainStage.setOnSwipeUpListener(object : SwipeUpTouchController.OnSwipeUpListener {
+            override fun onSwipeUpProgress(upwardOffsetY: Float) {
+                binding.style2MainStage.animate().cancel()
+                binding.style2MainStage.translationY = -(upwardOffsetY * 0.14f).coerceAtMost(24f * density)
+            }
+
+            override fun onSwipeUpReleased(upwardOffsetY: Float, velocityY: Float) {
+                binding.style2MainStage.animate()
+                    .translationY(0f)
+                    .setDuration(180L)
+                    .setInterpolator(DecelerateInterpolator())
+                    .start()
+                if (SwipeUpGestureLogic.shouldCommitSwipeUp(
+                        upwardDistancePx = upwardOffsetY,
+                        velocityY = velocityY,
+                        density = density
+                    )
+                ) {
+                    onOpenSongInfo()
+                }
+            }
+        })
 
         binding.btnStyle2Collapse.setOnClickListener { onCollapsePlayer() }
 

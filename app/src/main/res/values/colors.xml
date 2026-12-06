@@ -47,4 +47,10 @@
     <color name="vixy_light_text_primary">#111113</color>
     <color name="vixy_light_text_secondary">#5A5A62</color>
     <color name="vixy_light_text_muted">#8A8A94</color>
+
+    <!-- Song Info Slide-Up Sheet Palette -->
+    <color name="vixy_song_info_surface">#121212</color>
+    <color name="vixy_song_info_orange_accent">#FF7A33</color>
+    <color name="vixy_song_info_divider">#1FFFFFFF</color>
+    <color name="vixy_song_info_gray">#9E9EA6</color>
 </resources>
