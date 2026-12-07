@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.theme.ArtworkDisplayStyle
+import com.example.theme.NavBarVisualStyle
 import com.example.theme.PlayerVisualStyle
 import com.example.theme.ProgressVisualStyle
 import com.example.theme.VeyraAccent
@@ -41,6 +42,7 @@ class ThemePreferencesRepository(private val context: Context) {
         val DISPLAY_MODE_ID = stringPreferencesKey("veyra_display_mode_id")
         val ARTWORK_STYLE_ID = stringPreferencesKey("veyra_artwork_style_id")
         val PLAYER_STYLE_ID = stringPreferencesKey("veyra_player_style_id")
+        val NAV_BAR_STYLE_ID = stringPreferencesKey("veyra_nav_bar_style_id")
         val DYNAMIC_BACKGROUND = booleanPreferencesKey("veyra_dynamic_background")
         val REDUCE_ANIMATIONS = booleanPreferencesKey("veyra_reduce_animations")
         val SYNC_LYRICS_ENABLED = booleanPreferencesKey("veyra_sync_lyrics_enabled")
@@ -59,6 +61,7 @@ class ThemePreferencesRepository(private val context: Context) {
             displayMode = VeyraDisplayMode.fromId(prefs[Keys.DISPLAY_MODE_ID]),
             artworkStyle = ArtworkDisplayStyle.fromId(prefs[Keys.ARTWORK_STYLE_ID]),
             playerStyle = PlayerVisualStyle.fromId(prefs[Keys.PLAYER_STYLE_ID]),
+            navBarStyle = NavBarVisualStyle.fromId(prefs[Keys.NAV_BAR_STYLE_ID]),
             dynamicBackground = prefs[Keys.DYNAMIC_BACKGROUND] ?: true,
             reduceAnimations = prefs[Keys.REDUCE_ANIMATIONS] ?: false,
             syncLyricsEnabled = prefs[Keys.SYNC_LYRICS_ENABLED] ?: true,
@@ -100,6 +103,10 @@ class ThemePreferencesRepository(private val context: Context) {
 
     suspend fun setPlayerStyle(style: PlayerVisualStyle) {
         context.vixyPrefsDataStore.edit { it[Keys.PLAYER_STYLE_ID] = style.id }
+    }
+
+    suspend fun setNavBarStyle(style: NavBarVisualStyle) {
+        context.vixyPrefsDataStore.edit { it[Keys.NAV_BAR_STYLE_ID] = style.id }
     }
 
     suspend fun setDynamicBackground(enabled: Boolean) {

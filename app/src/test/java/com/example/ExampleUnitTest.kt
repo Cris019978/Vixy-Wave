@@ -1398,4 +1398,27 @@ class ExampleUnitTest {
         assertEquals("Mercury - Act 1", parsedProfile.releases.first().title)
         assertEquals("MPREb_mercury123", parsedProfile.releases.first().browseId)
     }
+
+    @Test
+    fun `navigation bar skin defaults to floating pill, resolves preference ids, and enforces 30s shrink delay`() {
+        val defaults = VeyraThemeState()
+        assertEquals(com.example.theme.NavBarVisualStyle.FLOATING_PILL, defaults.navBarStyle)
+        assertEquals(
+            com.example.theme.NavBarVisualStyle.WIREFRAME_CLASSIC,
+            com.example.theme.NavBarVisualStyle.fromId("wireframe_classic")
+        )
+        assertEquals(
+            com.example.theme.NavBarVisualStyle.FLOATING_PILL,
+            com.example.theme.NavBarVisualStyle.fromId("floating_pill")
+        )
+        assertEquals(
+            com.example.theme.NavBarVisualStyle.FLOATING_PILL,
+            com.example.theme.NavBarVisualStyle.fromId(null)
+        )
+        assertEquals(
+            com.example.theme.NavBarVisualStyle.FLOATING_PILL,
+            com.example.theme.NavBarVisualStyle.fromId("unknown_skin")
+        )
+        assertEquals(30_000L, com.example.ui.player.FloatingNavDockController.AUTO_SHRINK_DELAY_MS)
+    }
 }

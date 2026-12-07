@@ -99,6 +99,16 @@ enum class PlayerVisualStyle(val id: String) {
     }
 }
 
+enum class NavBarVisualStyle(val id: String) {
+    WIREFRAME_CLASSIC("wireframe_classic"),
+    FLOATING_PILL("floating_pill");
+
+    companion object {
+        fun fromId(id: String?): NavBarVisualStyle =
+            entries.firstOrNull { it.id == id } ?: FLOATING_PILL
+    }
+}
+
 data class VeyraThemeState(
     val accent: VeyraAccent = VeyraAccent.SIGNAL_RED,
     val themeMode: VeyraThemeMode = VeyraThemeMode.DARK,
@@ -107,6 +117,7 @@ data class VeyraThemeState(
     val displayMode: VeyraDisplayMode = VeyraDisplayMode.NORMAL,
     val artworkStyle: ArtworkDisplayStyle = ArtworkDisplayStyle.PHOTO_AMBIENT,
     val playerStyle: PlayerVisualStyle = PlayerVisualStyle.STYLE_ONE_IMMERSIVE,
+    val navBarStyle: NavBarVisualStyle = NavBarVisualStyle.FLOATING_PILL,
     val dynamicBackground: Boolean = true,
     val reduceAnimations: Boolean = false,
     val syncLyricsEnabled: Boolean = true,

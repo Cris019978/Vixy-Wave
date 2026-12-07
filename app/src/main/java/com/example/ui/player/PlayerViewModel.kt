@@ -22,6 +22,7 @@ import com.example.playback.CacheManager
 import com.example.playback.PlaybackController
 import com.example.playback.PlaybackStateSnapshot
 import com.example.theme.ArtworkDisplayStyle
+import com.example.theme.NavBarVisualStyle
 import com.example.theme.PlayerVisualStyle
 import com.example.theme.ProgressVisualStyle
 import com.example.theme.VeyraAccent
@@ -1564,6 +1565,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setPlayerStyle(style: PlayerVisualStyle) {
         viewModelScope.launch { themePrefs.setPlayerStyle(style) }
+    }
+
+    fun setNavBarStyle(style: NavBarVisualStyle) {
+        viewModelScope.launch { themePrefs.setNavBarStyle(style) }
     }
 
     fun setDynamicBackground(enabled: Boolean) {

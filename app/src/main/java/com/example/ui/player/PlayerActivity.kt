@@ -65,6 +65,7 @@ import com.example.databinding.BottomSheetSongInfoBinding
 import com.example.databinding.BottomSheetTrackOptionsBinding
 import com.example.playback.CacheManager
 import com.example.theme.ArtworkDisplayStyle
+import com.example.theme.NavBarVisualStyle
 import com.example.theme.PlayerVisualStyle
 import com.example.theme.ProgressVisualStyle
 import com.example.theme.VeyraAccent
@@ -138,6 +139,7 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var artistReleasesAdapter: ArtistReleasesAdapter
     private lateinit var artistTopTracksAdapter: ArtistTopTracksAdapter
     private lateinit var style2Controller: PlayerStyle2Controller
+    private lateinit var navDockController: FloatingNavDockController
 
     private var queueAdapter: QueueAdapter? = null
     private var activeQueueSheetSubtitle: TextView? = null
@@ -225,6 +227,20 @@ class PlayerActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         viewModel.connectPlaybackService()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::navDockController.isInitialized) {
+            navDockController.onLifecycleResume()
+        }
+    }
+
+    override fun onPause() {
+        if (::navDockController.isInitialized) {
+            navDockController.onLifecyclePause()
+        }
+        super.onPause()
     }
 
     override fun onStop() {
@@ -361,6 +377,7 @@ class PlayerActivity : AppCompatActivity() {
 
         inlineSearchAdapter = SearchResultsAdapter(
             onPlayTrackClicked = { track ->
+                hideKeyboard(searchUi.etInlineSearchQuery)
                 viewModel.playRemoteOrRecommendedTrack(track, expandPlayerAfter = false)
             },
             onAddTrackToQueueClicked = { track ->
@@ -483,10 +500,9 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun setupControls() {
         // 4 Wireframe Bottom Navigation Tabs: 0=Inicio, 1=Explorar, 2=Biblioteca, 3=Ajustes
-        homeUi.navTabHome.setOnClickListener { selectHomeTab(0) }
-        homeUi.navTabExplore.setOnClickListener { selectHomeTab(1) }
-        homeUi.navTabLibrary.setOnClickListener { selectHomeTab(2) }
-        homeUi.navTabSettings.setOnClickListener { selectHomeTab(3) }
+        navDockController = FloatingNavDockController(homeUi) { tabIndex ->
+            selectHomeTab(tabIndex)
+        }
         selectHomeTab(0, animate = false)
 
         // Tab 0: Inicio actions
@@ -707,6 +723,12 @@ class PlayerActivity : AppCompatActivity() {
         }
         appearanceUi.cardPreviewPlayerStyle2.setOnClickListener {
             viewModel.setPlayerStyle(PlayerVisualStyle.STYLE_TWO_MODULAR)
+        }
+        appearanceUi.cardPreviewNavClassic.setOnClickListener {
+            viewModel.setNavBarStyle(NavBarVisualStyle.WIREFRAME_CLASSIC)
+        }
+        appearanceUi.cardPreviewNavFloatingPill.setOnClickListener {
+            viewModel.setNavBarStyle(NavBarVisualStyle.FLOATING_PILL)
         }
         appearanceUi.cardPreviewArtAmbient.setOnClickListener {
             viewModel.setArtworkStyle(ArtworkDisplayStyle.PHOTO_AMBIENT)
@@ -1105,19 +1127,32 @@ class PlayerActivity : AppCompatActivity() {
     private fun syncMiniPlayerAndDockVisibility(state: PlayerUiState) {
         val showNav = activeSubScreen == WireframeSubScreen.NONE ||
             activeSubScreen == WireframeSubScreen.ARTIST_PROFILE
-        homeUi.bottomNavDivider.visibility = if (showNav) View.VISIBLE else View.GONE
-        homeUi.bottomNavWireframe.visibility = if (showNav) View.VISIBLE else View.GONE
 
         val subScreenAllowsMini = when (activeSubScreen) {
             WireframeSubScreen.NONE,
+            WireframeSubScreen.SEARCH,
             WireframeSubScreen.PLAYLISTS,
             WireframeSubScreen.NOTIFICATIONS,
             WireframeSubScreen.ARTIST_PROFILE -> true
-            WireframeSubScreen.SEARCH,
             WireframeSubScreen.APPEARANCE -> false
         }
         val showMini = state.currentTrack != null && subScreenAllowsMini
-        homeUi.miniPlayerBar.visibility = if (showMini) View.VISIBLE else View.GONE
+        if (::navDockController.isInitialized) {
+            val palette = lastAppliedThemePalette ?: VeyraThemeResolver.resolve(this, state.theme)
+            navDockController.updateState(
+                style = state.theme.navBarStyle,
+                tabIndex = currentHomeTab,
+                isNavVisible = showNav,
+                isMiniVisible = showMini,
+                isPlayerExpanded = state.isPlayerExpanded,
+                reduceAnimations = state.theme.reduceAnimations,
+                palette = palette
+            )
+        } else {
+            homeUi.bottomNavDivider.visibility = if (showNav) View.VISIBLE else View.GONE
+            homeUi.bottomNavWireframe.visibility = if (showNav) View.VISIBLE else View.GONE
+            homeUi.miniPlayerBar.visibility = if (showMini) View.VISIBLE else View.GONE
+        }
     }
 
     private fun triggerSearchQuery(query: String) {
@@ -1589,7 +1624,6 @@ class PlayerActivity : AppCompatActivity() {
         homeUi.miniPlayPauseCircle.background = makeOvalDrawable(palette.cardElevated, palette.hairline)
 
         homeUi.bottomNavDivider.setBackgroundColor(palette.hairline)
-        homeUi.bottomNavWireframe.setBackgroundColor(palette.background)
 
         // Text colors (Primary)
         val primaryTexts = listOf(
@@ -1666,6 +1700,7 @@ class PlayerActivity : AppCompatActivity() {
             homeUi.tvSoundBassSub,
             searchUi.tvInlineSearchStatusMessage,
             appearanceUi.tvAppearancePlayerStyleLabel,
+            appearanceUi.tvAppearanceNavStyleLabel,
             appearanceUi.tvAppearanceArtworkLabel,
             appearanceUi.tvSettingProgressValue,
             notificationsUi.tvNotificationsEmpty,
@@ -1829,6 +1864,13 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun updateBottomNavTabsVisual(palette: VeyraResolvedColors) {
+        if (::navDockController.isInitialized) {
+            navDockController.updateState(
+                tabIndex = currentHomeTab,
+                palette = palette
+            )
+            return
+        }
         val tabs = listOf(
             Triple(homeUi.ivNavHome, homeUi.tvNavHome, 0),
             Triple(homeUi.ivNavExplore, homeUi.tvNavExplore, 1),
@@ -1975,6 +2017,24 @@ class PlayerActivity : AppCompatActivity() {
         )
         appearanceUi.tvPreviewPlayerStyle2Label.setTextColor(
             if (!isStyleOne) palette.textPrimary else palette.textSecondary
+        )
+
+        val isClassicNav = state.theme.navBarStyle == NavBarVisualStyle.WIREFRAME_CLASSIC
+        appearanceUi.framePreviewNavClassic.setBackgroundResource(
+            if (isClassicNav) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
+        )
+        appearanceUi.framePreviewNavFloatingPill.setBackgroundResource(
+            if (!isClassicNav) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
+        )
+        appearanceUi.ivCheckNavClassic.visibility = if (isClassicNav) View.VISIBLE else View.GONE
+        appearanceUi.ivCheckNavClassic.backgroundTintList = accentTint
+        appearanceUi.ivCheckNavFloatingPill.visibility = if (!isClassicNav) View.VISIBLE else View.GONE
+        appearanceUi.ivCheckNavFloatingPill.backgroundTintList = accentTint
+        appearanceUi.tvPreviewNavClassicLabel.setTextColor(
+            if (isClassicNav) palette.textPrimary else palette.textSecondary
+        )
+        appearanceUi.tvPreviewNavFloatingPillLabel.setTextColor(
+            if (!isClassicNav) palette.textPrimary else palette.textSecondary
         )
 
         val isAmbientArt = state.theme.artworkStyle == ArtworkDisplayStyle.PHOTO_AMBIENT
@@ -3436,6 +3496,9 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (::navDockController.isInitialized) {
+            navDockController.onDestroy()
+        }
         ambientColorAnimator?.cancel()
         super.onDestroy()
     }

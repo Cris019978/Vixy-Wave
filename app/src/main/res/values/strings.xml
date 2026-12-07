@@ -352,6 +352,9 @@
     <string name="appearance_reduce_animations">Reducir animaciones</string>
     <string name="appearance_sync_lyrics">Letras sincronizadas (LRC)</string>
     <string name="appearance_player_style_section">Reproductor y carátula</string>
+    <string name="appearance_nav_style_section">Estilo de navegación</string>
+    <string name="appearance_nav_style_classic">Clásica</string>
+    <string name="appearance_nav_style_floating_pill">Píldora flotante</string>
 
     <!-- Notificaciones Sub-screen -->
     <string name="notifications_title">Notificaciones</string>
