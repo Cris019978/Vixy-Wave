@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Vixy</string>
+    <string name="app_name">Vixy : Wave</string>
     <string name="brand_header">VIXY // VEYRA TEAM</string>
     <string name="status_idle">STANDBY</string>
     <string name="status_buffering">BUFFERING</string>

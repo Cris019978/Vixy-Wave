@@ -2,9 +2,11 @@ package com.example.ui.views
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Rect
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.VelocityTracker
+import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.LinearLayout
@@ -457,6 +459,7 @@ class TopDragHandleLayout @JvmOverloads constructor(
     }
 
     private val controller = PullDownTouchController(this)
+    private val tempRect = Rect()
 
     fun setOnPullDownListener(pullListener: OnPullDownListener) {
         controller.listener = pullListener
@@ -468,6 +471,14 @@ class TopDragHandleLayout @JvmOverloads constructor(
 
     fun setCanStartPullPredicate(predicate: ((localX: Float, localY: Float) -> Boolean)?) {
         controller.canStartPull = predicate
+    }
+
+    fun isTouchInsideDescendant(child: View, localX: Float, localY: Float, extraPaddingPx: Int = 0): Boolean {
+        if (!child.isShown) return false
+        child.getDrawingRect(tempRect)
+        offsetDescendantRectToMyCoords(child, tempRect)
+        tempRect.inset(-extraPaddingPx, -extraPaddingPx)
+        return tempRect.contains(localX.toInt(), localY.toInt())
     }
 
     override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {

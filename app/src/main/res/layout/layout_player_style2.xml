@@ -862,7 +862,7 @@
     </androidx.constraintlayout.widget.ConstraintLayout>
 
     <!-- STYLE 2 COLA PANEL OVERLAY (Frosted Rounded Sheet Below Top Bar) -->
-    <LinearLayout
+    <com.example.ui.views.TopDragHandleLayout
         android:id="@+id/style2QueueOverlay"
         android:layout_width="0dp"
         android:layout_height="0dp"
@@ -873,12 +873,22 @@
         android:clickable="true"
         android:focusable="true"
         android:orientation="vertical"
-        android:padding="18dp"
+        android:paddingHorizontal="18dp"
+        android:paddingTop="12dp"
+        android:paddingBottom="18dp"
         android:visibility="gone"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/style2TopBar">
+
+        <View
+            android:layout_width="42dp"
+            android:layout_height="4dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginBottom="10dp"
+            android:background="@drawable/bg_hairline_pill"
+            android:backgroundTint="#55FFFFFF" />
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -1028,7 +1038,7 @@
             android:layout_weight="1"
             android:clipToPadding="false"
             tools:listitem="@layout/item_style2_queue_track" />
-    </LinearLayout>
+    </com.example.ui.views.TopDragHandleLayout>
 
     <!-- STYLE 2 (···) GLASS POPUP MENU OVERLAY (NO Dispositivos / Coche) -->
     <FrameLayout

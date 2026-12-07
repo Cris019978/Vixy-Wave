@@ -683,7 +683,7 @@
     </com.example.ui.views.PullDownConstraintLayout>
 
     <!-- QUEUE DRAWER SHEET (Video 1 00:36-00:40) -->
-    <LinearLayout
+    <com.example.ui.views.TopDragHandleLayout
         android:id="@+id/style3QueueOverlay"
         android:layout_width="0dp"
         android:layout_height="0dp"
@@ -814,5 +814,5 @@
                 android:src="@drawable/ic_expand_more"
                 app:tint="@color/vixy_pure_black" />
         </LinearLayout>
-    </LinearLayout>
+    </com.example.ui.views.TopDragHandleLayout>
 </androidx.constraintlayout.widget.ConstraintLayout>

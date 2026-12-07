@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_vixy_foreground_1796229754327"
+        android:drawable="@drawable/ic_vixy_wave_foreground"
         android:gravity="center" />
 </layer-list>

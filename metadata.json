@@ -1,5 +1,5 @@
 {
-  "name": "Vixy",
+  "name": "Vixy : Wave",
   "description": "High-performance hybrid offline-first music player by Veyra Team using Kotlin, XML ViewBinding, and Media3.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

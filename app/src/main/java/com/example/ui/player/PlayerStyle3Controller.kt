@@ -254,6 +254,72 @@ class PlayerStyle3Controller(
             handleSleepTimerButtonClick()
         }
 
+        val queuePullConfig = PullDownConfig(
+            touchSlopMultiplier = 0.78f,
+            verticalBiasRatio = 1.20f
+        )
+        binding.style3QueueOverlay.setPullDownConfig(queuePullConfig)
+        binding.style3QueueOverlay.setCanStartPullPredicate { localX, localY ->
+            isQueueOpen && (
+                !binding.style3QueueOverlay.isTouchInsideDescendant(
+                    binding.rvStyle3Queue,
+                    localX,
+                    localY
+                ) || !binding.rvStyle3Queue.canScrollVertically(-1)
+            )
+        }
+        binding.style3QueueOverlay.setOnPullDownListener(object : TopDragHandleLayout.OnPullDownListener {
+            override fun onPullProgress(offsetY: Float) {
+                val overlay = binding.style3QueueOverlay
+                overlay.animate().cancel()
+                overlay.translationY = offsetY
+                val fadeDenominator = (overlay.height.toFloat() * 0.58f).coerceAtLeast(180f * density)
+                val progress = (offsetY / fadeDenominator).coerceIn(0f, 1f)
+                overlay.alpha = 1f - 0.22f * progress
+            }
+
+            override fun onPullReleased(offsetY: Float, velocityY: Float) {
+                val overlay = binding.style3QueueOverlay
+                val heightPx = overlay.height.toFloat().coerceAtLeast(360f * density)
+                val commit = PullDownGestureLogic.shouldCommitCollapse(
+                    offsetY = offsetY,
+                    velocityY = velocityY,
+                    containerHeightPx = heightPx,
+                    thresholdDp = 88f,
+                    maxFraction = 0.22f,
+                    velocityThreshold = 620f,
+                    minVelocityDistanceDp = 24f,
+                    density = density
+                )
+                overlay.animate().cancel()
+                if (commit) {
+                    isQueueOpen = false
+                    onOverlayVisibilityChanged()
+                    syncArtworkDisplayMode()
+                    overlay.animate()
+                        .translationY(heightPx)
+                        .alpha(0f)
+                        .setDuration(if (reduceAnimations()) 40L else 190L)
+                        .setInterpolator(DecelerateInterpolator())
+                        .withEndAction {
+                            if (!isQueueOpen) {
+                                overlay.visibility = View.GONE
+                                overlay.translationY = 0f
+                                overlay.alpha = 1f
+                            }
+                        }
+                        .start()
+                } else {
+                    overlay.animate()
+                        .translationY(0f)
+                        .alpha(1f)
+                        .setDuration(if (reduceAnimations()) 40L else 170L)
+                        .setInterpolator(fluidInterpolator)
+                        .start()
+                }
+            }
+        })
+
         binding.btnStyle3Timer.setOnClickListener { handleSleepTimerButtonClick() }
         binding.btnStyle3Shuffle.setOnClickListener { onToggleShuffle() }
         binding.btnStyle3Lyrics.setOnClickListener { setLyricsOpen(!isLyricsOpen) }
@@ -480,6 +546,7 @@ class PlayerStyle3Controller(
         if (isQueueOpen == open && animate) return
         isQueueOpen = open
         onOverlayVisibilityChanged()
+        syncArtworkDisplayMode()
 
         val overlay = binding.style3QueueOverlay
         val shouldAnimate = animate && !reduceAnimations()
@@ -507,11 +574,17 @@ class PlayerStyle3Controller(
                     .setDuration(190L)
                     .setInterpolator(DecelerateInterpolator())
                     .withEndAction {
-                        if (!isQueueOpen) overlay.visibility = View.GONE
+                        if (!isQueueOpen) {
+                            overlay.visibility = View.GONE
+                            overlay.alpha = 1f
+                            overlay.translationY = 0f
+                        }
                     }
                     .start()
             } else {
                 overlay.visibility = View.GONE
+                overlay.alpha = 1f
+                overlay.translationY = 0f
             }
         }
     }

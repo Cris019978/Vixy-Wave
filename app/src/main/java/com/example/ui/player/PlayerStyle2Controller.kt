@@ -243,6 +243,89 @@ class PlayerStyle2Controller(
         binding.btnStyle2QueueClose.setOnClickListener { setSubMode(Style2SubMode.MAIN) }
         binding.btnStyle2QueueClear.setOnClickListener { onClearUpcomingQueue() }
 
+        val queuePullConfig = PullDownConfig(
+            touchSlopMultiplier = 0.78f,
+            verticalBiasRatio = 1.20f
+        )
+        binding.style2QueueOverlay.setPullDownConfig(queuePullConfig)
+        binding.style2QueueOverlay.setCanStartPullPredicate { localX, localY ->
+            subMode == Style2SubMode.QUEUE &&
+                !isOptionsMenuVisible &&
+                (
+                    !binding.style2QueueOverlay.isTouchInsideDescendant(
+                        binding.rvStyle2Queue,
+                        localX,
+                        localY
+                    ) || !binding.rvStyle2Queue.canScrollVertically(-1)
+                )
+        }
+        binding.style2QueueOverlay.setOnPullDownListener(object : TopDragHandleLayout.OnPullDownListener {
+            override fun onPullProgress(offsetY: Float) {
+                val overlay = binding.style2QueueOverlay
+                overlay.animate().cancel()
+                binding.style2MainStage.animate().cancel()
+                overlay.translationY = offsetY
+                val fadeDenominator = (overlay.height.toFloat() * 0.58f).coerceAtLeast(180f * density)
+                val progress = (offsetY / fadeDenominator).coerceIn(0f, 1f)
+                overlay.alpha = 1f - 0.22f * progress
+                binding.style2MainStage.alpha = 0.16f + (1f - 0.16f) * progress
+            }
+
+            override fun onPullReleased(offsetY: Float, velocityY: Float) {
+                val overlay = binding.style2QueueOverlay
+                val heightPx = overlay.height.toFloat().coerceAtLeast(360f * density)
+                val commit = PullDownGestureLogic.shouldCommitCollapse(
+                    offsetY = offsetY,
+                    velocityY = velocityY,
+                    containerHeightPx = heightPx,
+                    thresholdDp = 88f,
+                    maxFraction = 0.22f,
+                    velocityThreshold = 620f,
+                    minVelocityDistanceDp = 24f,
+                    density = density
+                )
+                overlay.animate().cancel()
+                binding.style2MainStage.animate().cancel()
+                if (commit) {
+                    subMode = Style2SubMode.MAIN
+                    onOverlayVisibilityChanged()
+                    updateSegmentIndicator(Style2SubMode.MAIN, animate = true)
+                    syncArtworkDisplayMode()
+                    binding.style2MainStage.visibility = View.VISIBLE
+                    binding.style2MainStage.animate()
+                        .alpha(1f)
+                        .setDuration(190L)
+                        .setInterpolator(fluidInterpolator)
+                        .start()
+                    overlay.animate()
+                        .translationY(heightPx)
+                        .alpha(0f)
+                        .setDuration(190L)
+                        .setInterpolator(DecelerateInterpolator())
+                        .withEndAction {
+                            if (subMode != Style2SubMode.QUEUE) {
+                                overlay.visibility = View.GONE
+                                overlay.translationY = 0f
+                                overlay.alpha = 1f
+                            }
+                        }
+                        .start()
+                } else {
+                    overlay.animate()
+                        .translationY(0f)
+                        .alpha(1f)
+                        .setDuration(170L)
+                        .setInterpolator(fluidInterpolator)
+                        .start()
+                    binding.style2MainStage.animate()
+                        .alpha(0.16f)
+                        .setDuration(170L)
+                        .setInterpolator(fluidInterpolator)
+                        .start()
+                }
+            }
+        })
+
         binding.btnStyle2SingDone.setOnClickListener { setSubMode(Style2SubMode.MAIN) }
         binding.style2SingTapStage.setOnClickListener { setSubMode(Style2SubMode.MAIN) }
         binding.btnStyle2SingEarlier.setOnClickListener { onAdjustLyricsOffset(-500L) }
@@ -554,10 +637,16 @@ class PlayerStyle2Controller(
                     .translationY(18f)
                     .setDuration(170L)
                     .setInterpolator(DecelerateInterpolator())
-                    .withEndAction { view.visibility = View.GONE }
+                    .withEndAction {
+                        view.visibility = View.GONE
+                        view.alpha = 1f
+                        view.translationY = 0f
+                    }
                     .start()
             } else {
                 view.visibility = View.GONE
+                view.alpha = 1f
+                view.translationY = 0f
             }
         }
     }

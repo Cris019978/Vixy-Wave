@@ -1490,4 +1490,65 @@ class ExampleUnitTest {
             fallbackLight
         )
     }
+
+    @Test
+    fun `queue sheet pull down gesture responds cleanly to downward swipes while ignoring taps and upward scroll`() {
+        val queueConfig = com.example.ui.views.PullDownConfig(
+            touchSlopMultiplier = 0.78f,
+            verticalBiasRatio = 1.20f
+        )
+        val touchSlop = 24
+
+        // Small tap jitter stays below 0.78 * 24 = 18.72px
+        assertFalse(
+            com.example.ui.views.PullDownGestureLogic.shouldStartPull(
+                dy = 12f,
+                absDx = 2f,
+                touchSlopPx = touchSlop,
+                config = queueConfig
+            )
+        )
+        // Responsive downward drag starts dismissing the queue sheet
+        assertTrue(
+            com.example.ui.views.PullDownGestureLogic.shouldStartPull(
+                dy = 22f,
+                absDx = 6f,
+                touchSlopPx = touchSlop,
+                config = queueConfig
+            )
+        )
+        // Upward drag yields immediately so RecyclerView can scroll
+        assertTrue(
+            com.example.ui.views.PullDownGestureLogic.shouldAbandonPullCandidate(
+                dy = -30f,
+                absDx = 4f,
+                touchSlopPx = touchSlop
+            )
+        )
+        // Moderate downward drag or downward fling closes the queue overlay cleanly
+        assertTrue(
+            com.example.ui.views.PullDownGestureLogic.shouldCommitCollapse(
+                offsetY = 96f,
+                velocityY = 700f,
+                containerHeightPx = 1500f,
+                thresholdDp = 88f,
+                maxFraction = 0.22f,
+                velocityThreshold = 620f,
+                minVelocityDistanceDp = 24f,
+                density = 3f
+            )
+        )
+        assertFalse(
+            com.example.ui.views.PullDownGestureLogic.shouldCommitCollapse(
+                offsetY = 60f,
+                velocityY = 120f,
+                containerHeightPx = 1500f,
+                thresholdDp = 88f,
+                maxFraction = 0.22f,
+                velocityThreshold = 620f,
+                minVelocityDistanceDp = 24f,
+                density = 3f
+            )
+        )
+    }
 }
