@@ -76,8 +76,31 @@ data class ArtistProfileUiState(
     val releases: List<ArtistReleaseUiItem> = emptyList(),
     val topTracks: List<Track> = emptyList(),
     val isLoading: Boolean = false,
-    val errorMessage: String? = null
-)
+    val errorMessage: String? = null,
+    val songsBrowseId: String? = null,
+    val songsBrowseParams: String? = null,
+    val showAllTracks: Boolean = false,
+    val isLoadingAllTracks: Boolean = false,
+    val hasFetchedAllTracks: Boolean = false
+) {
+    val displayedTracks: List<Track>
+        get() = if (showAllTracks || topTracks.size <= INITIAL_PREVIEW_TRACK_COUNT) {
+            topTracks
+        } else {
+            topTracks.take(INITIAL_PREVIEW_TRACK_COUNT)
+        }
+
+    val shouldShowAllButton: Boolean
+        get() = topTracks.isNotEmpty() && (
+            showAllTracks ||
+                !hasFetchedAllTracks ||
+                topTracks.size > INITIAL_PREVIEW_TRACK_COUNT
+            )
+
+    companion object {
+        const val INITIAL_PREVIEW_TRACK_COUNT = 5
+    }
+}
 
 enum class VixyNotificationKind {
     PLAYBACK,
@@ -222,6 +245,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var recommendationJob: Job? = null
     private var collectionDetailJob: Job? = null
     private var artistProfileJob: Job? = null
+    private var artistAllSongsJob: Job? = null
     private var lyricsJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var lastSearchQuery: String = ""
@@ -1153,6 +1177,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun closeArtistProfile() {
         artistProfileJob?.cancel()
+        artistAllSongsJob?.cancel()
         _artistProfile.value = null
     }
 
@@ -1166,6 +1191,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (cleanName.isBlank()) return
 
         artistProfileJob?.cancel()
+        artistAllSongsJob?.cancel()
 
         val allLibraryTracks = uiState.value.allTracks
         val localTracks = allLibraryTracks.filter { track ->
@@ -1214,7 +1240,10 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                 val dedupedRemoteSongs = remote.topSongs.filterNot { rt ->
                     "${ArtistSearchMatcher.normalize(rt.title)}|${ArtistSearchMatcher.normalize(rt.artist)}" in localKeys
                 }
-                val mergedTracks = (localTracks + dedupedRemoteSongs).distinctBy { it.id }
+                val mergedTracks = ArtistSearchMatcher.deduplicateArtistTracks(
+                    tracks = localTracks + dedupedRemoteSongs,
+                    maxTracks = 300
+                )
 
                 val localAlbumNorms = localAlbums.map { ArtistSearchMatcher.normalize(it.title) }.toSet()
                 val remoteReleases = remote.releases
@@ -1242,7 +1271,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     releases = mergedReleases,
                     topTracks = mergedTracks,
                     isLoading = false,
-                    errorMessage = null
+                    errorMessage = null,
+                    songsBrowseId = remote.songsBrowseId,
+                    songsBrowseParams = remote.songsBrowseParams,
+                    showAllTracks = false,
+                    isLoadingAllTracks = false,
+                    hasFetchedAllTracks = false
                 )
             } else {
                 val fallbackOrigin = if (hasLocalOnlyTracks) ArtistOriginKind.LOCAL else ArtistOriginKind.ONLINE
@@ -1260,6 +1294,65 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     } else null
                 )
             }
+        }
+    }
+
+    fun toggleShowAllArtistSongs() {
+        val current = _artistProfile.value ?: return
+        if (current.isLoadingAllTracks) return
+
+        if (current.hasFetchedAllTracks) {
+            _artistProfile.value = current.copy(showAllTracks = !current.showAllTracks)
+            return
+        }
+
+        val targetArtistKey = ArtistSearchMatcher.normalize(current.artistName)
+        _artistProfile.value = current.copy(
+            showAllTracks = true,
+            isLoadingAllTracks = true
+        )
+
+        artistAllSongsJob?.cancel()
+        artistAllSongsJob = viewModelScope.launch {
+            val remoteReleases = current.releases
+                .filterIsInstance<ArtistReleaseUiItem.RemoteAlbum>()
+                .map { it.collection }
+
+            val allResult = trackRepository.fetchAllArtistSongs(
+                artistName = current.artistName,
+                browseId = current.browseId,
+                songsBrowseId = current.songsBrowseId,
+                songsBrowseParams = current.songsBrowseParams,
+                releases = remoteReleases,
+                seedTracks = current.topTracks
+            )
+
+            val latest = _artistProfile.value ?: return@launch
+            if (ArtistSearchMatcher.normalize(latest.artistName) != targetArtistKey) return@launch
+
+            val localAndCached = latest.topTracks.filter {
+                it.sourceType == AudioSourceType.LOCAL || it.isCachedOffline
+            }
+            val fetched = allResult.getOrNull().orEmpty()
+            val mergedAll = ArtistSearchMatcher.deduplicateArtistTracks(
+                tracks = localAndCached + latest.topTracks + fetched,
+                maxTracks = 300
+            )
+            val resolvedOrigin = when {
+                localAndCached.any { it.sourceType == AudioSourceType.LOCAL } &&
+                    (mergedAll.any { it.sourceType == AudioSourceType.REMOTE_FREE } || latest.releases.isNotEmpty()) ->
+                    ArtistOriginKind.HYBRID
+                localAndCached.any { it.sourceType == AudioSourceType.LOCAL } -> ArtistOriginKind.LOCAL
+                else -> latest.origin
+            }
+
+            _artistProfile.value = latest.copy(
+                origin = resolvedOrigin,
+                topTracks = mergedAll,
+                showAllTracks = true,
+                isLoadingAllTracks = false,
+                hasFetchedAllTracks = true
+            )
         }
     }
 

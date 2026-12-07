@@ -425,4 +425,41 @@ object ArtistSearchMatcher {
         }
         return prev[b.length]
     }
+
+    /**
+     * Merges and deduplicates artist tracks across local library, initial top songs,
+     * official YouTube Music Songs shelf, releases/albums, and search pages while keeping
+     * distinct versions (e.g. remixes / live editions).
+     */
+    fun deduplicateArtistTracks(
+        tracks: List<Track>,
+        maxTracks: Int = 300
+    ): List<Track> {
+        if (tracks.isEmpty()) return emptyList()
+        val seenIds = HashSet<String>(tracks.size)
+        val seenNormalizedTitleDurations = HashMap<String, MutableList<Long>>()
+        val result = ArrayList<Track>(tracks.size.coerceAtMost(maxTracks))
+
+        for (track in tracks) {
+            if (!seenIds.add(track.id)) continue
+            val normTitle = normalize(track.title)
+            if (normTitle.isNotBlank()) {
+                val durations = seenNormalizedTitleDurations[normTitle]
+                if (durations != null) {
+                    val isNearDuplicate = durations.any { existingDur ->
+                        existingDur <= 0L ||
+                            track.durationMs <= 0L ||
+                            abs(existingDur - track.durationMs) <= 4_000L
+                    }
+                    if (isNearDuplicate) continue
+                    durations += track.durationMs
+                } else {
+                    seenNormalizedTitleDurations[normTitle] = mutableListOf(track.durationMs)
+                }
+            }
+            result += track
+            if (result.size >= maxTracks) break
+        }
+        return result
+    }
 }

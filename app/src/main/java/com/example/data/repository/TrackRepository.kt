@@ -764,6 +764,35 @@ class TrackRepository(
         }
     }
 
+    suspend fun fetchAllArtistSongs(
+        artistName: String,
+        browseId: String? = null,
+        songsBrowseId: String? = null,
+        songsBrowseParams: String? = null,
+        releases: List<RemoteMusicCollection> = emptyList(),
+        seedTracks: List<Track> = emptyList()
+    ): Result<List<Track>> = withContext(Dispatchers.IO) {
+        val searchProvider = remoteProviders.firstOrNull { it.supportsRemoteSearch }
+            ?: return@withContext Result.failure(RemoteSourceError.NoPlayableStream())
+        return@withContext try {
+            val allSongs = searchProvider.fetchAllArtistSongs(
+                artistName = artistName,
+                browseId = browseId,
+                songsBrowseId = songsBrowseId,
+                songsBrowseParams = songsBrowseParams,
+                releases = releases,
+                seedTracks = seedTracks
+            ).map { track ->
+                track.copy(isCachedOffline = isTrackCached(track.id, track.uri))
+            }
+            Result.success(allSongs)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+    }
+
     suspend fun fetchCollectionTracks(collection: RemoteMusicCollection): Result<List<Track>> =
         withContext(Dispatchers.IO) {
             val provider = remoteProviders.firstOrNull { it.providerId == collection.providerId }

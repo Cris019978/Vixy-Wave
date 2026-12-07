@@ -715,6 +715,9 @@ class PlayerActivity : AppCompatActivity() {
         artistProfileUi.btnArtistShuffle.setOnClickListener {
             viewModel.playArtistProfileAt(startIndex = 0, shuffle = true)
         }
+        artistProfileUi.btnArtistShowAllSongs.setOnClickListener {
+            viewModel.toggleShowAllArtistSongs()
+        }
 
         searchUi.btnInlineSearchRetry.setOnClickListener { viewModel.retrySearch() }
         searchUi.btnInlineSearchLoadMore.setOnClickListener { viewModel.loadNextSearchPage() }
@@ -2013,6 +2016,9 @@ class PlayerActivity : AppCompatActivity() {
         artistProfileUi.btnArtistShuffle.iconTint = primaryTint
         artistProfileUi.tvArtistReleasesHeader.setTextColor(palette.textPrimary)
         artistProfileUi.tvArtistTopSongsHeader.setTextColor(palette.textPrimary)
+        artistProfileUi.btnArtistShowAllSongs.setTextColor(palette.textPrimary)
+        artistProfileUi.btnArtistShowAllSongs.backgroundTintList = ColorStateList.valueOf(palette.elevatedSurface)
+        artistProfileUi.btnArtistShowAllSongs.strokeColor = ColorStateList.valueOf(palette.hairline)
         artistProfileUi.tvArtistEmptyState.background =
             makeRoundedRectDrawable(palette.elevatedSurface, palette.hairline, 18f)
         artistProfileUi.tvArtistEmptyState.setTextColor(palette.textSecondary)
@@ -2712,9 +2718,19 @@ class PlayerActivity : AppCompatActivity() {
         artistReleasesAdapter.submitList(profile.releases)
 
         val hasTracks = profile.topTracks.isNotEmpty()
-        artistProfileUi.tvArtistTopSongsHeader.visibility = if (hasTracks) View.VISIBLE else View.GONE
+        artistProfileUi.artistTopSongsHeaderRow.visibility = if (hasTracks) View.VISIBLE else View.GONE
         artistProfileUi.rvArtistTopTracks.visibility = if (hasTracks) View.VISIBLE else View.GONE
-        artistTopTracksAdapter.submitList(profile.topTracks)
+        artistProfileUi.btnArtistShowAllSongs.apply {
+            visibility = if (profile.shouldShowAllButton) View.VISIBLE else View.GONE
+            isEnabled = !profile.isLoadingAllTracks
+            alpha = if (profile.isLoadingAllTracks) 0.72f else 1f
+            text = when {
+                profile.isLoadingAllTracks -> getString(R.string.artist_profile_loading_all)
+                profile.showAllTracks -> getString(R.string.artist_profile_show_less)
+                else -> getString(R.string.artist_profile_show_all)
+            }
+        }
+        artistTopTracksAdapter.submitList(profile.displayedTracks)
 
         artistProfileUi.btnArtistPlay.isEnabled = hasTracks
         artistProfileUi.btnArtistShuffle.isEnabled = hasTracks

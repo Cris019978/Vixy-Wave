@@ -1551,4 +1551,160 @@ class ExampleUnitTest {
             )
         )
     }
+
+    @Test
+    fun `artist profile previews 5 tracks initially, parses songsBrowseId with continuations, and expands all songs cleanly`() {
+        val sampleTracks = (1..12).map { i ->
+            Track(
+                id = "yt_dp_$i",
+                title = "Track $i",
+                artist = "Daft Punk",
+                album = "Discovery",
+                durationMs = 210_000L + i * 1_000L,
+                uri = "vixy-yt://dp_$i",
+                sourceType = AudioSourceType.REMOTE_FREE
+            )
+        }
+
+        // Initial preview caps displayedTracks at 5 and keeps "Mostrar todo" visible
+        val previewState = com.example.ui.player.ArtistProfileUiState(
+            artistName = "Daft Punk",
+            topTracks = sampleTracks,
+            showAllTracks = false,
+            hasFetchedAllTracks = false
+        )
+        assertEquals(5, previewState.displayedTracks.size)
+        assertTrue(previewState.shouldShowAllButton)
+
+        // Expanded state exposes all tracks
+        val expandedState = previewState.copy(showAllTracks = true, hasFetchedAllTracks = true)
+        assertEquals(12, expandedState.displayedTracks.size)
+        assertTrue(expandedState.shouldShowAllButton)
+
+        // Small catalog (<= 5) still shows button before fetch (to search full online catalog), then hides if still <= 5
+        val smallBeforeFetch = com.example.ui.player.ArtistProfileUiState(
+            artistName = "Indie",
+            topTracks = sampleTracks.take(4),
+            showAllTracks = false,
+            hasFetchedAllTracks = false
+        )
+        assertTrue(smallBeforeFetch.shouldShowAllButton)
+        val smallAfterFetch = smallBeforeFetch.copy(hasFetchedAllTracks = true)
+        assertFalse(smallAfterFetch.shouldShowAllButton)
+
+        // InnerTube extracts bottomEndpoint songsBrowseId + params from musicShelfRenderer
+        val client = YouTubeMusicInnerTubeClient()
+        val artistJsonWithMoreSongs = """
+            {
+              "header": {
+                "musicImmersiveHeaderRenderer": {
+                  "title": { "runs": [{ "text": "Daft Punk" }] }
+                }
+              },
+              "contents": {
+                "singleColumnBrowseResultsRenderer": {
+                  "tabs": [
+                    {
+                      "tabRenderer": {
+                        "content": {
+                          "sectionListRenderer": {
+                            "contents": [
+                              {
+                                "musicShelfRenderer": {
+                                  "title": { "runs": [{ "text": "Canciones" }] },
+                                  "bottomEndpoint": {
+                                    "browseEndpoint": {
+                                      "browseId": "VLOLAK5uy_daftpunk_songs",
+                                      "params": "ggMPOAU="
+                                    }
+                                  },
+                                  "contents": [
+                                    {
+                                      "musicResponsiveListItemRenderer": {
+                                        "playlistItemData": { "videoId": "FGBhQbmPwH8" },
+                                        "flexColumns": [
+                                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "One More Time" }] } } },
+                                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Daft Punk • Discovery • 5:20" }] } } }
+                                        ]
+                                      }
+                                    }
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+
+        val parsedProfile = client.parseArtistProfile(
+            jsonText = artistJsonWithMoreSongs,
+            artistName = "Daft Punk",
+            browseId = "UC_daft"
+        )
+        assertEquals("VLOLAK5uy_daftpunk_songs", parsedProfile.songsBrowseId)
+        assertEquals("ggMPOAU=", parsedProfile.songsBrowseParams)
+        assertEquals(1, parsedProfile.topSongs.size)
+
+        // InnerTube paginated song shelf parses both tracks and nextContinuationData
+        val songsShelfJson = """
+            {
+              "contents": {
+                "singleColumnBrowseResultsRenderer": {
+                  "tabs": [
+                    {
+                      "tabRenderer": {
+                        "content": {
+                          "sectionListRenderer": {
+                            "contents": [
+                              {
+                                "musicPlaylistShelfRenderer": {
+                                  "contents": [
+                                    {
+                                      "musicResponsiveListItemRenderer": {
+                                        "playlistItemData": { "videoId": "L93-7vRfxNs" },
+                                        "flexColumns": [
+                                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Harder, Better, Faster, Stronger" }] } } },
+                                          { "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": [{ "text": "Daft Punk • Discovery • 3:44" }] } } }
+                                        ]
+                                      }
+                                    }
+                                  ],
+                                  "continuations": [
+                                    { "nextContinuationData": { "continuation": "SONGS_PAGE_2_TOKEN" } }
+                                  ]
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+        """.trimIndent()
+        val (shelfTracks, continuation) = client.parseBrowseTracksWithContinuation(
+            jsonText = songsShelfJson,
+            defaultArtist = "Daft Punk"
+        )
+        assertEquals(1, shelfTracks.size)
+        assertEquals("Harder, Better, Faster, Stronger", shelfTracks.first().title)
+        assertEquals("SONGS_PAGE_2_TOKEN", continuation)
+
+        // Deduplication removes near-identical title/duration duplicates while preserving remixes
+        val original = Track("yt_1", "Around the World", "Daft Punk", "Homework", 429_000L, "vixy-yt://1", sourceType = AudioSourceType.REMOTE_FREE)
+        val duplicateTitleSameDur = Track("yt_2", "Around The World", "Daft Punk", "Musique Vol. 1", 430_000L, "vixy-yt://2", sourceType = AudioSourceType.REMOTE_FREE)
+        val remixVersion = Track("yt_3", "Around the World (Radio Edit)", "Daft Punk", "Singles", 241_000L, "vixy-yt://3", sourceType = AudioSourceType.REMOTE_FREE)
+        val deduped = com.example.data.source.ArtistSearchMatcher.deduplicateArtistTracks(
+            listOf(original, duplicateTitleSameDur, remixVersion)
+        )
+        assertEquals(listOf("yt_1", "yt_3"), deduped.map { it.id })
+    }
 }

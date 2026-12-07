@@ -60,7 +60,7 @@
             android:background="@drawable/bg_artist_surface_top_rounded"
             android:orientation="vertical"
             android:paddingTop="58dp"
-            android:paddingBottom="24dp">
+            android:paddingBottom="168dp">
 
             <TextView
                 android:id="@+id/tvArtistProfileName"
@@ -170,18 +170,54 @@
                 android:paddingHorizontal="20dp"
                 tools:listitem="@layout/item_artist_release" />
 
-            <!-- Canciones Principales -->
-            <TextView
-                android:id="@+id/tvArtistTopSongsHeader"
-                android:layout_width="wrap_content"
+            <!-- Canciones Principales + Botón Mostrar Todo -->
+            <LinearLayout
+                android:id="@+id/artistTopSongsHeaderRow"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="20dp"
                 android:layout_marginTop="20dp"
-                android:fontFamily="@font/space_grotesk"
-                android:text="@string/artist_profile_top_songs"
-                android:textColor="@color/vixy_text_primary"
-                android:textSize="18sp"
-                android:textStyle="bold" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="20dp"
+                android:visibility="gone"
+                tools:visibility="visible">
+
+                <TextView
+                    android:id="@+id/tvArtistTopSongsHeader"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:fontFamily="@font/space_grotesk"
+                    android:maxLines="1"
+                    android:text="@string/artist_profile_top_songs"
+                    android:textColor="@color/vixy_text_primary"
+                    android:textSize="18sp"
+                    android:textStyle="bold" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnArtistShowAllSongs"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:fontFamily="@font/space_grotesk"
+                    android:insetTop="6dp"
+                    android:insetBottom="6dp"
+                    android:minWidth="0dp"
+                    android:minHeight="48dp"
+                    android:paddingHorizontal="14dp"
+                    android:text="@string/artist_profile_show_all"
+                    android:textAllCaps="false"
+                    android:textColor="@color/vixy_text_primary"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold"
+                    android:visibility="gone"
+                    app:cornerRadius="100dp"
+                    app:strokeColor="@color/vixy_soft_border"
+                    app:strokeWidth="1dp"
+                    tools:visibility="visible" />
+            </LinearLayout>
 
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/rvArtistTopTracks"

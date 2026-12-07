@@ -268,6 +268,151 @@ class YouTubeMusicInnerTubeClient(
             }
         }
 
+    suspend fun browseAllArtistSongs(
+        artistName: String,
+        browseId: String? = null,
+        songsBrowseId: String? = null,
+        songsBrowseParams: String? = null,
+        releases: List<RemoteMusicCollection> = emptyList(),
+        seedTracks: List<Track> = emptyList()
+    ): List<Track> = withContext(Dispatchers.IO) {
+        val cleanName = com.example.data.source.ArtistSearchMatcher.cleanArtistDisplayName(artistName)
+            .ifBlank { artistName.trim() }
+
+        var resolvedSongsBrowseId = songsBrowseId?.takeIf { it.isNotBlank() }
+        var resolvedSongsParams = songsBrowseParams?.takeIf { it.isNotBlank() }
+        var resolvedReleases = releases
+        var resolvedProfileSongs = emptyList<Track>()
+
+        if ((resolvedSongsBrowseId == null || resolvedReleases.isEmpty()) && !browseId.isNullOrBlank()) {
+            val refreshedProfile = runCatching {
+                browseArtistProfile(browseId = browseId, artistName = cleanName)
+            }.getOrNull()
+            if (refreshedProfile != null) {
+                if (resolvedSongsBrowseId == null) {
+                    resolvedSongsBrowseId = refreshedProfile.songsBrowseId
+                    resolvedSongsParams = refreshedProfile.songsBrowseParams
+                }
+                if (resolvedReleases.isEmpty()) {
+                    resolvedReleases = refreshedProfile.releases
+                }
+                resolvedProfileSongs = refreshedProfile.topSongs
+            }
+        }
+
+        coroutineScope {
+            val shelfSongsDeferred = async {
+                if (!resolvedSongsBrowseId.isNullOrBlank()) {
+                    runCatching {
+                        browseSongsShelfPaginated(
+                            browseId = resolvedSongsBrowseId,
+                            params = resolvedSongsParams,
+                            defaultArtist = cleanName,
+                            maxPages = 12
+                        )
+                    }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+            }
+
+            val releaseSongsDeferred = async {
+                val targetReleases = resolvedReleases.distinctBy { it.browseId }.take(16)
+                val collected = mutableListOf<Track>()
+                for (batch in targetReleases.chunked(4)) {
+                    val batchTracks = batch.map { release ->
+                        async {
+                            runCatching {
+                                browseCollectionTracks(
+                                    rawBrowseId = release.browseId,
+                                    fallbackArtwork = release.artworkUri
+                                ).map { track ->
+                                    if (track.artist == "YouTube Music") {
+                                        track.copy(artist = cleanName)
+                                    } else {
+                                        track
+                                    }
+                                }
+                            }.getOrDefault(emptyList())
+                        }
+                    }.awaitAll().flatten()
+                    collected += batchTracks
+                }
+                collected
+            }
+
+            val searchSongsDeferred = async {
+                if (cleanName.isBlank()) return@async emptyList()
+                val collected = mutableListOf<Track>()
+                var token: String? = null
+                for (pageIndex in 0 until 4) {
+                    val page = runCatching {
+                        searchMusic(
+                            query = cleanName,
+                            filter = RemoteSearchFilter.SONGS,
+                            continuationToken = token
+                        )
+                    }.getOrNull() ?: break
+                    collected += page.songs.filter { track ->
+                        com.example.data.source.ArtistSearchMatcher.isSameArtist(track.artist, cleanName) ||
+                            com.example.data.source.ArtistSearchMatcher.scoreArtistMatch(cleanName, track.artist) >= 650
+                    }
+                    token = page.nextPageToken
+                    if (token.isNullOrBlank()) break
+                }
+                collected
+            }
+
+            com.example.data.source.ArtistSearchMatcher.deduplicateArtistTracks(
+                tracks = seedTracks +
+                    resolvedProfileSongs +
+                    shelfSongsDeferred.await() +
+                    releaseSongsDeferred.await() +
+                    searchSongsDeferred.await(),
+                maxTracks = 300
+            )
+        }
+    }
+
+    private fun browseSongsShelfPaginated(
+        browseId: String,
+        params: String?,
+        defaultArtist: String,
+        maxPages: Int = 12
+    ): List<Track> {
+        val collected = mutableListOf<Track>()
+        var nextToken: String? = null
+
+        for (page in 0 until maxPages) {
+            val payload = if (page == 0) {
+                InnerTubeBrowseRequest(
+                    context = webRemixContext(),
+                    browseId = normalizeCollectionBrowseId(browseId),
+                    params = params
+                )
+            } else {
+                InnerTubeBrowseRequest(
+                    context = webRemixContext(),
+                    continuation = nextToken
+                )
+            }
+            val body = runCatching {
+                postYouTubeMusic("browse", json.encodeToString(payload))
+            }.getOrNull() ?: break
+
+            val (pageTracks, continuation) = parseBrowseTracksWithContinuation(
+                jsonText = body,
+                fallbackArtwork = null,
+                defaultArtist = defaultArtist
+            )
+            if (pageTracks.isEmpty()) break
+            collected += pageTracks
+            nextToken = continuation
+            if (nextToken.isNullOrBlank()) break
+        }
+        return collected.distinctBy { it.id }
+    }
+
     suspend fun browseCollectionTracks(
         rawBrowseId: String,
         fallbackArtwork: String? = null
@@ -275,15 +420,37 @@ class YouTubeMusicInnerTubeClient(
         val browseId = normalizeCollectionBrowseId(rawBrowseId)
         if (browseId.isBlank()) return@withContext emptyList()
 
-        val payload = InnerTubeBrowseRequest(
-            context = webRemixContext(),
-            browseId = browseId
-        )
-        val body = postYouTubeMusic("browse", json.encodeToString(payload))
-        parseBrowseCollectionTracks(
-            jsonText = body,
-            fallbackArtwork = fallbackArtwork
-        )
+        val collected = mutableListOf<Track>()
+        var nextToken: String? = null
+        for (page in 0 until 8) {
+            val payload = if (page == 0) {
+                InnerTubeBrowseRequest(
+                    context = webRemixContext(),
+                    browseId = browseId
+                )
+            } else {
+                InnerTubeBrowseRequest(
+                    context = webRemixContext(),
+                    continuation = nextToken
+                )
+            }
+            val body = if (page == 0) {
+                postYouTubeMusic("browse", json.encodeToString(payload))
+            } else {
+                runCatching {
+                    postYouTubeMusic("browse", json.encodeToString(payload))
+                }.getOrNull() ?: break
+            }
+            val (pageTracks, continuation) = parseBrowseTracksWithContinuation(
+                jsonText = body,
+                fallbackArtwork = fallbackArtwork,
+                defaultArtist = null
+            )
+            collected += pageTracks
+            nextToken = continuation
+            if (nextToken.isNullOrBlank() || pageTracks.isEmpty()) break
+        }
+        collected.distinctBy { it.id }
     }
 
     /**
@@ -536,6 +703,33 @@ class YouTubeMusicInnerTubeClient(
             )
         }
 
+        val songShelves = mutableListOf<JsonObject>()
+        collectObjectsByKey(root, "musicShelfRenderer", songShelves)
+        var songsBrowseId: String? = null
+        var songsBrowseParams: String? = null
+        for (shelf in songShelves) {
+            val shelfRows = shelf["contents"] as? JsonArray
+            val hasSongRows = shelfRows?.any { entry ->
+                val renderer = entry.objOrNull("musicResponsiveListItemRenderer") ?: return@any false
+                parseResponsiveMusicItem(renderer, fallbackArtwork = headerArtwork, defaultAlbum = headerTitle) is ParsedMusicEntry.SongEntry
+            } == true
+            val titleText = extractRunsText(shelf.objOrNull("title")).lowercase(Locale.ROOT)
+            val isSongsShelf = hasSongRows ||
+                titleText.contains("cancion") ||
+                titleText.contains("song")
+            if (!isSongsShelf) continue
+
+            val bottomBrowse = shelf.objOrNull("bottomEndpoint")?.objOrNull("browseEndpoint")
+            val titleBrowse = shelf.objOrNull("title")?.let(::findFirstBrowseEndpoint)
+            val candidate = bottomBrowse ?: titleBrowse
+            val candBrowseId = candidate?.strOrNull("browseId")?.takeIf { it.isNotBlank() }
+            if (candBrowseId != null && !isArtistBrowseId(candBrowseId)) {
+                songsBrowseId = candBrowseId
+                songsBrowseParams = candidate.strOrNull("params")?.takeIf { it.isNotBlank() }
+                break
+            }
+        }
+
         val resolvedAvatar = headerArtwork
             ?: topSongs.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri
             ?: releases.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri
@@ -545,8 +739,10 @@ class YouTubeMusicInnerTubeClient(
             browseId = browseId,
             artworkUri = resolvedAvatar,
             bannerUri = headerArtwork ?: resolvedAvatar,
-            topSongs = topSongs.distinctBy { it.id }.take(20),
-            releases = releases.distinctBy { it.browseId }.take(15)
+            topSongs = topSongs.distinctBy { it.id }.take(50),
+            releases = releases.distinctBy { it.browseId }.take(30),
+            songsBrowseId = songsBrowseId,
+            songsBrowseParams = songsBrowseParams
         )
     }
 
@@ -586,8 +782,19 @@ class YouTubeMusicInnerTubeClient(
     internal fun parseBrowseCollectionTracks(
         jsonText: String,
         fallbackArtwork: String? = null
-    ): List<Track> {
-        val root = runCatching { json.parseToJsonElement(jsonText) }.getOrNull() ?: return emptyList()
+    ): List<Track> = parseBrowseTracksWithContinuation(
+        jsonText = jsonText,
+        fallbackArtwork = fallbackArtwork,
+        defaultArtist = null
+    ).first
+
+    internal fun parseBrowseTracksWithContinuation(
+        jsonText: String,
+        fallbackArtwork: String? = null,
+        defaultArtist: String? = null
+    ): Pair<List<Track>, String?> {
+        val root = runCatching { json.parseToJsonElement(jsonText) }.getOrNull()
+            ?: return emptyList<Track>() to null
 
         val headerThumbs = mutableListOf<JsonObject>()
         collectObjectsByKey(root, "musicThumbnailRenderer", headerThumbs)
@@ -609,10 +816,25 @@ class YouTubeMusicInnerTubeClient(
         for (row in itemRenderers) {
             val parsed = parseResponsiveMusicItem(row, fallbackArtwork = albumCover, defaultAlbum = albumTitle)
             if (parsed is ParsedMusicEntry.SongEntry) {
-                tracks += parsed.track
+                val track = parsed.track
+                val finalArtist = if (!defaultArtist.isNullOrBlank() && track.artist == "YouTube Music") {
+                    defaultArtist
+                } else {
+                    track.artist
+                }
+                tracks += track.copy(artist = finalArtist)
             }
         }
-        return tracks.distinctBy { it.id }
+
+        val shelfContainers = mutableListOf<JsonObject>()
+        collectObjectsByKey(root, "musicPlaylistShelfRenderer", shelfContainers)
+        collectObjectsByKey(root, "musicPlaylistShelfContinuation", shelfContainers)
+        collectObjectsByKey(root, "musicShelfRenderer", shelfContainers)
+        collectObjectsByKey(root, "musicShelfContinuation", shelfContainers)
+        collectObjectsByKey(root, "sectionListContinuation", shelfContainers)
+        val nextToken = shelfContainers.firstNotNullOfOrNull(::extractNextContinuation)
+
+        return tracks.distinctBy { it.id } to nextToken
     }
 
     internal fun parsePipedSearchTracks(jsonText: String): List<Track> {
@@ -830,6 +1052,19 @@ class YouTubeMusicInnerTubeClient(
                 ?.objOrNull("watchEndpoint")
                 ?.strOrNull("videoId")
             if (!id.isNullOrBlank()) return id
+        }
+        return null
+    }
+
+    private fun findFirstBrowseEndpoint(textObj: JsonObject): JsonObject? {
+        val runs = textObj["runs"] as? JsonArray ?: return null
+        for (run in runs) {
+            val ep = (run as? JsonObject)
+                ?.objOrNull("navigationEndpoint")
+                ?.objOrNull("browseEndpoint")
+            if (ep != null && !ep.strOrNull("browseId").isNullOrBlank()) {
+                return ep
+            }
         }
         return null
     }

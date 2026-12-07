@@ -135,7 +135,9 @@ data class RemoteArtistProfile(
     val artworkUri: String? = null,
     val bannerUri: String? = null,
     val topSongs: List<Track> = emptyList(),
-    val releases: List<RemoteMusicCollection> = emptyList()
+    val releases: List<RemoteMusicCollection> = emptyList(),
+    val songsBrowseId: String? = null,
+    val songsBrowseParams: String? = null
 )
 
 /**

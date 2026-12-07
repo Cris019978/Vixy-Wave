@@ -231,7 +231,61 @@ class YoutubeOpenSourceProvider(
                 artworkUri = resolvedArtwork,
                 bannerUri = innerTubeProfile?.bannerUri ?: resolvedArtwork,
                 topSongs = mergedSongs,
-                releases = mergedReleases
+                releases = mergedReleases,
+                songsBrowseId = innerTubeProfile?.songsBrowseId,
+                songsBrowseParams = innerTubeProfile?.songsBrowseParams
+            )
+        }
+    }
+
+    override suspend fun fetchAllArtistSongs(
+        artistName: String,
+        browseId: String?,
+        songsBrowseId: String?,
+        songsBrowseParams: String?,
+        releases: List<RemoteMusicCollection>,
+        seedTracks: List<Track>
+    ): List<Track> = withContext(Dispatchers.IO) {
+        coroutineContext.ensureActive()
+        val cleanName = ArtistSearchMatcher.cleanArtistDisplayName(artistName).ifBlank { artistName.trim() }
+
+        coroutineScope {
+            val innerTubeAllDeferred = async {
+                runCatching {
+                    client.browseAllArtistSongs(
+                        artistName = cleanName,
+                        browseId = browseId,
+                        songsBrowseId = songsBrowseId,
+                        songsBrowseParams = songsBrowseParams,
+                        releases = releases,
+                        seedTracks = seedTracks
+                    )
+                }.getOrDefault(emptyList())
+            }
+
+            val newPipeSearchDeferred = async {
+                if (cleanName.isBlank()) return@async emptyList()
+                val collected = mutableListOf<Track>()
+                var token: String? = null
+                for (pageIndex in 0 until 4) {
+                    val page = runCatching {
+                        newPipeClient.searchMusic(cleanName, RemoteSearchFilter.SONGS, token)
+                    }.getOrNull() ?: break
+                    collected += page.songs.filter { track ->
+                        ArtistSearchMatcher.isSameArtist(track.artist, cleanName) ||
+                            ArtistSearchMatcher.scoreArtistMatch(cleanName, track.artist) >= 650
+                    }
+                    token = page.nextPageToken
+                    if (token.isNullOrBlank()) break
+                }
+                collected
+            }
+
+            val innerTubeAll = innerTubeAllDeferred.await()
+            val newPipeSongs = newPipeSearchDeferred.await()
+            ArtistSearchMatcher.deduplicateArtistTracks(
+                tracks = seedTracks + innerTubeAll + newPipeSongs,
+                maxTracks = 300
             )
         }
     }

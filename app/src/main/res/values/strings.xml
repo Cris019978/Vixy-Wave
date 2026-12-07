@@ -399,6 +399,9 @@
     <string name="artist_profile_shuffle">Aleatorio</string>
     <string name="artist_profile_releases">Lanzamientos</string>
     <string name="artist_profile_top_songs">Canciones Principales</string>
+    <string name="artist_profile_show_all">Mostrar todo</string>
+    <string name="artist_profile_show_less">Mostrar menos</string>
+    <string name="artist_profile_loading_all">Cargando…</string>
     <string name="artist_profile_empty_tracks">No se encontraron canciones para este artista.</string>
     <string name="artist_profile_cd_avatar">Foto del artista</string>
 

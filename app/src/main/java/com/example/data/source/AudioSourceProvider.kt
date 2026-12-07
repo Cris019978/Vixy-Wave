@@ -4,6 +4,7 @@ import com.example.data.model.AudioSourceType
 import com.example.data.model.CatalogSearchResult
 import com.example.data.model.RecommendedPlaylist
 import com.example.data.model.RemoteArtistProfile
+import com.example.data.model.RemoteMusicCollection
 import com.example.data.model.RemoteSearchFilter
 import com.example.data.model.ResolvedAudioStream
 import com.example.data.model.SearchResultPage
@@ -85,6 +86,19 @@ interface AudioSourceProvider {
      * Fetches remote artist portrait, top songs, and albums ("Lanzamientos").
      */
     suspend fun fetchArtistProfile(browseId: String?, artistName: String): RemoteArtistProfile? = null
+
+    /**
+     * Fetches the complete remote catalog of songs for an artist across their official
+     * Songs shelf, discography releases, and paginated song search.
+     */
+    suspend fun fetchAllArtistSongs(
+        artistName: String,
+        browseId: String? = null,
+        songsBrowseId: String? = null,
+        songsBrowseParams: String? = null,
+        releases: List<RemoteMusicCollection> = emptyList(),
+        seedTracks: List<Track> = emptyList()
+    ): List<Track> = emptyList()
 
     /**
      * Resolves a lazy or expiring track URI into a direct HTTP/content audio stream
