@@ -40,6 +40,7 @@ import kotlin.math.max
  */
 class FloatingNavDockController(
     private val homeUi: LayoutHomeWireframeBinding,
+    private val onCompactedChanged: (Boolean) -> Unit = {},
     private val onTabSelected: (Int) -> Unit
 ) {
     private val context = homeUi.root.context
@@ -243,6 +244,9 @@ class FloatingNavDockController(
         applyDockConstraints()
         applyNavBarStyling(palette)
         applyMiniPlayerVisibility()
+        if (compactedChanged || styleChanged) {
+            onCompactedChanged(currentStyle == NavBarVisualStyle.FLOATING_PILL && isCompacted)
+        }
     }
 
     private fun applyMiniPlayerVisibility() {

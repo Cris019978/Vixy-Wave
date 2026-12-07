@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.theme.ArtworkDisplayStyle
+import com.example.theme.MiniPlayerVisualStyle
 import com.example.theme.NavBarVisualStyle
 import com.example.theme.PlayerVisualStyle
 import com.example.theme.ProgressVisualStyle
@@ -43,6 +44,8 @@ class ThemePreferencesRepository(private val context: Context) {
         val ARTWORK_STYLE_ID = stringPreferencesKey("veyra_artwork_style_id")
         val PLAYER_STYLE_ID = stringPreferencesKey("veyra_player_style_id")
         val NAV_BAR_STYLE_ID = stringPreferencesKey("veyra_nav_bar_style_id")
+        val MINI_PLAYER_STYLE_ID = stringPreferencesKey("veyra_mini_player_style_id")
+        val MINI_PLAYER_DYNAMIC_PALETTE = booleanPreferencesKey("veyra_mini_dynamic_palette")
         val DYNAMIC_BACKGROUND = booleanPreferencesKey("veyra_dynamic_background")
         val REDUCE_ANIMATIONS = booleanPreferencesKey("veyra_reduce_animations")
         val SYNC_LYRICS_ENABLED = booleanPreferencesKey("veyra_sync_lyrics_enabled")
@@ -62,6 +65,8 @@ class ThemePreferencesRepository(private val context: Context) {
             artworkStyle = ArtworkDisplayStyle.fromId(prefs[Keys.ARTWORK_STYLE_ID]),
             playerStyle = PlayerVisualStyle.fromId(prefs[Keys.PLAYER_STYLE_ID]),
             navBarStyle = NavBarVisualStyle.fromId(prefs[Keys.NAV_BAR_STYLE_ID]),
+            miniPlayerStyle = MiniPlayerVisualStyle.fromId(prefs[Keys.MINI_PLAYER_STYLE_ID]),
+            miniPlayerDynamicPalette = prefs[Keys.MINI_PLAYER_DYNAMIC_PALETTE] ?: true,
             dynamicBackground = prefs[Keys.DYNAMIC_BACKGROUND] ?: true,
             reduceAnimations = prefs[Keys.REDUCE_ANIMATIONS] ?: false,
             syncLyricsEnabled = prefs[Keys.SYNC_LYRICS_ENABLED] ?: true,
@@ -107,6 +112,14 @@ class ThemePreferencesRepository(private val context: Context) {
 
     suspend fun setNavBarStyle(style: NavBarVisualStyle) {
         context.vixyPrefsDataStore.edit { it[Keys.NAV_BAR_STYLE_ID] = style.id }
+    }
+
+    suspend fun setMiniPlayerStyle(style: MiniPlayerVisualStyle) {
+        context.vixyPrefsDataStore.edit { it[Keys.MINI_PLAYER_STYLE_ID] = style.id }
+    }
+
+    suspend fun setMiniPlayerDynamicPalette(enabled: Boolean) {
+        context.vixyPrefsDataStore.edit { it[Keys.MINI_PLAYER_DYNAMIC_PALETTE] = enabled }
     }
 
     suspend fun setDynamicBackground(enabled: Boolean) {

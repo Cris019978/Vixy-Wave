@@ -5,6 +5,8 @@
     android:id="@+id/playerStyleTwoContainer"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:clipChildren="false"
+    android:clipToPadding="false"
     android:visibility="gone">
 
     <!-- FULL-BLEED 75% ARTWORK STAGE (Matches ArtworkDisplayStyle.EXPANDED_75_FADE) -->
@@ -150,6 +152,8 @@
         android:id="@+id/style2MainStage"
         android:layout_width="0dp"
         android:layout_height="0dp"
+        android:clipChildren="false"
+        android:clipToPadding="false"
         android:paddingHorizontal="16dp"
         android:paddingBottom="10dp"
         app:layout_constraintBottom_toBottomOf="parent"
@@ -157,35 +161,21 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/style2TopBar">
 
-        <!-- Centered Rounded Square Artwork -->
-        <com.google.android.material.card.MaterialCardView
-            android:id="@+id/cardStyle2Artwork"
+        <!-- Centered Swipeable Rounded Square Artwork Carousel -->
+        <com.example.ui.views.SwipeableArtworkCarouselView
+            android:id="@+id/carouselStyle2Artwork"
             android:layout_width="0dp"
             android:layout_height="0dp"
             android:layout_marginHorizontal="14dp"
             android:layout_marginTop="10dp"
             android:layout_marginBottom="14dp"
-            app:cardBackgroundColor="@color/vixy_carbon_surface"
-            app:cardCornerRadius="22dp"
-            app:cardElevation="16dp"
             app:layout_constraintBottom_toTopOf="@id/style2MetaRow"
             app:layout_constraintDimensionRatio="1:1"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintHeight_max="330dp"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent"
-            app:layout_constraintWidth_max="330dp"
-            app:strokeColor="#1FFFFFFF"
-            app:strokeWidth="0.8dp">
-
-            <ImageView
-                android:id="@+id/ivStyle2Artwork"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:contentDescription="@string/cd_album_art"
-                android:scaleType="centerCrop"
-                android:src="@drawable/artwork_vixy_placeholder_1796229770135" />
-        </com.google.android.material.card.MaterialCardView>
+            app:layout_constraintWidth_max="330dp" />
 
         <FrameLayout
             android:id="@+id/style2LoaderOverlay"
@@ -194,10 +184,10 @@
             android:background="@drawable/bg_style2_circle_dark"
             android:elevation="18dp"
             android:visibility="gone"
-            app:layout_constraintBottom_toBottomOf="@id/cardStyle2Artwork"
-            app:layout_constraintEnd_toEndOf="@id/cardStyle2Artwork"
-            app:layout_constraintStart_toStartOf="@id/cardStyle2Artwork"
-            app:layout_constraintTop_toTopOf="@id/cardStyle2Artwork">
+            app:layout_constraintBottom_toBottomOf="@id/carouselStyle2Artwork"
+            app:layout_constraintEnd_toEndOf="@id/carouselStyle2Artwork"
+            app:layout_constraintStart_toStartOf="@id/carouselStyle2Artwork"
+            app:layout_constraintTop_toTopOf="@id/carouselStyle2Artwork">
 
             <com.example.ui.views.MorphingLoaderView
                 android:id="@+id/style2MorphingLoader"

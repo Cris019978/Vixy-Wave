@@ -120,6 +120,10 @@ class PlayerStyle2Controller(
     private val lyricsLayoutManager = LinearLayoutManager(context)
 
     init {
+        binding.carouselStyle2Artwork.setCornerRadiusDp(22f)
+        binding.carouselStyle2Artwork.onSwipeTrackListener = { toNext ->
+            if (toNext) onSkipNext() else onSkipPrevious()
+        }
         setupRecyclerViews()
         setupListeners()
         syncArtworkDisplayMode()
@@ -407,7 +411,7 @@ class PlayerStyle2Controller(
         when (currentArtworkStyle) {
             ArtworkDisplayStyle.PHOTO_AMBIENT -> {
                 binding.style2Artwork75Stage.visibility = View.GONE
-                binding.cardStyle2Artwork.visibility = View.VISIBLE
+                binding.carouselStyle2Artwork.visibility = View.VISIBLE
             }
             ArtworkDisplayStyle.EXPANDED_75_FADE -> {
                 binding.style2Artwork75Stage.visibility = View.VISIBLE
@@ -416,7 +420,7 @@ class PlayerStyle2Controller(
                     Style2SubMode.LYRICS -> 0.14f
                     Style2SubMode.QUEUE, Style2SubMode.SING -> 0.18f
                 }
-                binding.cardStyle2Artwork.visibility = View.INVISIBLE
+                binding.carouselStyle2Artwork.visibility = View.INVISIBLE
             }
         }
     }
@@ -677,6 +681,20 @@ class PlayerStyle2Controller(
             if (state.playback.repeatMode != Player.REPEAT_MODE_OFF) Color.WHITE else 0x88FFFFFF.toInt()
         )
 
+        binding.carouselStyle2Artwork.reduceAnimations = state.theme.reduceAnimations
+        val prevTrack = state.previousTrack
+        val nextTrack = state.nextTrack
+        binding.carouselStyle2Artwork.bindTracks(
+            previousArtworkUri = prevTrack?.parsedArtworkUri(),
+            previousKey = prevTrack?.let { "${it.id}_${it.artworkUri.orEmpty()}" },
+            currentArtworkUri = track?.parsedArtworkUri(),
+            currentKey = track?.let { "${it.id}_${it.artworkUri.orEmpty()}" },
+            nextArtworkUri = nextTrack?.parsedArtworkUri(),
+            nextKey = nextTrack?.let { "${it.id}_${it.artworkUri.orEmpty()}" },
+            hasPrevious = prevTrack != null,
+            hasNext = nextTrack != null
+        )
+
         if (track != null) {
             binding.tvStyle2Title.text = track.title
             binding.tvStyle2Artist.text = track.artist
@@ -703,11 +721,6 @@ class PlayerStyle2Controller(
             if (lastArtworkKey != artKey) {
                 lastArtworkKey = artKey
                 val artUri = track.parsedArtworkUri()
-                binding.ivStyle2Artwork.load(artUri) {
-                    crossfade(220)
-                    placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
-                    error(R.drawable.artwork_vixy_placeholder_1796229770135)
-                }
                 binding.ivStyle2Artwork75.load(artUri) {
                     crossfade(220)
                     placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
@@ -746,7 +759,6 @@ class PlayerStyle2Controller(
             binding.btnStyle2Like.imageTintList = ColorStateList.valueOf(0x66FFFFFF)
             if (lastArtworkKey != "__empty__") {
                 lastArtworkKey = "__empty__"
-                binding.ivStyle2Artwork.setImageResource(R.drawable.artwork_vixy_placeholder_1796229770135)
                 binding.ivStyle2Artwork75.setImageResource(R.drawable.artwork_vixy_placeholder_1796229770135)
                 binding.ivStyle2SingArt.setImageResource(R.drawable.artwork_vixy_placeholder_1796229770135)
             }

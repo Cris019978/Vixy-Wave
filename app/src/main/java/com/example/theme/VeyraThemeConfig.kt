@@ -91,7 +91,8 @@ enum class ArtworkDisplayStyle(val id: String) {
 
 enum class PlayerVisualStyle(val id: String) {
     STYLE_ONE_IMMERSIVE("style_one_immersive"),
-    STYLE_TWO_MODULAR("style_two_modular");
+    STYLE_TWO_MODULAR("style_two_modular"),
+    STYLE_THREE_CAPSULE("style_three_capsule");
 
     companion object {
         fun fromId(id: String?): PlayerVisualStyle =
@@ -109,6 +110,16 @@ enum class NavBarVisualStyle(val id: String) {
     }
 }
 
+enum class MiniPlayerVisualStyle(val id: String) {
+    CLASSIC_BAR("classic_bar"),
+    CAPSULE_TRANSPORT("capsule_transport");
+
+    companion object {
+        fun fromId(id: String?): MiniPlayerVisualStyle =
+            entries.firstOrNull { it.id == id } ?: CAPSULE_TRANSPORT
+    }
+}
+
 data class VeyraThemeState(
     val accent: VeyraAccent = VeyraAccent.SIGNAL_RED,
     val themeMode: VeyraThemeMode = VeyraThemeMode.DARK,
@@ -118,6 +129,8 @@ data class VeyraThemeState(
     val artworkStyle: ArtworkDisplayStyle = ArtworkDisplayStyle.PHOTO_AMBIENT,
     val playerStyle: PlayerVisualStyle = PlayerVisualStyle.STYLE_ONE_IMMERSIVE,
     val navBarStyle: NavBarVisualStyle = NavBarVisualStyle.FLOATING_PILL,
+    val miniPlayerStyle: MiniPlayerVisualStyle = MiniPlayerVisualStyle.CAPSULE_TRANSPORT,
+    val miniPlayerDynamicPalette: Boolean = true,
     val dynamicBackground: Boolean = true,
     val reduceAnimations: Boolean = false,
     val syncLyricsEnabled: Boolean = true,

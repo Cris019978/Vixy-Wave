@@ -1421,4 +1421,73 @@ class ExampleUnitTest {
         )
         assertEquals(30_000L, com.example.ui.player.FloatingNavDockController.AUTO_SHRINK_DELAY_MS)
     }
+
+    @Test
+    fun `style 3 capsule, mini player skins, previousTrack, and timer countdown resolve accurately`() {
+        val defaults = VeyraThemeState()
+        assertEquals(
+            PlayerVisualStyle.STYLE_THREE_CAPSULE,
+            PlayerVisualStyle.fromId("style_three_capsule")
+        )
+        assertEquals(
+            com.example.theme.MiniPlayerVisualStyle.CAPSULE_TRANSPORT,
+            defaults.miniPlayerStyle
+        )
+        assertTrue(defaults.miniPlayerDynamicPalette)
+        assertEquals(
+            com.example.theme.MiniPlayerVisualStyle.CLASSIC_BAR,
+            com.example.theme.MiniPlayerVisualStyle.fromId("classic_bar")
+        )
+        assertEquals(
+            com.example.theme.MiniPlayerVisualStyle.CAPSULE_TRANSPORT,
+            com.example.theme.MiniPlayerVisualStyle.fromId("capsule_transport")
+        )
+        assertEquals(
+            com.example.theme.MiniPlayerVisualStyle.CAPSULE_TRANSPORT,
+            com.example.theme.MiniPlayerVisualStyle.fromId("unknown_mini")
+        )
+
+        val t1 = Track("1", "Uno", "A", "Alb", 1000L, "u1", sourceType = AudioSourceType.LOCAL)
+        val t2 = Track("2", "Dos", "A", "Alb", 1000L, "u2", sourceType = AudioSourceType.LOCAL)
+        val t3 = Track("3", "Tres", "A", "Alb", 1000L, "u3", sourceType = AudioSourceType.LOCAL)
+
+        val stateStart = PlayerUiState(
+            activeQueueTracks = listOf(t1, t2, t3),
+            currentQueueIndex = 0,
+            currentTrack = t1
+        )
+        assertEquals(null, stateStart.previousTrack)
+        assertEquals(t2, stateStart.nextTrack)
+
+        val stateMid = PlayerUiState(
+            activeQueueTracks = listOf(t1, t2, t3),
+            currentQueueIndex = 1,
+            currentTrack = t2
+        )
+        assertEquals(t1, stateMid.previousTrack)
+        assertEquals(t3, stateMid.nextTrack)
+
+        val stateRepeatFirst = PlayerUiState(
+            activeQueueTracks = listOf(t1, t2, t3),
+            currentQueueIndex = 0,
+            currentTrack = t1,
+            playback = PlaybackStateSnapshot(repeatMode = androidx.media3.common.Player.REPEAT_MODE_ALL)
+        )
+        assertEquals(t3, stateRepeatFirst.previousTrack)
+
+        assertEquals("14:59", com.example.ui.player.PlayerStyle3Controller.formatTimerCountdown(899))
+        assertEquals("0:00", com.example.ui.player.PlayerStyle3Controller.formatTimerCountdown(0))
+        assertEquals("0:05", com.example.ui.player.PlayerStyle3Controller.formatTimerCountdown(5))
+
+        val (fallbackDark, fallbackLight) =
+            com.example.ui.views.ArtworkColorExtractor.extractMiniPlayerPalettes(null as android.graphics.drawable.Drawable?)
+        assertEquals(
+            com.example.ui.views.ArtworkColorExtractor.DEFAULT_MINI_PALETTE_DARK,
+            fallbackDark
+        )
+        assertEquals(
+            com.example.ui.views.ArtworkColorExtractor.DEFAULT_MINI_PALETTE_LIGHT,
+            fallbackLight
+        )
+    }
 }

@@ -18,6 +18,17 @@ data class ArtworkAmbientPalette(
     @ColorInt val ambientBottom: Int
 )
 
+data class MiniPlayerDynamicPalette(
+    @ColorInt val containerStart: Int,
+    @ColorInt val containerEnd: Int,
+    @ColorInt val borderColor: Int,
+    @ColorInt val titleColor: Int,
+    @ColorInt val subtitleColor: Int,
+    @ColorInt val controlIconColor: Int,
+    @ColorInt val playCircleFill: Int,
+    @ColorInt val playCircleIcon: Int
+)
+
 object ArtworkColorExtractor {
 
     val DEFAULT_PALETTE = ArtworkAmbientPalette(
@@ -25,6 +36,81 @@ object ArtworkColorExtractor {
         ambientMid = 0xFF1A1120.toInt(),
         ambientBottom = 0xFF0E0912.toInt()
     )
+
+    val DEFAULT_MINI_PALETTE_DARK = MiniPlayerDynamicPalette(
+        containerStart = 0xFF2E3431.toInt(),
+        containerEnd = 0xFF222725.toInt(),
+        borderColor = 0x2EEEF3F1.toInt(),
+        titleColor = 0xFFF3F6F4.toInt(),
+        subtitleColor = 0xFFC0C9C5.toInt(),
+        controlIconColor = 0xFFECEFED.toInt(),
+        playCircleFill = 0xFFE5EAE7.toInt(),
+        playCircleIcon = 0xFF121514.toInt()
+    )
+
+    val DEFAULT_MINI_PALETTE_LIGHT = MiniPlayerDynamicPalette(
+        containerStart = 0xFFE7ECEA.toInt(),
+        containerEnd = 0xFFD9E1DE.toInt(),
+        borderColor = 0x260E1210.toInt(),
+        titleColor = 0xFF111513.toInt(),
+        subtitleColor = 0xFF4B5551.toInt(),
+        controlIconColor = 0xFF151917.toInt(),
+        playCircleFill = 0xFF161A18.toInt(),
+        playCircleIcon = 0xFFF5F7F6.toInt()
+    )
+
+    fun extractMiniPlayerPalettes(
+        drawable: Drawable?
+    ): Pair<MiniPlayerDynamicPalette, MiniPlayerDynamicPalette> {
+        val bitmap = (drawable as? BitmapDrawable)?.bitmap
+            ?: return DEFAULT_MINI_PALETTE_DARK to DEFAULT_MINI_PALETTE_LIGHT
+        return extractMiniPlayerPalettes(bitmap)
+    }
+
+    fun extractMiniPlayerPalettes(
+        bitmap: Bitmap
+    ): Pair<MiniPlayerDynamicPalette, MiniPlayerDynamicPalette> {
+        val base = extractAmbientBase(bitmap, DEFAULT_MINI_PALETTE_DARK.containerStart)
+        val hsv = FloatArray(3)
+        Color.colorToHSV(base, hsv)
+
+        val hue = hsv[0]
+        val sat = if (hsv[1] < 0.08f) hsv[1] else hsv[1].coerceIn(0.12f, 0.56f)
+
+        val darkStart = Color.HSVToColor(floatArrayOf(hue, sat * 0.85f, (hsv[2] * 0.72f).coerceIn(0.20f, 0.34f)))
+        val darkEnd = Color.HSVToColor(floatArrayOf(hue, sat * 0.90f, (hsv[2] * 0.52f).coerceIn(0.14f, 0.25f)))
+        val darkBorder = Color.HSVToColor(92, floatArrayOf(hue, (sat * 0.45f).coerceIn(0f, 0.35f), 0.78f))
+        val darkPlayFill = Color.HSVToColor(floatArrayOf(hue, (sat * 0.16f).coerceIn(0f, 0.14f), 0.92f))
+
+        val darkPalette = MiniPlayerDynamicPalette(
+            containerStart = darkStart,
+            containerEnd = darkEnd,
+            borderColor = darkBorder,
+            titleColor = 0xFFF5F8F6.toInt(),
+            subtitleColor = 0xFFC7D0CC.toInt(),
+            controlIconColor = 0xFFF0F4F2.toInt(),
+            playCircleFill = darkPlayFill,
+            playCircleIcon = 0xFF111514.toInt()
+        )
+
+        val lightStart = Color.HSVToColor(floatArrayOf(hue, (sat * 0.32f).coerceIn(0f, 0.28f), 0.93f))
+        val lightEnd = Color.HSVToColor(floatArrayOf(hue, (sat * 0.40f).coerceIn(0f, 0.34f), 0.87f))
+        val lightBorder = Color.HSVToColor(58, floatArrayOf(hue, (sat * 0.50f).coerceIn(0f, 0.40f), 0.30f))
+        val lightPlayFill = Color.HSVToColor(floatArrayOf(hue, (sat * 0.42f).coerceIn(0f, 0.35f), 0.18f))
+
+        val lightPalette = MiniPlayerDynamicPalette(
+            containerStart = lightStart,
+            containerEnd = lightEnd,
+            borderColor = lightBorder,
+            titleColor = 0xFF111513.toInt(),
+            subtitleColor = 0xFF47514D.toInt(),
+            controlIconColor = 0xFF141816.toInt(),
+            playCircleFill = lightPlayFill,
+            playCircleIcon = 0xFFF5F7F6.toInt()
+        )
+
+        return darkPalette to lightPalette
+    }
 
     fun extractAmbientPalette(
         drawable: Drawable?,

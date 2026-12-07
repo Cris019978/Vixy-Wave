@@ -22,6 +22,7 @@ import com.example.playback.CacheManager
 import com.example.playback.PlaybackController
 import com.example.playback.PlaybackStateSnapshot
 import com.example.theme.ArtworkDisplayStyle
+import com.example.theme.MiniPlayerVisualStyle
 import com.example.theme.NavBarVisualStyle
 import com.example.theme.PlayerVisualStyle
 import com.example.theme.ProgressVisualStyle
@@ -134,6 +135,21 @@ data class PlayerUiState(
                 null
             }
         }
+
+    val previousTrack: Track?
+        get() {
+            if (activeQueueTracks.size <= 1) return null
+            val idx = currentQueueIndex.takeIf { it in activeQueueTracks.indices }
+                ?: activeQueueTracks.indexOfFirst { it.id == currentTrack?.id }
+            if (idx < 0) return null
+            return if (idx - 1 >= 0) {
+                activeQueueTracks[idx - 1]
+            } else if (playback.repeatMode == androidx.media3.common.Player.REPEAT_MODE_ALL) {
+                activeQueueTracks.lastOrNull()
+            } else {
+                null
+            }
+        }
 }
 
 class PlayerViewModel(application: Application) : AndroidViewModel(application) {
@@ -182,6 +198,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _sleepTimerMinutes = MutableStateFlow<Int?>(null)
     val sleepTimerMinutes: StateFlow<Int?> = _sleepTimerMinutes.asStateFlow()
+
+    private val _sleepTimerRemainingSeconds = MutableStateFlow<Int?>(null)
+    val sleepTimerRemainingSeconds: StateFlow<Int?> = _sleepTimerRemainingSeconds.asStateFlow()
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val events: SharedFlow<String> = _events.asSharedFlow()
@@ -751,17 +770,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         sleepTimerJob?.cancel()
         if (minutes == null || minutes <= 0) {
             _sleepTimerMinutes.value = null
+            _sleepTimerRemainingSeconds.value = null
             _events.tryEmit("Temporizador desactivado")
             return
         }
+        var remainingSeconds = minutes * 60
         _sleepTimerMinutes.value = minutes
+        _sleepTimerRemainingSeconds.value = remainingSeconds
         _events.tryEmit("La música se detendrá en $minutes min")
         sleepTimerJob = viewModelScope.launch {
-            var remaining = minutes
-            while (remaining > 0) {
-                delay(60_000L)
-                remaining--
-                _sleepTimerMinutes.value = if (remaining > 0) remaining else null
+            while (remainingSeconds > 0) {
+                delay(1_000L)
+                remainingSeconds--
+                _sleepTimerRemainingSeconds.value = if (remainingSeconds > 0) remainingSeconds else null
+                _sleepTimerMinutes.value = if (remainingSeconds > 0) (remainingSeconds + 59) / 60 else null
             }
             if (uiState.value.playback.isPlaying) {
                 playbackController.togglePlayPause()
@@ -1569,6 +1591,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setNavBarStyle(style: NavBarVisualStyle) {
         viewModelScope.launch { themePrefs.setNavBarStyle(style) }
+    }
+
+    fun setMiniPlayerStyle(style: MiniPlayerVisualStyle) {
+        viewModelScope.launch { themePrefs.setMiniPlayerStyle(style) }
+    }
+
+    fun setMiniPlayerDynamicPalette(enabled: Boolean) {
+        viewModelScope.launch { themePrefs.setMiniPlayerDynamicPalette(enabled) }
     }
 
     fun setDynamicBackground(enabled: Boolean) {

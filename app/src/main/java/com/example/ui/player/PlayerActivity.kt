@@ -65,6 +65,7 @@ import com.example.databinding.BottomSheetSongInfoBinding
 import com.example.databinding.BottomSheetTrackOptionsBinding
 import com.example.playback.CacheManager
 import com.example.theme.ArtworkDisplayStyle
+import com.example.theme.MiniPlayerVisualStyle
 import com.example.theme.NavBarVisualStyle
 import com.example.theme.PlayerVisualStyle
 import com.example.theme.ProgressVisualStyle
@@ -139,7 +140,9 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var artistReleasesAdapter: ArtistReleasesAdapter
     private lateinit var artistTopTracksAdapter: ArtistTopTracksAdapter
     private lateinit var style2Controller: PlayerStyle2Controller
+    private lateinit var style3Controller: PlayerStyle3Controller
     private lateinit var navDockController: FloatingNavDockController
+    private lateinit var miniPlayerController: MiniPlayerStyleController
 
     private var queueAdapter: QueueAdapter? = null
     private var activeQueueSheetSubtitle: TextView? = null
@@ -148,6 +151,8 @@ class PlayerActivity : AppCompatActivity() {
     private var renderedExpandedState: Boolean? = null
     private var lastLoadedArtworkKey: String? = null
     private var lastLoadedNextArtworkKey: String? = null
+    private var lastMiniTrackId: String? = null
+    private var lastStyle1TrackId: String? = null
     private var currentHomeTab: Int = 0
     private var activeSubScreen: WireframeSubScreen = WireframeSubScreen.NONE
     private var artistReturnSubScreen: WireframeSubScreen = WireframeSubScreen.NONE
@@ -191,6 +196,10 @@ class PlayerActivity : AppCompatActivity() {
                     state.theme.playerStyle == PlayerVisualStyle.STYLE_TWO_MODULAR &&
                     ::style2Controller.isInitialized &&
                     style2Controller.handleBack() -> Unit
+                state.isPlayerExpanded &&
+                    state.theme.playerStyle == PlayerVisualStyle.STYLE_THREE_CAPSULE &&
+                    ::style3Controller.isInitialized &&
+                    style3Controller.handleBack() -> Unit
                 isLyricsVisible -> setLyricsOverlayVisible(false)
                 state.isPlayerExpanded -> viewModel.collapsePlayer()
                 viewModel.collectionDetail.value != null -> viewModel.closeCollectionDetail()
@@ -234,11 +243,17 @@ class PlayerActivity : AppCompatActivity() {
         if (::navDockController.isInitialized) {
             navDockController.onLifecycleResume()
         }
+        if (::miniPlayerController.isInitialized) {
+            miniPlayerController.onLifecycleResume()
+        }
     }
 
     override fun onPause() {
         if (::navDockController.isInitialized) {
             navDockController.onLifecyclePause()
+        }
+        if (::miniPlayerController.isInitialized) {
+            miniPlayerController.onLifecyclePause()
         }
         super.onPause()
     }
@@ -294,6 +309,14 @@ class PlayerActivity : AppCompatActivity() {
             )
             if (::style2Controller.isInitialized) {
                 style2Controller.applyEdgeToEdgeInsets(
+                    left = systemBars.left,
+                    top = systemBars.top,
+                    right = systemBars.right,
+                    bottom = systemBars.bottom
+                )
+            }
+            if (::style3Controller.isInitialized) {
+                style3Controller.applyEdgeToEdgeInsets(
                     left = systemBars.left,
                     top = systemBars.top,
                     right = systemBars.right,
@@ -499,10 +522,27 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun setupControls() {
+        // Persistent Mini-Player (classic or fluid capsule + swipe + dynamic artwork palette)
+        miniPlayerController = MiniPlayerStyleController(
+            homeUi = homeUi,
+            onExpandPlayer = { viewModel.expandPlayer() },
+            onTogglePlayPause = { viewModel.togglePlayPause() },
+            onSkipPrevious = { viewModel.skipPrevious() },
+            onSkipNext = { viewModel.skipNext() }
+        )
+
         // 4 Wireframe Bottom Navigation Tabs: 0=Inicio, 1=Explorar, 2=Biblioteca, 3=Ajustes
-        navDockController = FloatingNavDockController(homeUi) { tabIndex ->
-            selectHomeTab(tabIndex)
-        }
+        navDockController = FloatingNavDockController(
+            homeUi = homeUi,
+            onCompactedChanged = { compacted ->
+                if (::miniPlayerController.isInitialized) {
+                    miniPlayerController.updateState(isCompactedAlongsideNav = compacted)
+                }
+            },
+            onTabSelected = { tabIndex ->
+                selectHomeTab(tabIndex)
+            }
+        )
         selectHomeTab(0, animate = false)
 
         // Tab 0: Inicio actions
@@ -724,6 +764,21 @@ class PlayerActivity : AppCompatActivity() {
         appearanceUi.cardPreviewPlayerStyle2.setOnClickListener {
             viewModel.setPlayerStyle(PlayerVisualStyle.STYLE_TWO_MODULAR)
         }
+        appearanceUi.cardPreviewPlayerStyle3.setOnClickListener {
+            viewModel.setPlayerStyle(PlayerVisualStyle.STYLE_THREE_CAPSULE)
+        }
+        appearanceUi.cardPreviewMiniClassic.setOnClickListener {
+            viewModel.setMiniPlayerStyle(MiniPlayerVisualStyle.CLASSIC_BAR)
+        }
+        appearanceUi.cardPreviewMiniCapsule.setOnClickListener {
+            viewModel.setMiniPlayerStyle(MiniPlayerVisualStyle.CAPSULE_TRANSPORT)
+        }
+        appearanceUi.cardMiniDynamicPalette.setOnClickListener {
+            appearanceUi.switchMiniDynamicPalette.toggle()
+        }
+        appearanceUi.switchMiniDynamicPalette.setOnCheckedChangeListener { _, isChecked ->
+            if (!isSyncingSettingsUi) viewModel.setMiniPlayerDynamicPalette(isChecked)
+        }
         appearanceUi.cardPreviewNavClassic.setOnClickListener {
             viewModel.setNavBarStyle(NavBarVisualStyle.WIREFRAME_CLASSIC)
         }
@@ -768,10 +823,6 @@ class PlayerActivity : AppCompatActivity() {
             val playlistId = viewModel.collectionDetail.value?.userPlaylistId ?: return@setOnClickListener
             showCreateOrEditPlaylistSheet(existingPlaylistId = playlistId)
         }
-
-        // Clean persistent Mini-Player
-        homeUi.miniPlayerBar.setOnClickListener { viewModel.expandPlayer() }
-        homeUi.btnMiniPlayPause.setOnClickListener { viewModel.togglePlayPause() }
 
         // Full Player pull-down collapse & transport (Layer 2)
         binding.btnCollapsePlayer.setOnClickListener { viewModel.collapsePlayer() }
@@ -891,6 +942,41 @@ class PlayerActivity : AppCompatActivity() {
         )
         style2Controller.setArtworkDisplayStyle(viewModel.uiState.value.theme.artworkStyle)
         style2Controller.applyAmbientPalette(currentAmbientPalette)
+
+        style3Controller = PlayerStyle3Controller(
+            binding = binding.playerStyleThreeInclude,
+            onCollapsePlayer = { viewModel.collapsePlayer() },
+            pullDownListener = style2PullDownListener,
+            onTogglePlayPause = { viewModel.togglePlayPause() },
+            onSkipPrevious = { viewModel.skipPrevious() },
+            onSkipNext = { viewModel.skipNext() },
+            onSeekTo = { posMs -> viewModel.seekTo(posMs) },
+            onToggleShuffle = { viewModel.toggleShuffle() },
+            onCycleRepeat = { viewModel.cycleRepeatMode() },
+            onToggleFavorite = { viewModel.toggleFavoriteCurrentTrack() },
+            onPlayQueueIndex = { index -> viewModel.playQueueTrackAt(index) },
+            onMoveQueueUp = { index -> viewModel.moveQueueTrackUp(index) },
+            onRemoveQueueAt = { index -> viewModel.removeQueueTrackAt(index) },
+            onClearUpcomingQueue = { viewModel.clearUpcomingQueue() },
+            onLoadLyrics = { viewModel.loadLyricsForCurrentTrack() },
+            onOpenSleepTimer = { showSleepTimerDialog() },
+            onCancelSleepTimer = { viewModel.setSleepTimerMinutes(null) },
+            onOpenAudioEffects = { startEq -> showAudioEffectsSheet(startOnEqualizer = startEq) },
+            onToggleDownloadTrack = { track -> viewModel.toggleDownloadOrRemoveTrack(track) },
+            onAddToPlaylist = { track -> showAddTrackToPlaylistPickerDialog(track) },
+            onStartSimilarWave = { viewModel.startSimilarWave() },
+            onOverlayVisibilityChanged = { updateBackCallbackState() },
+            onOpenSongInfo = { showSongInfoSheet() },
+            onOpenArtistProfile = { track -> openArtistProfileFromPlayer(track) }
+        )
+        style3Controller.setArtworkDisplayStyle(viewModel.uiState.value.theme.artworkStyle)
+        style3Controller.applyAmbientPalette(currentAmbientPalette)
+
+        binding.carouselStyle1Artwork.setCornerRadiusDp(28f)
+        binding.carouselStyle1Artwork.onSwipeTrackListener = { toNext ->
+            if (toNext) viewModel.skipNext() else viewModel.skipPrevious()
+        }
+
         ViewCompat.requestApplyInsets(binding.playerRoot)
 
         // Style 1 swipe-up for Song Info (strictly isolated from pull-down, seekbar, and scrolling lyrics)
@@ -995,6 +1081,9 @@ class PlayerActivity : AppCompatActivity() {
         }
         if (::style2Controller.isInitialized) {
             style2Controller.resetSubModes()
+        }
+        if (::style3Controller.isInitialized) {
+            style3Controller.resetSubModes()
         }
         if (isLyricsVisible) {
             setLyricsOverlayVisible(false)
@@ -1137,8 +1226,18 @@ class PlayerActivity : AppCompatActivity() {
             WireframeSubScreen.APPEARANCE -> false
         }
         val showMini = state.currentTrack != null && subScreenAllowsMini
+        val palette = lastAppliedThemePalette ?: VeyraThemeResolver.resolve(this, state.theme)
+        if (::miniPlayerController.isInitialized) {
+            miniPlayerController.updateState(
+                style = state.theme.miniPlayerStyle,
+                dynamicPalette = state.theme.miniPlayerDynamicPalette,
+                isPlaying = state.playback.isPlaying,
+                isVisible = showMini && !state.isPlayerExpanded,
+                reduceAnimations = state.theme.reduceAnimations,
+                palette = palette
+            )
+        }
         if (::navDockController.isInitialized) {
-            val palette = lastAppliedThemePalette ?: VeyraThemeResolver.resolve(this, state.theme)
             navDockController.updateState(
                 style = state.theme.navBarStyle,
                 tabIndex = currentHomeTab,
@@ -1255,13 +1354,35 @@ class PlayerActivity : AppCompatActivity() {
                     viewModel.downloadingTrackIds.collect { ids ->
                         collectionTracksAdapter.updateDownloadingIds(ids)
                         renderCollectionDownloadButton(viewModel.collectionDetail.value)
+                        val currentState = viewModel.uiState.value
+                        val resolvedPalette = VeyraThemeResolver.resolve(this@PlayerActivity, currentState.theme)
                         if (::style2Controller.isInitialized) {
-                            val currentState = viewModel.uiState.value
                             style2Controller.render(
                                 state = currentState,
-                                palette = VeyraThemeResolver.resolve(this@PlayerActivity, currentState.theme),
+                                palette = resolvedPalette,
                                 downloadingIds = ids,
                                 sleepTimerMinutes = viewModel.sleepTimerMinutes.value
+                            )
+                        }
+                        if (::style3Controller.isInitialized) {
+                            style3Controller.render(
+                                state = currentState,
+                                palette = resolvedPalette,
+                                downloadingIds = ids,
+                                sleepTimerSeconds = viewModel.sleepTimerRemainingSeconds.value
+                            )
+                        }
+                    }
+                }
+                launch {
+                    viewModel.sleepTimerRemainingSeconds.collect { remainingSec ->
+                        if (::style3Controller.isInitialized) {
+                            val currentState = viewModel.uiState.value
+                            style3Controller.render(
+                                state = currentState,
+                                palette = VeyraThemeResolver.resolve(this@PlayerActivity, currentState.theme),
+                                downloadingIds = viewModel.downloadingTrackIds.value,
+                                sleepTimerSeconds = remainingSec
                             )
                         }
                     }
@@ -1301,7 +1422,12 @@ class PlayerActivity : AppCompatActivity() {
             state.theme.playerStyle == PlayerVisualStyle.STYLE_TWO_MODULAR &&
             ::style2Controller.isInitialized &&
             style2Controller.isOverlayOpen()
+        val style3Open = state.isPlayerExpanded &&
+            state.theme.playerStyle == PlayerVisualStyle.STYLE_THREE_CAPSULE &&
+            ::style3Controller.isInitialized &&
+            style3Controller.isOverlayOpen()
         collapseBackCallback.isEnabled = style2Open ||
+            style3Open ||
             isLyricsVisible ||
             state.isPlayerExpanded ||
             viewModel.collectionDetail.value != null ||
@@ -1343,6 +1469,14 @@ class PlayerActivity : AppCompatActivity() {
                 palette = palette,
                 downloadingIds = viewModel.downloadingTrackIds.value,
                 sleepTimerMinutes = viewModel.sleepTimerMinutes.value
+            )
+        }
+        if (::style3Controller.isInitialized) {
+            style3Controller.render(
+                state = state,
+                palette = palette,
+                downloadingIds = viewModel.downloadingTrackIds.value,
+                sleepTimerSeconds = viewModel.sleepTimerRemainingSeconds.value
             )
         }
 
@@ -1423,8 +1557,30 @@ class PlayerActivity : AppCompatActivity() {
             if (hasAudioFxBoost) palette.accent else Color.WHITE
         )
 
+        binding.carouselStyle1Artwork.reduceAnimations = state.theme.reduceAnimations
+        val prevTrack = state.previousTrack
+        binding.carouselStyle1Artwork.bindTracks(
+            previousArtworkUri = prevTrack?.parsedArtworkUri(),
+            previousKey = prevTrack?.let { "${it.id}_${it.artworkUri.orEmpty()}" },
+            currentArtworkUri = track?.parsedArtworkUri(),
+            currentKey = track?.let { "${it.id}_${it.artworkUri.orEmpty()}" },
+            nextArtworkUri = nextUp?.parsedArtworkUri(),
+            nextKey = nextUp?.let { "${it.id}_${it.artworkUri.orEmpty()}" },
+            hasPrevious = prevTrack != null,
+            hasNext = nextUp != null
+        )
+
         if (track != null) {
-            binding.tvTrackTitle.text = track.title
+            val style1Changed = lastStyle1TrackId != track.id
+            lastStyle1TrackId = track.id
+            if (style1Changed && !state.theme.reduceAnimations) {
+                binding.tvTrackTitle.animate().cancel()
+                binding.tvTrackTitle.alpha = 0.25f
+                binding.tvTrackTitle.text = track.title
+                binding.tvTrackTitle.animate().alpha(1f).setDuration(190L).start()
+            } else {
+                binding.tvTrackTitle.text = track.title
+            }
             binding.tvTrackArtist.text = track.artist
             binding.tvLyricsHeaderTitle.text = track.title
             binding.tvLyricsHeaderArtist.text = track.artist
@@ -1450,7 +1606,16 @@ class PlayerActivity : AppCompatActivity() {
             )
 
             // Clean Mini-Player (artwork, title, artist, play/pause ONLY — zero badges)
-            homeUi.tvMiniTitle.text = track.title
+            val miniChanged = lastMiniTrackId != track.id
+            lastMiniTrackId = track.id
+            if (miniChanged && !state.theme.reduceAnimations) {
+                homeUi.tvMiniTitle.animate().cancel()
+                homeUi.tvMiniTitle.alpha = 0.25f
+                homeUi.tvMiniTitle.text = track.title
+                homeUi.tvMiniTitle.animate().alpha(1f).setDuration(180L).start()
+            } else {
+                homeUi.tvMiniTitle.text = track.title
+            }
             homeUi.tvMiniSubtitle.text = track.artist
 
             if (isLyricsVisible && lastLyricsTrackId != track.id) {
@@ -1462,11 +1627,6 @@ class PlayerActivity : AppCompatActivity() {
             if (lastLoadedArtworkKey != artKey) {
                 lastLoadedArtworkKey = artKey
                 val artUri = track.parsedArtworkUri()
-                binding.ivCenterArtwork.load(artUri) {
-                    crossfade(240)
-                    placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
-                    error(R.drawable.artwork_vixy_placeholder_1796229770135)
-                }
                 binding.ivLyricsHeaderArt.load(artUri) {
                     crossfade(180)
                     placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
@@ -1485,9 +1645,19 @@ class PlayerActivity : AppCompatActivity() {
                         onSuccess = { drawable ->
                             val extracted = ArtworkColorExtractor.extractAmbientPalette(drawable)
                             applyDynamicAmbientPalette(extracted)
+                            val (miniDark, miniLight) = ArtworkColorExtractor.extractMiniPlayerPalettes(drawable)
+                            if (::miniPlayerController.isInitialized) {
+                                miniPlayerController.updateArtworkPalettes(miniDark, miniLight)
+                            }
                         },
                         onError = { _ ->
                             applyDynamicAmbientPalette(ArtworkColorExtractor.DEFAULT_PALETTE)
+                            if (::miniPlayerController.isInitialized) {
+                                miniPlayerController.updateArtworkPalettes(
+                                    ArtworkColorExtractor.DEFAULT_MINI_PALETTE_DARK,
+                                    ArtworkColorExtractor.DEFAULT_MINI_PALETTE_LIGHT
+                                )
+                            }
                         }
                     )
                     .build()
@@ -1505,6 +1675,8 @@ class PlayerActivity : AppCompatActivity() {
                 }
             }
         } else {
+            lastStyle1TrackId = null
+            lastMiniTrackId = null
             binding.tvTrackTitle.text = getString(R.string.empty_track_title)
             binding.tvTrackArtist.text = getString(R.string.empty_track_artist)
             binding.tvLyricsHeaderTitle.text = getString(R.string.empty_track_title)
@@ -1518,13 +1690,18 @@ class PlayerActivity : AppCompatActivity() {
             binding.ivCachedStatus.imageTintList = ColorStateList.valueOf(0x55FFFFFF)
             if (lastLoadedArtworkKey != "__empty__") {
                 lastLoadedArtworkKey = "__empty__"
-                binding.ivCenterArtwork.setImageResource(R.drawable.artwork_vixy_placeholder_1796229770135)
                 binding.ivAlbumArtwork.setImageResource(R.drawable.artwork_vixy_placeholder_1796229770135)
                 binding.ivLyricsHeaderArt.setImageResource(R.drawable.artwork_vixy_placeholder_1796229770135)
                 binding.ivPlayerBlurredBg.load(R.drawable.artwork_vixy_placeholder_1796229770135) {
                     transformations(blurTransformation)
                 }
                 applyDynamicAmbientPalette(ArtworkColorExtractor.DEFAULT_PALETTE)
+                if (::miniPlayerController.isInitialized) {
+                    miniPlayerController.updateArtworkPalettes(
+                        ArtworkColorExtractor.DEFAULT_MINI_PALETTE_DARK,
+                        ArtworkColorExtractor.DEFAULT_MINI_PALETTE_LIGHT
+                    )
+                }
             }
         }
 
@@ -1609,6 +1786,7 @@ class PlayerActivity : AppCompatActivity() {
             searchUi.inlineSearchStatusContainer,
             playlistsUi.cardCreatePlaylist,
             appearanceUi.cardAppearancePlayerBox,
+            appearanceUi.cardMiniDynamicPalette,
             notificationsUi.tvNotificationsEmpty
         )
         card18.forEach { it.background = makeRoundedRectDrawable(palette.elevatedSurface, palette.hairline, 18f) }
@@ -1618,10 +1796,12 @@ class PlayerActivity : AppCompatActivity() {
 
         homeUi.homeSearchPill.background = makeRoundedRectDrawable(palette.elevatedSurface, palette.hairline, 24f)
         searchUi.searchBarBox.background = makeRoundedRectDrawable(palette.elevatedSurface, palette.hairline, 24f)
-        homeUi.miniPlayerBar.background = makeRoundedRectDrawable(palette.elevatedSurface, palette.hairline, 20f)
         homeUi.btnHomeNotifications.background = makeOvalDrawable(palette.elevatedSurface, palette.hairline)
         homeUi.avatarCircleSettings.background = makeOvalDrawable(palette.cardElevated, palette.hairline)
-        homeUi.miniPlayPauseCircle.background = makeOvalDrawable(palette.cardElevated, palette.hairline)
+        if (!::miniPlayerController.isInitialized) {
+            homeUi.miniPlayerBar.background = makeRoundedRectDrawable(palette.elevatedSurface, palette.hairline, 20f)
+            homeUi.miniPlayPauseCircle.background = makeOvalDrawable(palette.cardElevated, palette.hairline)
+        }
 
         homeUi.bottomNavDivider.setBackgroundColor(palette.hairline)
 
@@ -1670,6 +1850,7 @@ class PlayerActivity : AppCompatActivity() {
             appearanceUi.tvAppearancePlayerSection,
             appearanceUi.tvSettingFullscreenLabel,
             appearanceUi.tvSettingProgressLabel,
+            appearanceUi.tvMiniDynamicPaletteLabel,
             notificationsUi.tvNotificationsTitle,
             homeUi.tvMiniTitle
         )
@@ -1700,9 +1881,11 @@ class PlayerActivity : AppCompatActivity() {
             homeUi.tvSoundBassSub,
             searchUi.tvInlineSearchStatusMessage,
             appearanceUi.tvAppearancePlayerStyleLabel,
+            appearanceUi.tvAppearanceMiniStyleLabel,
             appearanceUi.tvAppearanceNavStyleLabel,
             appearanceUi.tvAppearanceArtworkLabel,
             appearanceUi.tvSettingProgressValue,
+            appearanceUi.tvMiniDynamicPaletteSub,
             notificationsUi.tvNotificationsEmpty,
             homeUi.tvMiniSubtitle,
             searchUi.tvRecentSearchesEmpty
@@ -1744,11 +1927,16 @@ class PlayerActivity : AppCompatActivity() {
             appearanceUi.ivThemeAutoIcon,
             appearanceUi.ivSettingFullscreenIcon,
             appearanceUi.ivSettingProgressIcon,
+            appearanceUi.ivMiniDynamicPaletteIcon,
             notificationsUi.btnNotificationsBack
         )
         val primaryTint = ColorStateList.valueOf(palette.textPrimary)
         primaryIcons.forEach { it.imageTintList = primaryTint }
-        homeUi.btnMiniPlayPause.setIconColor(palette.textPrimary)
+        if (::miniPlayerController.isInitialized) {
+            miniPlayerController.updateState(palette = palette)
+        } else {
+            homeUi.btnMiniPlayPause.setIconColor(palette.textPrimary)
+        }
 
         val secondaryTint = ColorStateList.valueOf(palette.textSecondary)
         listOf(
@@ -1999,24 +2187,56 @@ class PlayerActivity : AppCompatActivity() {
             if (state.theme.syncLyricsEnabled) accentColor else offTrack
         )
 
-        // Player Style & Artwork Style cards inside Apariencia
+        // Player Style, Mini-Player Style & Artwork Style cards inside Apariencia
         val accentTint = ColorStateList.valueOf(accentColor)
         val isStyleOne = state.theme.playerStyle == PlayerVisualStyle.STYLE_ONE_IMMERSIVE
+        val isStyleTwo = state.theme.playerStyle == PlayerVisualStyle.STYLE_TWO_MODULAR
+        val isStyleThree = state.theme.playerStyle == PlayerVisualStyle.STYLE_THREE_CAPSULE
         appearanceUi.framePreviewPlayerStyle1.setBackgroundResource(
             if (isStyleOne) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
         )
         appearanceUi.framePreviewPlayerStyle2.setBackgroundResource(
-            if (!isStyleOne) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
+            if (isStyleTwo) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
+        )
+        appearanceUi.framePreviewPlayerStyle3.setBackgroundResource(
+            if (isStyleThree) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
         )
         appearanceUi.ivCheckPlayerStyle1.visibility = if (isStyleOne) View.VISIBLE else View.GONE
         appearanceUi.ivCheckPlayerStyle1.backgroundTintList = accentTint
-        appearanceUi.ivCheckPlayerStyle2.visibility = if (!isStyleOne) View.VISIBLE else View.GONE
+        appearanceUi.ivCheckPlayerStyle2.visibility = if (isStyleTwo) View.VISIBLE else View.GONE
         appearanceUi.ivCheckPlayerStyle2.backgroundTintList = accentTint
+        appearanceUi.ivCheckPlayerStyle3.visibility = if (isStyleThree) View.VISIBLE else View.GONE
+        appearanceUi.ivCheckPlayerStyle3.backgroundTintList = accentTint
         appearanceUi.tvPreviewPlayerStyle1Label.setTextColor(
             if (isStyleOne) palette.textPrimary else palette.textSecondary
         )
         appearanceUi.tvPreviewPlayerStyle2Label.setTextColor(
-            if (!isStyleOne) palette.textPrimary else palette.textSecondary
+            if (isStyleTwo) palette.textPrimary else palette.textSecondary
+        )
+        appearanceUi.tvPreviewPlayerStyle3Label.setTextColor(
+            if (isStyleThree) palette.textPrimary else palette.textSecondary
+        )
+
+        val isClassicMini = state.theme.miniPlayerStyle == MiniPlayerVisualStyle.CLASSIC_BAR
+        appearanceUi.framePreviewMiniClassic.setBackgroundResource(
+            if (isClassicMini) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
+        )
+        appearanceUi.framePreviewMiniCapsule.setBackgroundResource(
+            if (!isClassicMini) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
+        )
+        appearanceUi.ivCheckMiniClassic.visibility = if (isClassicMini) View.VISIBLE else View.GONE
+        appearanceUi.ivCheckMiniClassic.backgroundTintList = accentTint
+        appearanceUi.ivCheckMiniCapsule.visibility = if (!isClassicMini) View.VISIBLE else View.GONE
+        appearanceUi.ivCheckMiniCapsule.backgroundTintList = accentTint
+        appearanceUi.tvPreviewMiniClassicLabel.setTextColor(
+            if (isClassicMini) palette.textPrimary else palette.textSecondary
+        )
+        appearanceUi.tvPreviewMiniCapsuleLabel.setTextColor(
+            if (!isClassicMini) palette.textPrimary else palette.textSecondary
+        )
+        appearanceUi.switchMiniDynamicPalette.isChecked = state.theme.miniPlayerDynamicPalette
+        appearanceUi.switchMiniDynamicPalette.trackTintList = ColorStateList.valueOf(
+            if (state.theme.miniPlayerDynamicPalette) accentColor else offTrack
         )
 
         val isClassicNav = state.theme.navBarStyle == NavBarVisualStyle.WIREFRAME_CLASSIC
@@ -2090,44 +2310,59 @@ class PlayerActivity : AppCompatActivity() {
         val isInitial = lastAppliedPlayerStyle == null
         lastAppliedPlayerStyle = style
 
-        val showStyleTwo = style == PlayerVisualStyle.STYLE_TWO_MODULAR
-        val incoming = if (showStyleTwo) binding.playerStyleTwoInclude.root else binding.playerStyleOneContainer
-        val outgoing = if (showStyleTwo) binding.playerStyleOneContainer else binding.playerStyleTwoInclude.root
+        val containers = mapOf(
+            PlayerVisualStyle.STYLE_ONE_IMMERSIVE to binding.playerStyleOneContainer,
+            PlayerVisualStyle.STYLE_TWO_MODULAR to binding.playerStyleTwoInclude.root,
+            PlayerVisualStyle.STYLE_THREE_CAPSULE to binding.playerStyleThreeInclude.root
+        )
 
-        if (!showStyleTwo && ::style2Controller.isInitialized) {
+        if (style != PlayerVisualStyle.STYLE_TWO_MODULAR && ::style2Controller.isInitialized) {
             style2Controller.resetSubModes()
         }
-
-        incoming.animate().cancel()
-        outgoing.animate().cancel()
+        if (style != PlayerVisualStyle.STYLE_THREE_CAPSULE && ::style3Controller.isInitialized) {
+            style3Controller.resetSubModes()
+        }
+        if (style != PlayerVisualStyle.STYLE_ONE_IMMERSIVE && isLyricsVisible) {
+            setLyricsOverlayVisible(false)
+        }
 
         if (isInitial || viewModel.uiState.value.theme.reduceAnimations) {
-            incoming.visibility = View.VISIBLE
-            incoming.alpha = 1f
-            outgoing.visibility = View.GONE
-            outgoing.alpha = 1f
+            containers.forEach { (key, view) ->
+                view.animate().cancel()
+                view.alpha = 1f
+                view.visibility = if (key == style) View.VISIBLE else View.GONE
+            }
             updateBackCallbackState()
             return
         }
 
-        incoming.alpha = 0f
-        incoming.visibility = View.VISIBLE
-        incoming.animate()
-            .alpha(1f)
-            .setDuration(220L)
-            .setInterpolator(fluidMotionInterpolator)
-            .start()
-        outgoing.animate()
-            .alpha(0f)
-            .setDuration(180L)
-            .setInterpolator(DecelerateInterpolator())
-            .withEndAction {
-                if (lastAppliedPlayerStyle == style) {
-                    outgoing.visibility = View.GONE
-                    outgoing.alpha = 1f
-                }
+        containers.forEach { (key, view) ->
+            view.animate().cancel()
+            if (key == style) {
+                view.alpha = 0f
+                view.visibility = View.VISIBLE
+                view.animate()
+                    .alpha(1f)
+                    .setDuration(220L)
+                    .setInterpolator(fluidMotionInterpolator)
+                    .start()
+            } else if (view.visibility == View.VISIBLE) {
+                view.animate()
+                    .alpha(0f)
+                    .setDuration(180L)
+                    .setInterpolator(DecelerateInterpolator())
+                    .withEndAction {
+                        if (lastAppliedPlayerStyle == style) {
+                            view.visibility = View.GONE
+                            view.alpha = 1f
+                        }
+                    }
+                    .start()
+            } else {
+                view.visibility = View.GONE
+                view.alpha = 1f
             }
-            .start()
+        }
         updateBackCallbackState()
     }
 
@@ -2141,14 +2376,17 @@ class PlayerActivity : AppCompatActivity() {
         if (::style2Controller.isInitialized) {
             style2Controller.setArtworkDisplayStyle(style)
         }
+        if (::style3Controller.isInitialized) {
+            style3Controller.setArtworkDisplayStyle(style)
+        }
         when (style) {
             ArtworkDisplayStyle.PHOTO_AMBIENT -> {
-                binding.cardCenterArtwork.visibility = if (isLyricsVisible) View.GONE else View.VISIBLE
+                binding.carouselStyle1Artwork.visibility = if (isLyricsVisible) View.GONE else View.VISIBLE
                 binding.artworkStage.visibility = View.GONE
                 binding.viewPlayerBlurScrim.visibility = View.VISIBLE
             }
             ArtworkDisplayStyle.EXPANDED_75_FADE -> {
-                binding.cardCenterArtwork.visibility = View.GONE
+                binding.carouselStyle1Artwork.visibility = View.GONE
                 binding.artworkStage.visibility = View.VISIBLE
                 binding.artworkStage.alpha = if (isLyricsVisible) 0.14f else 1f
                 binding.viewPlayerBlurScrim.visibility = View.GONE
@@ -2188,6 +2426,9 @@ class PlayerActivity : AppCompatActivity() {
     private fun renderLyricsState(lyricsState: LyricsLoadState) {
         if (::style2Controller.isInitialized) {
             style2Controller.renderLyrics(lyricsState)
+        }
+        if (::style3Controller.isInitialized) {
+            style3Controller.renderLyrics(lyricsState)
         }
         when (lyricsState) {
             LyricsLoadState.Idle -> {
@@ -2788,6 +3029,9 @@ class PlayerActivity : AppCompatActivity() {
         )
         if (::style2Controller.isInitialized) {
             style2Controller.applyAmbientPalette(palette)
+        }
+        if (::style3Controller.isInitialized) {
+            style3Controller.applyAmbientPalette(palette)
         }
     }
 
@@ -3498,6 +3742,9 @@ class PlayerActivity : AppCompatActivity() {
     override fun onDestroy() {
         if (::navDockController.isInitialized) {
             navDockController.onDestroy()
+        }
+        if (::miniPlayerController.isInitialized) {
+            miniPlayerController.onDestroy()
         }
         ambientColorAnimator?.cancel()
         super.onDestroy()

@@ -355,6 +355,11 @@
     <string name="appearance_nav_style_section">Estilo de navegación</string>
     <string name="appearance_nav_style_classic">Clásica</string>
     <string name="appearance_nav_style_floating_pill">Píldora flotante</string>
+    <string name="appearance_mini_player_style_section">Estilo del mini reproductor</string>
+    <string name="appearance_mini_style_classic">Clásico</string>
+    <string name="appearance_mini_style_capsule">Cápsula fluida</string>
+    <string name="appearance_mini_dynamic_palette_title">Dynamic Color Palette</string>
+    <string name="appearance_mini_dynamic_palette_sub">Adapta la paleta del mini reproductor a la carátula actual</string>
 
     <!-- Notificaciones Sub-screen -->
     <string name="notifications_title">Notificaciones</string>
@@ -396,4 +401,29 @@
     <string name="artist_profile_top_songs">Canciones Principales</string>
     <string name="artist_profile_empty_tracks">No se encontraron canciones para este artista.</string>
     <string name="artist_profile_cd_avatar">Foto del artista</string>
+
+    <!-- Player Style 3 (Cápsula · Video 1) -->
+    <string name="settings_player_style_three">Estilo 3 · Cápsula</string>
+    <string name="style3_tab_song">Canción</string>
+    <string name="style3_tab_visual">Visual</string>
+    <string name="style3_play">Reproducir</string>
+    <string name="style3_pause">Pausar</string>
+    <string name="style3_devices_cd">Dispositivos de salida de audio</string>
+    <string name="style3_devices_title">Dispositivos conectados</string>
+    <string name="style3_devices_subtitle">Salidas de audio disponibles en tu dispositivo</string>
+    <string name="style3_devices_empty">Solo se detectó el altavoz integrado.</string>
+    <string name="style3_devices_bluetooth_cta">Configurar Bluetooth</string>
+    <string name="style3_device_speaker">Altavoz del teléfono</string>
+    <string name="style3_device_wired">Auriculares con cable</string>
+    <string name="style3_device_bluetooth">Audio Bluetooth</string>
+    <string name="style3_device_usb">Audio USB</string>
+    <string name="style3_device_active_badge">Activo</string>
+    <string name="style3_share_cd">Compartir canción</string>
+    <string name="style3_timer_cd">Temporizador de apagado</string>
+    <string name="style3_timer_remaining_fmt">Tiempo restante: %1$s</string>
+    <string name="style3_timer_cancel_cta">Cancelar temporizador</string>
+    <string name="style3_volume_label">Volumen</string>
+    <string name="style3_queue_header_fmt">%1$d canciones · %2$s</string>
+    <string name="style3_visual_expand_cd">Alternar relación panorámica</string>
+    <string name="style3_more_actions_cd">Más acciones de reproducción</string>
 </resources>

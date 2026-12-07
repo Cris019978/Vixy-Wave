@@ -335,6 +335,8 @@
             android:id="@+id/playerStyleOneContainer"
             android:layout_width="0dp"
             android:layout_height="0dp"
+            android:clipChildren="false"
+            android:clipToPadding="false"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
@@ -601,6 +603,8 @@
                 android:layout_width="0dp"
                 android:layout_height="0dp"
                 android:clickable="false"
+                android:clipChildren="false"
+                android:clipToPadding="false"
                 android:focusable="false"
                 android:paddingHorizontal="20dp"
                 android:paddingTop="80dp"
@@ -611,34 +615,20 @@
                 app:layout_constraintTop_toTopOf="parent"
                 app:layout_constraintWidth_max="560dp">
 
-                <!-- CENTERED ROUNDED SQUARE ARTWORK CARD (Ambient Mode) -->
-                <com.google.android.material.card.MaterialCardView
-                    android:id="@+id/cardCenterArtwork"
+                <!-- CENTERED SWIPEABLE ROUNDED SQUARE ARTWORK CAROUSEL (Ambient Mode) -->
+                <com.example.ui.views.SwipeableArtworkCarouselView
+                    android:id="@+id/carouselStyle1Artwork"
                     android:layout_width="0dp"
                     android:layout_height="0dp"
                     android:layout_marginHorizontal="16dp"
                     android:layout_marginTop="10dp"
                     android:layout_marginBottom="16dp"
-                    app:cardBackgroundColor="@color/vixy_carbon_surface"
-                    app:cardCornerRadius="28dp"
-                    app:cardElevation="14dp"
                     app:layout_constraintBottom_toTopOf="@id/metadataSection"
                     app:layout_constraintDimensionRatio="1:1"
                     app:layout_constraintEnd_toEndOf="parent"
                     app:layout_constraintHeight_max="300dp"
                     app:layout_constraintStart_toStartOf="parent"
-                    app:layout_constraintTop_toTopOf="parent"
-                    app:strokeColor="#24F2F4F3"
-                    app:strokeWidth="1dp">
-
-                    <ImageView
-                        android:id="@+id/ivCenterArtwork"
-                        android:layout_width="match_parent"
-                        android:layout_height="match_parent"
-                        android:contentDescription="@string/cd_album_art"
-                        android:scaleType="centerCrop"
-                        android:src="@drawable/artwork_vixy_placeholder_1796229770135" />
-                </com.google.android.material.card.MaterialCardView>
+                    app:layout_constraintTop_toTopOf="parent" />
 
                 <!-- IN-PLAYER SCROLLABLE LYRICS PANEL -->
                 <FrameLayout
@@ -1070,6 +1060,21 @@
         <include
             android:id="@+id/playerStyleTwoInclude"
             layout="@layout/layout_player_style2"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:visibility="gone"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            app:layout_constraintWidth_max="540dp" />
+
+        <!-- ============================================================ -->
+        <!-- PLAYER STYLE 3: CÁPSULA (VIDEO 1)                            -->
+        <!-- ============================================================ -->
+        <include
+            android:id="@+id/playerStyleThreeInclude"
+            layout="@layout/layout_player_style3"
             android:layout_width="0dp"
             android:layout_height="0dp"
             android:visibility="gone"
