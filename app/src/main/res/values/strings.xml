@@ -306,6 +306,49 @@
     <string name="library_groups_empty">Aún no hay elementos en esta categoría.</string>
     <string name="library_group_songs_fmt">%1$d canciones</string>
 
+    <!-- Biblioteca Category Landing & Sub-Views -->
+    <string name="library_landing_subtitle">Tu música organizada por categorías</string>
+    <string name="library_cat_downloads">Descargas</string>
+    <string name="library_cat_local">Local</string>
+    <string name="library_cat_favorites">Me gusta</string>
+    <string name="library_cat_playlists">Playlists</string>
+    <string name="library_cat_recents">Recientes</string>
+    <string name="library_cat_albums">Álbumes</string>
+
+    <string name="library_count_songs_one">1 canción</string>
+    <string name="library_count_songs_many">%1$d canciones</string>
+    <string name="library_count_local_one">1 archivo</string>
+    <string name="library_count_local_many">%1$d archivos</string>
+    <string name="library_count_playlists_one">1 lista</string>
+    <string name="library_count_playlists_many">%1$d listas</string>
+    <string name="library_count_albums_one">1 álbum</string>
+    <string name="library_count_albums_many">%1$d álbumes</string>
+    <string name="library_count_empty">Sin elementos</string>
+
+    <string name="library_empty_downloads_title">Sin descargas todavía</string>
+    <string name="library_empty_downloads_desc">Descarga canciones desde Explorar o el reproductor para escucharlas sin conexión.</string>
+    <string name="library_empty_downloads_cta">Explorar música</string>
+
+    <string name="library_empty_local_title">Sin archivos locales</string>
+    <string name="library_empty_local_desc">Escanea tu dispositivo para detectar la música guardada en almacenamiento local.</string>
+
+    <string name="library_empty_favorites_title">Tu lista de Me gusta está vacía</string>
+    <string name="library_empty_favorites_desc">Toca el ícono de estrella en cualquier canción para guardarla aquí.</string>
+
+    <string name="library_empty_playlists_title">Aún no tienes playlists</string>
+    <string name="library_empty_playlists_desc">Crea una playlist para agrupar tus canciones favoritas a tu manera.</string>
+    <string name="library_empty_playlists_cta">Crear playlist</string>
+
+    <string name="library_empty_recents_title">Sin reproducciones recientes</string>
+    <string name="library_empty_recents_desc">Cuando escuches una canción, aparecerá automáticamente en tu historial reciente.</string>
+    <string name="library_empty_recents_cta">Ir a Inicio</string>
+
+    <string name="library_empty_albums_title">Sin álbumes disponibles</string>
+    <string name="library_empty_albums_desc">Escanea archivos locales o guarda canciones en tu biblioteca para ver tus álbumes agrupados.</string>
+
+    <string name="library_cd_scan_local">Escanear archivos locales</string>
+    <string name="library_cd_open_category_fmt">Abrir categoría %1$s</string>
+
     <!-- Búsqueda Sub-screen -->
     <string name="search_screen_title">Búsqueda</string>
     <string name="search_short_hint">Buscar...</string>

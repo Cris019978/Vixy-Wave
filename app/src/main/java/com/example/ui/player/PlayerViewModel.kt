@@ -1458,6 +1458,62 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun playTracksFromCollection(
+        tracks: List<Track>,
+        startIndex: Int = 0,
+        shuffle: Boolean = false
+    ) {
+        if (tracks.isEmpty()) return
+        val queueOrder = if (shuffle) tracks.shuffled() else tracks
+        val targetIndex = if (shuffle) 0 else startIndex.coerceIn(0, queueOrder.lastIndex)
+        val targetTrack = queueOrder[targetIndex]
+
+        if (shuffle && !playbackController.state.value.shuffleEnabled) {
+            playbackController.toggleShuffle()
+        }
+
+        if (!targetTrack.isLazyResolvable() || targetTrack.isCachedOffline) {
+            playbackController.setQueueAndPlay(
+                tracks = queueOrder,
+                startIndex = targetIndex,
+                startPositionMs = 0L,
+                autoPlay = true
+            )
+            if (lastRecordedPlayTrackId == targetTrack.id) {
+                lastRecordedPlayTrackId = null
+            }
+            return
+        }
+
+        resolveJob?.cancel()
+        resolveJob = viewModelScope.launch {
+            isResolvingStream.value = true
+            try {
+                val prepared = trackRepository.prepareTrackForPlayback(targetTrack)
+                prepared.onSuccess { readyTrack ->
+                    val updatedQueue = queueOrder.toMutableList()
+                    updatedQueue[targetIndex] = readyTrack
+                    trackRepository.saveRemoteTracksToLibrary(updatedQueue)
+                    playbackController.setQueueAndPlay(
+                        tracks = updatedQueue,
+                        startIndex = targetIndex,
+                        startPositionMs = 0L,
+                        autoPlay = true
+                    )
+                    if (lastRecordedPlayTrackId == readyTrack.id) {
+                        lastRecordedPlayTrackId = null
+                    }
+                }.onFailure { err ->
+                    _events.tryEmit(err.localizedMessage ?: "No se pudo reproducir la pista.")
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } finally {
+                isResolvingStream.value = false
+            }
+        }
+    }
+
     fun togglePlayPause() {
         val state = uiState.value
         if (playbackController.currentQueueCount() == 0 && state.allTracks.isNotEmpty()) {

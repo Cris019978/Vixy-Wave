@@ -857,190 +857,378 @@
             </androidx.core.widget.NestedScrollView>
 
             <!-- ==================================================== -->
-            <!-- TAB 2: BIBLIOTECA (Canciones / Álbumes / Artistas)   -->
+            <!-- TAB 2: BIBLIOTECA (Portada por Categorías + Detalle) -->
             <!-- ==================================================== -->
-            <LinearLayout
+            <FrameLayout
                 android:id="@+id/libraryViewContainer"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
-                android:orientation="vertical"
-                android:paddingHorizontal="20dp"
-                android:paddingTop="14dp"
                 android:visibility="gone">
 
-                <!-- Header: Biblioteca + + Search -->
+                <!-- 2A. Portada de Biblioteca (6 categorías independientes) -->
                 <LinearLayout
+                    android:id="@+id/libraryLandingPanel"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:layout_height="match_parent"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="20dp"
+                    android:paddingTop="14dp">
 
-                    <TextView
-                        android:id="@+id/tvLibraryTitle"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:fontFamily="@font/space_grotesk"
-                        android:text="@string/nav_library_tab"
-                        android:textColor="@color/vixy_text_primary"
-                        android:textSize="27sp"
-                        android:textStyle="bold" />
-
-                    <ImageButton
-                        android:id="@+id/btnLibraryCreatePlaylist"
-                        android:layout_width="48dp"
-                        android:layout_height="48dp"
-                        android:background="?attr/selectableItemBackgroundBorderless"
-                        android:contentDescription="@string/cd_library_create_playlist"
-                        android:padding="12dp"
-                        android:scaleType="centerInside"
-                        android:src="@drawable/ic_plus"
-                        app:tint="@color/vixy_text_primary" />
-
-                    <ImageButton
-                        android:id="@+id/btnLibrarySearchShortcut"
-                        android:layout_width="48dp"
-                        android:layout_height="48dp"
-                        android:background="?attr/selectableItemBackgroundBorderless"
-                        android:contentDescription="@string/cd_library_search"
-                        android:padding="12dp"
-                        android:scaleType="centerInside"
-                        android:src="@drawable/ic_search"
-                        app:tint="@color/vixy_text_primary" />
-                </LinearLayout>
-
-                <!-- 3 Filter Pills: Canciones / Álbumes / Artistas -->
-                <HorizontalScrollView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:scrollbars="none">
-
-                    <com.google.android.material.chip.ChipGroup
-                        android:id="@+id/chipGroupLibraryFilter"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        app:chipSpacingHorizontal="10dp"
-                        app:selectionRequired="true"
-                        app:singleLine="true"
-                        app:singleSelection="true">
-
-                        <com.google.android.material.chip.Chip
-                            android:id="@+id/chipLibSongs"
-                            style="@style/Widget.Vixy.SoftFilterChip"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:checked="true"
-                            android:text="@string/library_pill_songs" />
-
-                        <com.google.android.material.chip.Chip
-                            android:id="@+id/chipLibAlbums"
-                            style="@style/Widget.Vixy.SoftFilterChip"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="@string/library_pill_albums" />
-
-                        <com.google.android.material.chip.Chip
-                            android:id="@+id/chipLibArtists"
-                            style="@style/Widget.Vixy.SoftFilterChip"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="@string/library_pill_artists" />
-                    </com.google.android.material.chip.ChipGroup>
-                </HorizontalScrollView>
-
-                <!-- LOCAL AUDIO PERMISSION BANNER (Strictly inside Biblioteca) -->
-                <LinearLayout
-                    android:id="@+id/libraryPermissionBanner"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:background="@drawable/bg_wireframe_card"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingHorizontal="16dp"
-                    android:paddingVertical="10dp"
-                    android:visibility="gone">
-
-                    <TextView
-                        android:id="@+id/tvLibPermMessage"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="@string/permission_audio_rationale"
-                        android:textColor="@color/vixy_text_secondary"
-                        android:textSize="12sp" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnLibraryGrantAudioPermission"
-                        style="@style/Widget.Material3.Button.TextButton"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:fontFamily="@font/jetbrains_mono"
-                        android:minHeight="48dp"
-                        android:text="@string/permission_grant"
-                        android:textColor="@color/veyra_accent_signal_red"
-                        android:textSize="11sp" />
-                </LinearLayout>
-
-                <FrameLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="0dp"
-                    android:layout_marginTop="10dp"
-                    android:layout_weight="1">
-
-                    <androidx.recyclerview.widget.RecyclerView
-                        android:id="@+id/rvLibraryTracks"
-                        android:layout_width="match_parent"
-                        android:layout_height="match_parent"
-                        android:clipToPadding="false"
-                        android:paddingBottom="18dp"
-                        tools:listitem="@layout/item_queue_track" />
-
-                    <androidx.recyclerview.widget.RecyclerView
-                        android:id="@+id/rvLibraryGroups"
-                        android:layout_width="match_parent"
-                        android:layout_height="match_parent"
-                        android:clipToPadding="false"
-                        android:paddingBottom="18dp"
-                        android:visibility="gone"
-                        tools:listitem="@layout/item_library_group" />
-
+                    <!-- Header: Biblioteca + + Search -->
                     <LinearLayout
-                        android:id="@+id/libraryEmptyContainer"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="14dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:id="@+id/tvLibraryTitle"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:fontFamily="@font/space_grotesk"
+                                android:text="@string/nav_library_tab"
+                                android:textColor="@color/vixy_text_primary"
+                                android:textSize="27sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvLibrarySubtitle"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:fontFamily="@font/space_grotesk"
+                                android:text="@string/library_landing_subtitle"
+                                android:textColor="@color/vixy_text_secondary"
+                                android:textSize="13sp" />
+                        </LinearLayout>
+
+                        <ImageButton
+                            android:id="@+id/btnLibraryCreatePlaylist"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            android:background="?attr/selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/cd_library_create_playlist"
+                            android:padding="12dp"
+                            android:scaleType="centerInside"
+                            android:src="@drawable/ic_plus"
+                            app:tint="@color/vixy_text_primary" />
+
+                        <ImageButton
+                            android:id="@+id/btnLibrarySearchShortcut"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            android:background="?attr/selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/cd_library_search"
+                            android:padding="12dp"
+                            android:scaleType="centerInside"
+                            android:src="@drawable/ic_search"
+                            app:tint="@color/vixy_text_primary" />
+                    </LinearLayout>
+
+                    <!-- LOCAL AUDIO PERMISSION BANNER (Strictly inside Biblioteca) -->
+                    <LinearLayout
+                        android:id="@+id/libraryPermissionBanner"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
                         android:background="@drawable/bg_wireframe_card"
-                        android:orientation="vertical"
-                        android:padding="18dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingHorizontal="16dp"
+                        android:paddingVertical="10dp"
                         android:visibility="gone">
 
                         <TextView
-                            android:id="@+id/tvLibraryEmpty"
-                            android:layout_width="match_parent"
+                            android:id="@+id/tvLibPermMessage"
+                            android:layout_width="0dp"
                             android:layout_height="wrap_content"
-                            android:lineSpacingExtra="3dp"
-                            android:text="@string/library_empty"
+                            android:layout_weight="1"
+                            android:text="@string/permission_audio_rationale"
                             android:textColor="@color/vixy_text_secondary"
-                            android:textSize="13sp" />
+                            android:textSize="12sp" />
 
                         <com.google.android.material.button.MaterialButton
-                            android:id="@+id/btnLibraryScanLocal"
-                            style="@style/Widget.Material3.Button.OutlinedButton"
-                            android:layout_width="match_parent"
+                            android:id="@+id/btnLibraryGrantAudioPermission"
+                            style="@style/Widget.Material3.Button.TextButton"
+                            android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="12dp"
                             android:fontFamily="@font/jetbrains_mono"
                             android:minHeight="48dp"
-                            android:text="@string/action_scan_local_button"
-                            android:textColor="@color/vixy_text_primary"
-                            android:textSize="11sp"
-                            app:cornerRadius="24dp"
-                            app:strokeColor="@color/vixy_soft_border" />
+                            android:text="@string/permission_grant"
+                            android:textColor="@color/veyra_accent_signal_red"
+                            android:textSize="11sp" />
                     </LinearLayout>
-                </FrameLayout>
-            </LinearLayout>
+
+                    <androidx.recyclerview.widget.RecyclerView
+                        android:id="@+id/rvLibraryCategories"
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_marginHorizontal="-5dp"
+                        android:layout_marginTop="14dp"
+                        android:layout_weight="1"
+                        android:clipToPadding="false"
+                        android:paddingBottom="18dp"
+                        tools:listitem="@layout/item_library_category_card" />
+                </LinearLayout>
+
+                <!-- 2B. Detalle de Categoría Seleccionada -->
+                <LinearLayout
+                    android:id="@+id/libraryCategoryPanel"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="20dp"
+                    android:paddingTop="14dp"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <ImageButton
+                            android:id="@+id/btnLibraryCategoryBack"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            android:layout_marginStart="-10dp"
+                            android:background="?attr/selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/action_back"
+                            android:padding="12dp"
+                            android:scaleType="centerInside"
+                            android:src="@drawable/ic_back"
+                            app:tint="@color/vixy_text_primary" />
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="4dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:id="@+id/tvLibraryCategoryTitle"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:ellipsize="end"
+                                android:fontFamily="@font/space_grotesk"
+                                android:maxLines="1"
+                                android:textColor="@color/vixy_text_primary"
+                                android:textSize="22sp"
+                                android:textStyle="bold"
+                                tools:text="Descargas" />
+
+                            <TextView
+                                android:id="@+id/tvLibraryCategorySubtitle"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="1dp"
+                                android:ellipsize="end"
+                                android:fontFamily="@font/space_grotesk"
+                                android:maxLines="1"
+                                android:textColor="@color/vixy_text_secondary"
+                                android:textSize="12.5sp"
+                                tools:text="14 canciones" />
+                        </LinearLayout>
+
+                        <ImageButton
+                            android:id="@+id/btnLibraryCategoryExtraAction"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            android:background="?attr/selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/cd_library_create_playlist"
+                            android:padding="12dp"
+                            android:scaleType="centerInside"
+                            android:src="@drawable/ic_plus"
+                            android:visibility="gone"
+                            app:tint="@color/vixy_text_primary" />
+                    </LinearLayout>
+
+                    <!-- Reproducir / Aleatorio Pills (for track categories) -->
+                    <LinearLayout
+                        android:id="@+id/libraryCategoryActionsRow"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp"
+                        android:orientation="horizontal"
+                        android:visibility="gone">
+
+                        <LinearLayout
+                            android:id="@+id/btnLibraryCategoryPlayAll"
+                            android:layout_width="0dp"
+                            android:layout_height="48dp"
+                            android:layout_marginEnd="8dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_alabaster_pill"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:foreground="?attr/selectableItemBackground"
+                            android:gravity="center"
+                            android:orientation="horizontal"
+                            android:paddingHorizontal="14dp">
+
+                            <ImageView
+                                android:id="@+id/ivLibraryPlayAllIcon"
+                                android:layout_width="17dp"
+                                android:layout_height="17dp"
+                                android:importantForAccessibility="no"
+                                android:src="@drawable/ic_play"
+                                app:tint="@color/vixy_pure_black" />
+
+                            <TextView
+                                android:id="@+id/tvLibraryPlayAllLabel"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:fontFamily="@font/space_grotesk"
+                                android:text="@string/artist_profile_play"
+                                android:textColor="@color/vixy_pure_black"
+                                android:textSize="14sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/btnLibraryCategoryShuffleAll"
+                            android:layout_width="0dp"
+                            android:layout_height="48dp"
+                            android:layout_marginStart="8dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_wireframe_card"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:foreground="?attr/selectableItemBackground"
+                            android:gravity="center"
+                            android:orientation="horizontal"
+                            android:paddingHorizontal="14dp">
+
+                            <ImageView
+                                android:id="@+id/ivLibraryShuffleAllIcon"
+                                android:layout_width="17dp"
+                                android:layout_height="17dp"
+                                android:importantForAccessibility="no"
+                                android:src="@drawable/ic_shuffle"
+                                app:tint="@color/vixy_text_primary" />
+
+                            <TextView
+                                android:id="@+id/tvLibraryShuffleAllLabel"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="8dp"
+                                android:fontFamily="@font/space_grotesk"
+                                android:text="@string/artist_profile_shuffle"
+                                android:textColor="@color/vixy_text_primary"
+                                android:textSize="14sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <FrameLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="0dp"
+                        android:layout_marginTop="12dp"
+                        android:layout_weight="1">
+
+                        <androidx.recyclerview.widget.RecyclerView
+                            android:id="@+id/rvLibraryTracks"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:clipToPadding="false"
+                            android:paddingBottom="18dp"
+                            tools:listitem="@layout/item_queue_track" />
+
+                        <androidx.recyclerview.widget.RecyclerView
+                            android:id="@+id/rvLibraryGroups"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:clipToPadding="false"
+                            android:paddingBottom="18dp"
+                            android:visibility="gone"
+                            tools:listitem="@layout/item_library_group" />
+
+                        <androidx.recyclerview.widget.RecyclerView
+                            android:id="@+id/rvLibraryPlaylists"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:clipToPadding="false"
+                            android:paddingBottom="18dp"
+                            android:visibility="gone"
+                            tools:listitem="@layout/item_playlist_list_row" />
+
+                        <LinearLayout
+                            android:id="@+id/libraryEmptyContainer"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="14dp"
+                            android:background="@drawable/bg_wireframe_card"
+                            android:gravity="center_horizontal"
+                            android:orientation="vertical"
+                            android:padding="24dp"
+                            android:visibility="gone">
+
+                            <FrameLayout
+                                android:id="@+id/libraryEmptyIconBadge"
+                                android:layout_width="56dp"
+                                android:layout_height="56dp"
+                                android:background="@drawable/bg_soft_icon_circle">
+
+                                <ImageView
+                                    android:id="@+id/ivLibraryEmptyIcon"
+                                    android:layout_width="26dp"
+                                    android:layout_height="26dp"
+                                    android:layout_gravity="center"
+                                    android:importantForAccessibility="no"
+                                    android:src="@drawable/ic_music_note"
+                                    app:tint="@color/vixy_text_primary" />
+                            </FrameLayout>
+
+                            <TextView
+                                android:id="@+id/tvLibraryEmptyTitle"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="14dp"
+                                android:fontFamily="@font/space_grotesk"
+                                android:gravity="center"
+                                android:text="@string/library_empty_local_title"
+                                android:textColor="@color/vixy_text_primary"
+                                android:textSize="16.5sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvLibraryEmpty"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="6dp"
+                                android:fontFamily="@font/space_grotesk"
+                                android:gravity="center"
+                                android:lineSpacingExtra="3dp"
+                                android:text="@string/library_empty"
+                                android:textColor="@color/vixy_text_secondary"
+                                android:textSize="13sp" />
+
+                            <com.google.android.material.button.MaterialButton
+                                android:id="@+id/btnLibraryScanLocal"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="16dp"
+                                android:fontFamily="@font/space_grotesk"
+                                android:minHeight="48dp"
+                                android:paddingHorizontal="20dp"
+                                android:text="@string/action_scan_local_button"
+                                android:textColor="@color/vixy_text_primary"
+                                android:textSize="13sp"
+                                app:cornerRadius="24dp"
+                                app:strokeColor="@color/vixy_soft_border" />
+                        </LinearLayout>
+                    </FrameLayout>
+                </LinearLayout>
+            </FrameLayout>
 
             <!-- ==================================================== -->
             <!-- TAB 3: AJUSTES (Wireframe Clean List + Account Card) -->

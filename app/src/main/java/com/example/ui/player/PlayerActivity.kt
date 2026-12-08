@@ -33,6 +33,7 @@ import androidx.annotation.ColorInt
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.PopupMenu
 import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.core.graphics.ColorUtils
 import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -42,6 +43,7 @@ import androidx.core.view.updatePadding
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import coil.imageLoader
 import coil.load
@@ -130,8 +132,10 @@ class PlayerActivity : AppCompatActivity() {
 
     private lateinit var mostPlayedAdapter: MostPlayedAdapter
     private lateinit var recommendationsAdapter: RecommendedPlaylistsAdapter
+    private lateinit var libraryCategoriesAdapter: LibraryCategoriesAdapter
     private lateinit var libraryAdapter: QueueAdapter
     private lateinit var libraryGroupsAdapter: LibraryGroupsAdapter
+    private lateinit var libraryPlaylistsAdapter: PlaylistListRowsAdapter
     private lateinit var inlineSearchAdapter: SearchResultsAdapter
     private lateinit var recentSearchesAdapter: RecentSearchesAdapter
     private lateinit var playlistRowsAdapter: PlaylistListRowsAdapter
@@ -157,6 +161,8 @@ class PlayerActivity : AppCompatActivity() {
     private var activeSubScreen: WireframeSubScreen = WireframeSubScreen.NONE
     private var artistReturnSubScreen: WireframeSubScreen = WireframeSubScreen.NONE
     private var libraryFilterMode: LibraryFilterMode = LibraryFilterMode.SONGS
+    private var activeLibraryCategory: LibraryCategoryId? = null
+    private var activeLibraryCategoryTracks: List<Track> = emptyList()
     private var isLyricsVisible: Boolean = false
     private var lastLyricsTrackId: String? = null
     private var isSyncingSettingsUi = false
@@ -173,7 +179,8 @@ class PlayerActivity : AppCompatActivity() {
     private val blurTransformation = SoftBlurTransformation()
 
     private var cachedLibAllTracks: List<Track>? = null
-    private var cachedLibFilter: LibraryFilterMode? = null
+    private var cachedLibUserPlaylists: List<UserPlaylist>? = null
+    private var cachedLibActiveCategory: LibraryCategoryId? = null
     private var lastRecentAllTracks: List<Track>? = null
     private var lastRecentMostPlayed: List<Track>? = null
     private var lastPlaylistSeedTracks: List<Track>? = null
@@ -204,6 +211,7 @@ class PlayerActivity : AppCompatActivity() {
                 state.isPlayerExpanded -> viewModel.collapsePlayer()
                 viewModel.collectionDetail.value != null -> viewModel.closeCollectionDetail()
                 activeSubScreen != WireframeSubScreen.NONE -> closeSubScreen()
+                currentHomeTab == 2 && activeLibraryCategory != null -> closeLibraryCategory()
                 currentHomeTab != 0 -> selectHomeTab(0)
             }
         }
@@ -362,8 +370,24 @@ class PlayerActivity : AppCompatActivity() {
             LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         homeUi.rvRecommendations.adapter = recommendationsAdapter
 
-        // Biblioteca -> Songs & Groups (Albums / Artists)
+        // Biblioteca -> Portada de Categorías (6 independientes) + Detalle
+        libraryCategoriesAdapter = LibraryCategoriesAdapter { categoryItem ->
+            openLibraryCategory(categoryItem.id)
+        }
+        val libSpanCount = if (resources.configuration.screenWidthDp >= 600) 3 else 2
+        homeUi.rvLibraryCategories.layoutManager = GridLayoutManager(this, libSpanCount)
+        homeUi.rvLibraryCategories.adapter = libraryCategoriesAdapter
+
         libraryAdapter = QueueAdapter(playHomeTrack)
+        libraryAdapter.setOnPositionClickedListener { _, track ->
+            val categoryTracks = activeLibraryCategoryTracks
+            val idx = categoryTracks.indexOfFirst { it.id == track.id }
+            if (idx >= 0) {
+                viewModel.playTracksFromCollection(categoryTracks, startIndex = idx, shuffle = false)
+            } else {
+                playHomeTrack(track)
+            }
+        }
         libraryAdapter.setOnMoreClickedListener { anchor, track ->
             showLibraryTrackPopupMenu(anchor, track)
         }
@@ -372,23 +396,28 @@ class PlayerActivity : AppCompatActivity() {
         homeUi.rvLibraryTracks.adapter = libraryAdapter
 
         libraryGroupsAdapter = LibraryGroupsAdapter { group ->
-            if (libraryFilterMode == LibraryFilterMode.ARTISTS) {
-                openArtistProfileScreen(
-                    artistName = group.title,
-                    browseId = null,
-                    artworkUri = group.artworkUri
-                )
-            } else {
-                viewModel.openSmartCollection(
-                    title = group.title,
-                    subtitle = group.subtitle,
-                    badge = "ÁLBUM",
-                    tracks = group.tracks
-                )
-            }
+            viewModel.openSmartCollection(
+                title = group.title,
+                subtitle = group.subtitle,
+                badge = "ÁLBUM",
+                tracks = group.tracks
+            )
         }
         homeUi.rvLibraryGroups.layoutManager = LinearLayoutManager(this)
         homeUi.rvLibraryGroups.adapter = libraryGroupsAdapter
+
+        libraryPlaylistsAdapter = PlaylistListRowsAdapter(
+            onRowClicked = { row ->
+                if (row is PlaylistRowUiItem.UserRow) {
+                    viewModel.openUserPlaylist(row.playlist)
+                }
+            },
+            onUserMoreClicked = { anchor, playlist ->
+                showUserPlaylistOptionsMenu(anchor, playlist.id, playlist.name)
+            }
+        )
+        homeUi.rvLibraryPlaylists.layoutManager = LinearLayoutManager(this)
+        homeUi.rvLibraryPlaylists.adapter = libraryPlaylistsAdapter
 
         // Sub-Screen: Búsqueda (Recent queries + Online/Fuzzy results)
         recentSearchesAdapter = RecentSearchesAdapter(
@@ -551,10 +580,8 @@ class PlayerActivity : AppCompatActivity() {
         homeUi.tvHomeSeeAllExplore.setOnClickListener { selectHomeTab(1) }
         homeUi.cardHomePlaylists.setOnClickListener { openSubScreen(WireframeSubScreen.PLAYLISTS) }
         homeUi.cardHomeAlbums.setOnClickListener {
-            libraryFilterMode = LibraryFilterMode.ALBUMS
-            homeUi.chipLibAlbums.isChecked = true
+            openLibraryCategory(LibraryCategoryId.ALBUMS, animate = false)
             selectHomeTab(2)
-            renderLibraryTab(viewModel.uiState.value, forceRefresh = true)
         }
         homeUi.tvHomeSeeAllRecent.setOnClickListener {
             val state = viewModel.uiState.value
@@ -615,20 +642,33 @@ class PlayerActivity : AppCompatActivity() {
 
         // Tab 2: Biblioteca actions
         homeUi.btnLibraryGrantAudioPermission.setOnClickListener { requestOrScanLocalAudio() }
-        homeUi.btnLibraryScanLocal.setOnClickListener { requestOrScanLocalAudio() }
         homeUi.btnLibraryCreatePlaylist.setOnClickListener {
             showCreateOrEditPlaylistSheet(existingPlaylistId = null)
         }
         homeUi.btnLibrarySearchShortcut.setOnClickListener {
             openSubScreen(WireframeSubScreen.SEARCH, focusSearch = true)
         }
-        homeUi.chipGroupLibraryFilter.setOnCheckedStateChangeListener { _, checkedIds ->
-            libraryFilterMode = when (checkedIds.firstOrNull()) {
-                R.id.chipLibAlbums -> LibraryFilterMode.ALBUMS
-                R.id.chipLibArtists -> LibraryFilterMode.ARTISTS
-                else -> LibraryFilterMode.SONGS
+        homeUi.btnLibraryCategoryBack.setOnClickListener { closeLibraryCategory() }
+        homeUi.btnLibraryCategoryPlayAll.setOnClickListener {
+            viewModel.playTracksFromCollection(activeLibraryCategoryTracks, startIndex = 0, shuffle = false)
+        }
+        homeUi.btnLibraryCategoryShuffleAll.setOnClickListener {
+            viewModel.playTracksFromCollection(activeLibraryCategoryTracks, startIndex = 0, shuffle = true)
+        }
+        homeUi.btnLibraryCategoryExtraAction.setOnClickListener {
+            when (activeLibraryCategory) {
+                LibraryCategoryId.PLAYLISTS -> showCreateOrEditPlaylistSheet(existingPlaylistId = null)
+                LibraryCategoryId.LOCAL -> requestOrScanLocalAudio()
+                else -> Unit
             }
-            renderLibraryTab(viewModel.uiState.value, forceRefresh = true)
+        }
+        homeUi.btnLibraryScanLocal.setOnClickListener {
+            when (activeLibraryCategory) {
+                LibraryCategoryId.PLAYLISTS -> showCreateOrEditPlaylistSheet(existingPlaylistId = null)
+                LibraryCategoryId.DOWNLOADS -> selectHomeTab(1)
+                LibraryCategoryId.RECENTS -> selectHomeTab(0)
+                else -> requestOrScanLocalAudio()
+            }
         }
 
         // Tab 3: Ajustes actions
@@ -1056,6 +1096,14 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun selectHomeTab(index: Int, animate: Boolean = true) {
         val clamped = index.coerceIn(0, 3)
+        if (clamped == 2 &&
+            currentHomeTab == 2 &&
+            activeSubScreen == WireframeSubScreen.NONE &&
+            activeLibraryCategory != null
+        ) {
+            closeLibraryCategory()
+            return
+        }
         currentHomeTab = clamped
         if (activeSubScreen == WireframeSubScreen.ARTIST_PROFILE) {
             viewModel.closeArtistProfile()
@@ -1069,7 +1117,13 @@ class PlayerActivity : AppCompatActivity() {
         syncMiniPlayerAndDockVisibility(viewModel.uiState.value)
         updateBackCallbackState()
 
-        if (clamped == 3) {
+        if (clamped == 2) {
+            renderLibraryTab(
+                state = viewModel.uiState.value,
+                playlists = viewModel.userPlaylists.value,
+                forceRefresh = true
+            )
+        } else if (clamped == 3) {
             updateCacheUsageLabel()
         }
     }
@@ -1290,7 +1344,9 @@ class PlayerActivity : AppCompatActivity() {
                 }
                 launch {
                     viewModel.userPlaylists.collect { playlists ->
-                        rebuildPlaylistRows(viewModel.uiState.value.allTracks, playlists)
+                        val uiState = viewModel.uiState.value
+                        rebuildPlaylistRows(uiState.allTracks, playlists)
+                        renderLibraryTab(uiState, playlists, forceRefresh = true)
                     }
                 }
                 launch {
@@ -1435,6 +1491,7 @@ class PlayerActivity : AppCompatActivity() {
             state.isPlayerExpanded ||
             viewModel.collectionDetail.value != null ||
             activeSubScreen != WireframeSubScreen.NONE ||
+            (currentHomeTab == 2 && activeLibraryCategory != null) ||
             currentHomeTab != 0
     }
 
@@ -1457,7 +1514,7 @@ class PlayerActivity : AppCompatActivity() {
         applyArtworkDisplayStyle(state.theme.artworkStyle)
         applyPlayerVisualStyle(state.theme.playerStyle)
         applyDynamicBackgroundSetting(state.theme.dynamicBackground, palette)
-        renderLibraryTab(state)
+        renderLibraryTab(state, viewModel.userPlaylists.value)
 
         applyPlayerExpansionState(state.isPlayerExpanded, reduceAnimations = state.theme.reduceAnimations)
         syncMiniPlayerAndDockVisibility(state)
@@ -1783,6 +1840,7 @@ class PlayerActivity : AppCompatActivity() {
             homeUi.cardExploreTrending,
             homeUi.recStatusContainer,
             homeUi.libraryPermissionBanner,
+            homeUi.btnLibraryCategoryShuffleAll,
             homeUi.libraryEmptyContainer,
             homeUi.cardSettingsAccount,
             homeUi.cardSettingsSound,
@@ -1793,6 +1851,29 @@ class PlayerActivity : AppCompatActivity() {
             notificationsUi.tvNotificationsEmpty
         )
         card18.forEach { it.background = makeRoundedRectDrawable(palette.elevatedSurface, palette.hairline, 18f) }
+        homeUi.btnLibraryCategoryPlayAll.background = makeRoundedRectDrawable(
+            fillColor = palette.textPrimary,
+            strokeColor = palette.textPrimary,
+            radiusDp = 24f
+        )
+        homeUi.ivLibraryPlayAllIcon.imageTintList = ColorStateList.valueOf(palette.background)
+        homeUi.tvLibraryPlayAllLabel.setTextColor(palette.background)
+        homeUi.btnLibraryCategoryShuffleAll.background = makeRoundedRectDrawable(
+            fillColor = palette.elevatedSurface,
+            strokeColor = palette.hairline,
+            radiusDp = 24f
+        )
+        homeUi.libraryEmptyIconBadge.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 16f * resources.displayMetrics.density
+            setColor(
+                ColorUtils.setAlphaComponent(
+                    palette.accent,
+                    if (palette.isLightTheme) 26 else 36
+                )
+            )
+        }
+        homeUi.ivLibraryEmptyIcon.imageTintList = ColorStateList.valueOf(palette.accent)
         homeUi.dividerSettingsSound.setBackgroundColor(palette.hairline)
         homeUi.switchSoundLoudness.setAdaptiveSurface(palette.isLightTheme, palette.accent)
         homeUi.switchSoundBassBoost.setAdaptiveSurface(palette.isLightTheme, palette.accent)
@@ -1826,6 +1907,9 @@ class PlayerActivity : AppCompatActivity() {
             homeUi.tvTrendingTitle,
             homeUi.tvExploreLiveMixesHeader,
             homeUi.tvLibraryTitle,
+            homeUi.tvLibraryCategoryTitle,
+            homeUi.tvLibraryShuffleAllLabel,
+            homeUi.tvLibraryEmptyTitle,
             homeUi.tvSettingsHeaderTitle,
             homeUi.tvSettingsUserName,
             homeUi.tvRowAccount,
@@ -1874,6 +1958,8 @@ class PlayerActivity : AppCompatActivity() {
             homeUi.tvTop50Brand,
             homeUi.tvTrendingBrand,
             homeUi.tvRecStatusMessage,
+            homeUi.tvLibrarySubtitle,
+            homeUi.tvLibraryCategorySubtitle,
             homeUi.tvLibPermMessage,
             homeUi.tvLibraryEmpty,
             homeUi.tvSettingsUserEmail,
@@ -1910,6 +1996,9 @@ class PlayerActivity : AppCompatActivity() {
             homeUi.ivTrendingIcon,
             homeUi.btnLibraryCreatePlaylist,
             homeUi.btnLibrarySearchShortcut,
+            homeUi.btnLibraryCategoryBack,
+            homeUi.btnLibraryCategoryExtraAction,
+            homeUi.ivLibraryShuffleAllIcon,
             homeUi.ivSettingsHeaderIcon,
             homeUi.ivSettingsAvatar,
             homeUi.ivRowAccount,
@@ -1964,9 +2053,6 @@ class PlayerActivity : AppCompatActivity() {
         val chipStrokeStateList = ColorStateList.valueOf(palette.hairline)
         val strokePx = max(1f, 1f * resources.displayMetrics.density)
         listOf<Chip>(
-            homeUi.chipLibSongs,
-            homeUi.chipLibAlbums,
-            homeUi.chipLibArtists,
             searchUi.chipSearchAll,
             searchUi.chipSearchSongs,
             searchUi.chipSearchAlbums,
@@ -2045,8 +2131,10 @@ class PlayerActivity : AppCompatActivity() {
         mostPlayedAdapter.updateThemeColors(palette)
         recommendationsAdapter.setAccentColor(palette.accent)
         recommendationsAdapter.updateThemeColors(palette)
+        libraryCategoriesAdapter.updateThemeColors(palette)
         libraryAdapter.updateThemeColors(palette)
         libraryGroupsAdapter.updateThemeColors(palette)
+        libraryPlaylistsAdapter.updateThemeColors(palette)
         inlineSearchAdapter.updateThemeColors(palette)
         recentSearchesAdapter.updateThemeColors(palette)
         playlistRowsAdapter.updateThemeColors(palette)
@@ -2470,84 +2558,323 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun renderLibraryTab(state: PlayerUiState, forceRefresh: Boolean = false) {
+    private fun openLibraryCategory(category: LibraryCategoryId, animate: Boolean = true) {
+        if (activeLibraryCategory == category &&
+            homeUi.libraryCategoryPanel.visibility == View.VISIBLE
+        ) {
+            return
+        }
+        activeLibraryCategory = category
+        updateBackCallbackState()
+        renderLibraryTab(
+            state = viewModel.uiState.value,
+            playlists = viewModel.userPlaylists.value,
+            forceRefresh = true
+        )
+        val reduceAnim = viewModel.uiState.value.theme.reduceAnimations
+        syncLibraryPanelVisibility(
+            showDetail = true,
+            animate = animate && !reduceAnim
+        )
+    }
+
+    private fun closeLibraryCategory(animate: Boolean = true) {
+        if (activeLibraryCategory == null) return
+        activeLibraryCategory = null
+        activeLibraryCategoryTracks = emptyList()
+        updateBackCallbackState()
+        renderLibraryTab(
+            state = viewModel.uiState.value,
+            playlists = viewModel.userPlaylists.value,
+            forceRefresh = true
+        )
+        val reduceAnim = viewModel.uiState.value.theme.reduceAnimations
+        syncLibraryPanelVisibility(
+            showDetail = false,
+            animate = animate && !reduceAnim
+        )
+    }
+
+    private fun syncLibraryPanelVisibility(showDetail: Boolean, animate: Boolean) {
+        val showView = if (showDetail) homeUi.libraryCategoryPanel else homeUi.libraryLandingPanel
+        val hideView = if (showDetail) homeUi.libraryLandingPanel else homeUi.libraryCategoryPanel
+        showView.animate().cancel()
+        hideView.animate().cancel()
+
+        hideView.visibility = View.GONE
+        hideView.alpha = 1f
+        hideView.translationX = 0f
+
+        if (showView.visibility != View.VISIBLE) {
+            showView.visibility = View.VISIBLE
+            if (animate) {
+                val shiftPx = (if (showDetail) 18f else -14f) * resources.displayMetrics.density
+                showView.alpha = 0f
+                showView.translationX = shiftPx
+                showView.animate()
+                    .alpha(1f)
+                    .translationX(0f)
+                    .setDuration(200L)
+                    .setInterpolator(fluidMotionInterpolator)
+                    .start()
+            } else {
+                showView.alpha = 1f
+                showView.translationX = 0f
+            }
+        }
+    }
+
+    private fun renderLibraryTab(
+        state: PlayerUiState,
+        playlists: List<UserPlaylist> = viewModel.userPlaylists.value,
+        forceRefresh: Boolean = false
+    ) {
         val palette = VeyraThemeResolver.resolve(this, state.theme)
         libraryAdapter.updateSelection(state.currentTrack?.id, palette.accent)
 
         val tracksChanged = cachedLibAllTracks !== state.allTracks
-        val filterChanged = cachedLibFilter != libraryFilterMode
-        if (!tracksChanged && !filterChanged && !forceRefresh) return
+        val playlistsChanged = cachedLibUserPlaylists !== playlists
+        val categoryChanged = cachedLibActiveCategory != activeLibraryCategory
+        if (!tracksChanged && !playlistsChanged && !categoryChanged && !forceRefresh) return
 
         cachedLibAllTracks = state.allTracks
-        cachedLibFilter = libraryFilterMode
+        cachedLibUserPlaylists = playlists
+        cachedLibActiveCategory = activeLibraryCategory
 
-        when (libraryFilterMode) {
-            LibraryFilterMode.SONGS -> {
-                val sorted = state.allTracks.reversed()
-                libraryAdapter.submitList(sorted)
+        val summaries = LibraryCatalog.buildCategorySummaries(
+            allTracks = state.allTracks,
+            userPlaylists = playlists,
+            unknownAlbumLabel = "Álbum desconocido"
+        )
+        val cardItems = summaries.map { summary ->
+            LibraryCategoryUiItem(
+                id = summary.id,
+                title = titleForLibraryCategory(summary.id),
+                countLabel = formatLibraryCategoryCount(summary.id, summary.count),
+                previewArtworkUri = summary.previewArtworkUri,
+                iconRes = iconForLibraryCategory(summary.id),
+                isEmpty = summary.isEmpty
+            )
+        }
+        libraryCategoriesAdapter.submitList(cardItems)
+
+        val selected = activeLibraryCategory
+        if (selected == null) {
+            activeLibraryCategoryTracks = emptyList()
+            if (homeUi.libraryLandingPanel.visibility != View.VISIBLE) {
+                syncLibraryPanelVisibility(showDetail = false, animate = false)
+            }
+            return
+        }
+
+        if (homeUi.libraryCategoryPanel.visibility != View.VISIBLE) {
+            syncLibraryPanelVisibility(showDetail = true, animate = false)
+        }
+
+        homeUi.tvLibraryCategoryTitle.text = titleForLibraryCategory(selected)
+
+        when (selected) {
+            LibraryCategoryId.DOWNLOADS,
+            LibraryCategoryId.LOCAL,
+            LibraryCategoryId.FAVORITES,
+            LibraryCategoryId.RECENTS -> {
+                val tracks = LibraryCatalog.tracksForCategory(selected, state.allTracks)
+                activeLibraryCategoryTracks = tracks
+                homeUi.tvLibraryCategorySubtitle.text = formatLibraryCategoryCount(selected, tracks.size)
+
+                val showScanIcon = selected == LibraryCategoryId.LOCAL
+                homeUi.btnLibraryCategoryExtraAction.visibility =
+                    if (showScanIcon) View.VISIBLE else View.GONE
+                if (showScanIcon) {
+                    homeUi.btnLibraryCategoryExtraAction.setImageResource(R.drawable.ic_folder_scan)
+                    homeUi.btnLibraryCategoryExtraAction.contentDescription =
+                        getString(R.string.library_cd_scan_local)
+                }
+
+                homeUi.libraryCategoryActionsRow.visibility =
+                    if (tracks.isNotEmpty()) View.VISIBLE else View.GONE
                 homeUi.rvLibraryGroups.visibility = View.GONE
-                if (sorted.isEmpty()) {
+                homeUi.rvLibraryPlaylists.visibility = View.GONE
+
+                libraryAdapter.submitList(tracks)
+                if (tracks.isEmpty()) {
                     homeUi.rvLibraryTracks.visibility = View.GONE
-                    homeUi.libraryEmptyContainer.visibility = View.VISIBLE
-                    homeUi.tvLibraryEmpty.text = getString(R.string.library_empty)
+                    renderLibraryEmptyState(selected, state.hasAudioPermission)
                 } else {
+                    homeUi.libraryEmptyContainer.visibility = View.GONE
                     homeUi.rvLibraryTracks.visibility = View.VISIBLE
-                    homeUi.libraryEmptyContainer.visibility = View.GONE
+                    if (categoryChanged) {
+                        homeUi.rvLibraryTracks.scrollToPosition(0)
+                    }
                 }
             }
-            LibraryFilterMode.ALBUMS -> {
-                val groups = state.allTracks
-                    .groupBy { it.album.ifBlank { "Álbum desconocido" } }
-                    .entries
-                    .sortedBy { it.key.lowercase() }
-                    .map { (album, tracks) ->
-                        val artistName = tracks.firstOrNull { it.artist.isNotBlank() }?.artist.orEmpty()
-                        LibraryGroupUiItem(
-                            key = "alb_$album",
-                            title = album,
-                            subtitle = listOfNotNull(
-                                artistName.takeIf { it.isNotBlank() },
-                                getString(R.string.library_group_songs_fmt, tracks.size)
-                            ).joinToString(" · "),
-                            artworkUri = tracks.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri,
-                            tracks = tracks
-                        )
-                    }
-                libraryGroupsAdapter.submitList(groups)
+            LibraryCategoryId.PLAYLISTS -> {
+                activeLibraryCategoryTracks = emptyList()
+                homeUi.tvLibraryCategorySubtitle.text =
+                    formatLibraryCategoryCount(selected, playlists.size)
+                homeUi.libraryCategoryActionsRow.visibility = View.GONE
+                homeUi.btnLibraryCategoryExtraAction.visibility = View.VISIBLE
+                homeUi.btnLibraryCategoryExtraAction.setImageResource(R.drawable.ic_plus)
+                homeUi.btnLibraryCategoryExtraAction.contentDescription =
+                    getString(R.string.cd_library_create_playlist)
+
                 homeUi.rvLibraryTracks.visibility = View.GONE
-                if (groups.isEmpty()) {
-                    homeUi.rvLibraryGroups.visibility = View.GONE
-                    homeUi.libraryEmptyContainer.visibility = View.VISIBLE
-                    homeUi.tvLibraryEmpty.text = getString(R.string.library_groups_empty)
+                homeUi.rvLibraryGroups.visibility = View.GONE
+
+                val rows = playlists.map { pl ->
+                    val min = (pl.tracks.sumOf { it.durationMs } / 60_000L).toInt()
+                    PlaylistRowUiItem.UserRow(
+                        playlist = pl,
+                        subtitle = getString(R.string.playlists_meta_fmt, pl.trackCount, min)
+                    )
+                }
+                libraryPlaylistsAdapter.submitList(rows)
+                if (rows.isEmpty()) {
+                    homeUi.rvLibraryPlaylists.visibility = View.GONE
+                    renderLibraryEmptyState(selected, state.hasAudioPermission)
                 } else {
-                    homeUi.rvLibraryGroups.visibility = View.VISIBLE
                     homeUi.libraryEmptyContainer.visibility = View.GONE
+                    homeUi.rvLibraryPlaylists.visibility = View.VISIBLE
+                    if (categoryChanged) {
+                        homeUi.rvLibraryPlaylists.scrollToPosition(0)
+                    }
                 }
             }
-            LibraryFilterMode.ARTISTS -> {
-                val groups = state.allTracks
-                    .groupBy { it.artist.ifBlank { "Artista desconocido" } }
-                    .entries
-                    .sortedBy { it.key.lowercase() }
-                    .map { (artist, tracks) ->
-                        LibraryGroupUiItem(
-                            key = "art_$artist",
-                            title = artist,
-                            subtitle = getString(R.string.library_group_songs_fmt, tracks.size),
-                            artworkUri = tracks.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri,
-                            tracks = tracks
-                        )
-                    }
-                libraryGroupsAdapter.submitList(groups)
+            LibraryCategoryId.ALBUMS -> {
+                activeLibraryCategoryTracks = emptyList()
+                val albumGroups = LibraryCatalog.albumGroups(
+                    allTracks = state.allTracks,
+                    unknownAlbumLabel = "Álbum desconocido"
+                )
+                homeUi.tvLibraryCategorySubtitle.text =
+                    formatLibraryCategoryCount(selected, albumGroups.size)
+                homeUi.libraryCategoryActionsRow.visibility = View.GONE
+                homeUi.btnLibraryCategoryExtraAction.visibility = View.GONE
                 homeUi.rvLibraryTracks.visibility = View.GONE
-                if (groups.isEmpty()) {
-                    homeUi.rvLibraryGroups.visibility = View.GONE
-                    homeUi.libraryEmptyContainer.visibility = View.VISIBLE
-                    homeUi.tvLibraryEmpty.text = getString(R.string.library_groups_empty)
-                } else {
-                    homeUi.rvLibraryGroups.visibility = View.VISIBLE
-                    homeUi.libraryEmptyContainer.visibility = View.GONE
+                homeUi.rvLibraryPlaylists.visibility = View.GONE
+
+                val uiGroups = albumGroups.map { album ->
+                    LibraryGroupUiItem(
+                        key = album.key,
+                        title = album.title,
+                        subtitle = listOfNotNull(
+                            album.artistName.takeIf { it.isNotBlank() },
+                            getString(R.string.library_group_songs_fmt, album.tracks.size)
+                        ).joinToString(" · "),
+                        artworkUri = album.artworkUri,
+                        tracks = album.tracks
+                    )
                 }
+                libraryGroupsAdapter.submitList(uiGroups)
+                if (uiGroups.isEmpty()) {
+                    homeUi.rvLibraryGroups.visibility = View.GONE
+                    renderLibraryEmptyState(selected, state.hasAudioPermission)
+                } else {
+                    homeUi.libraryEmptyContainer.visibility = View.GONE
+                    homeUi.rvLibraryGroups.visibility = View.VISIBLE
+                    if (categoryChanged) {
+                        homeUi.rvLibraryGroups.scrollToPosition(0)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun renderLibraryEmptyState(
+        category: LibraryCategoryId,
+        hasAudioPermission: Boolean
+    ) {
+        homeUi.libraryEmptyContainer.visibility = View.VISIBLE
+        homeUi.ivLibraryEmptyIcon.setImageResource(iconForLibraryCategory(category))
+        when (category) {
+            LibraryCategoryId.DOWNLOADS -> {
+                homeUi.tvLibraryEmptyTitle.text = getString(R.string.library_empty_downloads_title)
+                homeUi.tvLibraryEmpty.text = getString(R.string.library_empty_downloads_desc)
+                homeUi.btnLibraryScanLocal.visibility = View.VISIBLE
+                homeUi.btnLibraryScanLocal.text = getString(R.string.library_empty_downloads_cta)
+            }
+            LibraryCategoryId.LOCAL -> {
+                homeUi.tvLibraryEmptyTitle.text = getString(R.string.library_empty_local_title)
+                homeUi.tvLibraryEmpty.text = if (hasAudioPermission) {
+                    getString(R.string.library_empty_local_desc)
+                } else {
+                    getString(R.string.permission_audio_rationale)
+                }
+                homeUi.btnLibraryScanLocal.visibility = View.VISIBLE
+                homeUi.btnLibraryScanLocal.text = if (hasAudioPermission) {
+                    getString(R.string.action_scan_local_button)
+                } else {
+                    getString(R.string.permission_grant)
+                }
+            }
+            LibraryCategoryId.FAVORITES -> {
+                homeUi.tvLibraryEmptyTitle.text = getString(R.string.library_empty_favorites_title)
+                homeUi.tvLibraryEmpty.text = getString(R.string.library_empty_favorites_desc)
+                homeUi.btnLibraryScanLocal.visibility = View.GONE
+            }
+            LibraryCategoryId.PLAYLISTS -> {
+                homeUi.tvLibraryEmptyTitle.text = getString(R.string.library_empty_playlists_title)
+                homeUi.tvLibraryEmpty.text = getString(R.string.library_empty_playlists_desc)
+                homeUi.btnLibraryScanLocal.visibility = View.VISIBLE
+                homeUi.btnLibraryScanLocal.text = getString(R.string.library_empty_playlists_cta)
+            }
+            LibraryCategoryId.RECENTS -> {
+                homeUi.tvLibraryEmptyTitle.text = getString(R.string.library_empty_recents_title)
+                homeUi.tvLibraryEmpty.text = getString(R.string.library_empty_recents_desc)
+                homeUi.btnLibraryScanLocal.visibility = View.VISIBLE
+                homeUi.btnLibraryScanLocal.text = getString(R.string.library_empty_recents_cta)
+            }
+            LibraryCategoryId.ALBUMS -> {
+                homeUi.tvLibraryEmptyTitle.text = getString(R.string.library_empty_albums_title)
+                homeUi.tvLibraryEmpty.text = getString(R.string.library_empty_albums_desc)
+                homeUi.btnLibraryScanLocal.visibility = View.VISIBLE
+                homeUi.btnLibraryScanLocal.text = getString(R.string.action_scan_local_button)
+            }
+        }
+    }
+
+    private fun titleForLibraryCategory(id: LibraryCategoryId): String = when (id) {
+        LibraryCategoryId.DOWNLOADS -> getString(R.string.library_cat_downloads)
+        LibraryCategoryId.LOCAL -> getString(R.string.library_cat_local)
+        LibraryCategoryId.FAVORITES -> getString(R.string.library_cat_favorites)
+        LibraryCategoryId.PLAYLISTS -> getString(R.string.library_cat_playlists)
+        LibraryCategoryId.RECENTS -> getString(R.string.library_cat_recents)
+        LibraryCategoryId.ALBUMS -> getString(R.string.library_cat_albums)
+    }
+
+    private fun iconForLibraryCategory(id: LibraryCategoryId): Int = when (id) {
+        LibraryCategoryId.DOWNLOADS -> R.drawable.ic_download
+        LibraryCategoryId.LOCAL -> R.drawable.ic_folder_scan
+        LibraryCategoryId.FAVORITES -> R.drawable.ic_heart_filled
+        LibraryCategoryId.PLAYLISTS -> R.drawable.ic_playlist_list
+        LibraryCategoryId.RECENTS -> R.drawable.ic_history
+        LibraryCategoryId.ALBUMS -> R.drawable.ic_album
+    }
+
+    private fun formatLibraryCategoryCount(id: LibraryCategoryId, count: Int): String {
+        if (count <= 0) return getString(R.string.library_count_empty)
+        return when (id) {
+            LibraryCategoryId.LOCAL -> if (count == 1) {
+                getString(R.string.library_count_local_one)
+            } else {
+                getString(R.string.library_count_local_many, count)
+            }
+            LibraryCategoryId.PLAYLISTS -> if (count == 1) {
+                getString(R.string.library_count_playlists_one)
+            } else {
+                getString(R.string.library_count_playlists_many, count)
+            }
+            LibraryCategoryId.ALBUMS -> if (count == 1) {
+                getString(R.string.library_count_albums_one)
+            } else {
+                getString(R.string.library_count_albums_many, count)
+            }
+            LibraryCategoryId.DOWNLOADS,
+            LibraryCategoryId.FAVORITES,
+            LibraryCategoryId.RECENTS -> if (count == 1) {
+                getString(R.string.library_count_songs_one)
+            } else {
+                getString(R.string.library_count_songs_many, count)
             }
         }
     }

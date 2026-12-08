@@ -1707,4 +1707,160 @@ class ExampleUnitTest {
         )
         assertEquals(listOf("yt_1", "yt_3"), deduped.map { it.id })
     }
+
+    @Test
+    fun `libraryCatalog keeps all 6 categories independent without mixing local files into downloads`() {
+        val localCached = Track(
+            id = "loc_1",
+            title = "Local Song",
+            artist = "Local Artist",
+            album = "Local Album",
+            durationMs = 180_000L,
+            uri = "content://media/external/audio/1",
+            artworkUri = "content://art/1",
+            sourceType = AudioSourceType.LOCAL,
+            isCachedOffline = true,
+            isFavorite = false
+        )
+        val remoteDownloaded = Track(
+            id = "yt_dl_1",
+            title = "Downloaded Stream",
+            artist = "Online Artist",
+            album = "Remote Album",
+            durationMs = 200_000L,
+            uri = "vixy-yt://dl_1",
+            artworkUri = "https://img/dl_1.jpg",
+            sourceType = AudioSourceType.REMOTE_FREE,
+            isCachedOffline = true,
+            isFavorite = true,
+            lastPlayedAtMs = 9_000L,
+            playCount = 3
+        )
+        val remoteStreamOnly = Track(
+            id = "yt_stream_1",
+            title = "Stream Only",
+            artist = "Stream Artist",
+            album = "",
+            durationMs = 190_000L,
+            uri = "vixy-yt://stream_1",
+            sourceType = AudioSourceType.REMOTE_FREE,
+            isCachedOffline = false,
+            isFavorite = false,
+            lastPlayedAtMs = 12_000L,
+            playCount = 1
+        )
+        val tracks = listOf(localCached, remoteDownloaded, remoteStreamOnly)
+        val playlists = listOf(
+            com.example.data.model.UserPlaylist(
+                id = "pl_1",
+                name = "Gym",
+                tracks = listOf(remoteDownloaded),
+                createdAtMs = 1_000L,
+                updatedAtMs = 2_000L
+            )
+        )
+
+        val downloads = com.example.ui.player.LibraryCatalog.tracksForCategory(
+            com.example.ui.player.LibraryCategoryId.DOWNLOADS,
+            tracks
+        )
+        val local = com.example.ui.player.LibraryCatalog.tracksForCategory(
+            com.example.ui.player.LibraryCategoryId.LOCAL,
+            tracks
+        )
+        val favorites = com.example.ui.player.LibraryCatalog.tracksForCategory(
+            com.example.ui.player.LibraryCategoryId.FAVORITES,
+            tracks
+        )
+        val recents = com.example.ui.player.LibraryCatalog.tracksForCategory(
+            com.example.ui.player.LibraryCategoryId.RECENTS,
+            tracks
+        )
+
+        // Local tracks never leak into Descargas even if isCachedOffline == true
+        assertEquals(listOf("yt_dl_1"), downloads.map { it.id })
+        assertEquals(listOf("loc_1"), local.map { it.id })
+        // Multi-category membership uses the same track ID without duplication
+        assertEquals(listOf("yt_dl_1"), favorites.map { it.id })
+        // Recents sorted by lastPlayedAtMs descending
+        assertEquals(listOf("yt_stream_1", "yt_dl_1"), recents.map { it.id })
+
+        val summaries = com.example.ui.player.LibraryCatalog.buildCategorySummaries(
+            allTracks = tracks,
+            userPlaylists = playlists,
+            unknownAlbumLabel = "Álbum desconocido"
+        ).associateBy { it.id }
+
+        assertEquals(6, summaries.size)
+        assertEquals(1, summaries[com.example.ui.player.LibraryCategoryId.DOWNLOADS]?.count)
+        assertEquals(1, summaries[com.example.ui.player.LibraryCategoryId.LOCAL]?.count)
+        assertEquals(1, summaries[com.example.ui.player.LibraryCategoryId.FAVORITES]?.count)
+        assertEquals(1, summaries[com.example.ui.player.LibraryCategoryId.PLAYLISTS]?.count)
+        assertEquals(2, summaries[com.example.ui.player.LibraryCategoryId.RECENTS]?.count)
+        assertEquals(3, summaries[com.example.ui.player.LibraryCategoryId.ALBUMS]?.count)
+        assertEquals(
+            "https://img/dl_1.jpg",
+            summaries[com.example.ui.player.LibraryCategoryId.PLAYLISTS]?.previewArtworkUri
+        )
+    }
+
+    @Test
+    fun `libraryCatalog groups albums, sorts recents tie-break by playCount, and exposes empty states`() {
+        val playedOnceOlder = Track(
+            id = "t1",
+            title = "Alpha",
+            artist = "Artist A",
+            album = "Beta Album",
+            durationMs = 150_000L,
+            uri = "vixy-yt://t1",
+            artworkUri = null,
+            sourceType = AudioSourceType.REMOTE_FREE,
+            lastPlayedAtMs = 5_000L,
+            playCount = 2
+        )
+        val playedTieHigherCount = Track(
+            id = "t2",
+            title = "Gamma",
+            artist = "Artist A",
+            album = "Beta Album",
+            durationMs = 160_000L,
+            uri = "vixy-yt://t2",
+            artworkUri = "https://img/beta.jpg",
+            sourceType = AudioSourceType.REMOTE_FREE,
+            lastPlayedAtMs = 5_000L,
+            playCount = 7
+        )
+        val noAlbumTrack = Track(
+            id = "t3",
+            title = "Untitled",
+            artist = "Artist B",
+            album = "   ",
+            durationMs = 170_000L,
+            uri = "content://media/3",
+            sourceType = AudioSourceType.LOCAL
+        )
+
+        val recents = com.example.ui.player.LibraryCatalog.tracksForCategory(
+            com.example.ui.player.LibraryCategoryId.RECENTS,
+            listOf(playedOnceOlder, playedTieHigherCount, noAlbumTrack)
+        )
+        assertEquals(listOf("t2", "t1"), recents.map { it.id })
+
+        val albums = com.example.ui.player.LibraryCatalog.albumGroups(
+            allTracks = listOf(playedOnceOlder, playedTieHigherCount, noAlbumTrack),
+            unknownAlbumLabel = "Álbum desconocido"
+        )
+        assertEquals(2, albums.size)
+        val betaAlbum = albums.first { it.title == "Beta Album" }
+        assertEquals(2, betaAlbum.tracks.size)
+        assertEquals("https://img/beta.jpg", betaAlbum.artworkUri)
+        assertTrue(albums.any { it.title == "Álbum desconocido" && it.tracks.size == 1 })
+
+        val emptySummaries = com.example.ui.player.LibraryCatalog.buildCategorySummaries(
+            allTracks = emptyList(),
+            userPlaylists = emptyList()
+        )
+        assertEquals(6, emptySummaries.size)
+        assertTrue(emptySummaries.all { it.isEmpty && it.count == 0 })
+    }
 }
