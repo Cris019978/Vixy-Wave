@@ -1,4 +1,5 @@
-Vixy
+Vixy : Wave 
+
 ​Vixy es un reproductor de música ligero y fluido diseñado para ofrecer una experiencia sonora limpia, personalizable y optimizada en dispositivos móviles.
 ​Características principales
 
