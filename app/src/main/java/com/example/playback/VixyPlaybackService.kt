@@ -39,6 +39,7 @@ class VixyPlaybackService : MediaSessionService() {
     private var attachedAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
     private var currentEqPresetIndex: Int = 0
     private val audioEffectsManager = VixyAudioEffectsManager()
+    private var audioFocusController: VixyAudioFocusController? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -54,10 +55,28 @@ class VixyPlaybackService : MediaSessionService() {
 
         val player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(mediaSourceFactory)
-            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
+            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+
+        val focusController = VixyAudioFocusController(
+            target = object : AudioFocusTarget {
+                override val isPlaying: Boolean get() = player.isPlaying
+                override val playWhenReady: Boolean get() = player.playWhenReady
+                override val volume: Float get() = player.volume
+                override fun play() {
+                    player.play()
+                }
+                override fun pause() {
+                    player.pause()
+                }
+                override fun setVolume(volume: Float) {
+                    player.volume = volume
+                }
+            },
+            platform = AndroidAudioFocusPlatform(this)
+        ).also { audioFocusController = it }
 
         // Restore saved SharedPreferences toggles synchronously; they stay dormant until a valid
         // audioSessionId and active/prepared playback state exist.
@@ -75,8 +94,29 @@ class VixyPlaybackService : MediaSessionService() {
                 audioEffectsManager.onAudioSessionIdChanged(audioSessionId)
             }
 
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playWhenReady &&
+                    player.playbackState != Player.STATE_ENDED &&
+                    player.playbackState != Player.STATE_IDLE
+                ) {
+                    focusController.onPlaybackRequested()
+                } else if (!playWhenReady) {
+                    focusController.onPlaybackPausedOrEnded()
+                }
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 audioEffectsManager.onPlaybackStateChanged(playbackState, player.audioSessionId)
+                when (playbackState) {
+                    Player.STATE_ENDED, Player.STATE_IDLE -> {
+                        focusController.onPlaybackPausedOrEnded()
+                    }
+                    Player.STATE_READY -> {
+                        if (player.playWhenReady) {
+                            focusController.onPlaybackRequested()
+                        }
+                    }
+                }
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -170,6 +210,8 @@ class VixyPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        audioFocusController?.release()
+        audioFocusController = null
         audioEffectsManager.release()
         runCatching { equalizer?.release() }
         equalizer = null

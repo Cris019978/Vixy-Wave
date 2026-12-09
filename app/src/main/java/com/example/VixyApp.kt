@@ -39,10 +39,14 @@ class VixyApp : Application() {
         com.example.data.source.newpipe.NewPipeOkHttpDownloader.ensureInitialized(
             CacheManager.sharedHttpClient
         )
+        themePreferencesRepository = ThemePreferencesRepository(this)
+        audioPreferences = VixyAudioPreferences(this)
+
         val youtubeProvider = YoutubeOpenSourceProvider(
             newPipeClient = com.example.data.source.newpipe.NewPipeCatalogClient(
                 httpClient = CacheManager.sharedHttpClient
-            )
+            ),
+            qualityProvider = { audioPreferences.currentState().streamingQuality }
         )
 
         val remoteProviders = listOf(youtubeProvider)
@@ -94,8 +98,5 @@ class VixyApp : Application() {
                 CacheManager.removeTrackFromCache(this, cacheKey)
             }
         )
-
-        themePreferencesRepository = ThemePreferencesRepository(this)
-        audioPreferences = VixyAudioPreferences(this)
     }
 }

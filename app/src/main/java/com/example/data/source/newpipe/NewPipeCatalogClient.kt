@@ -9,7 +9,10 @@ import com.example.data.model.RemoteSearchFilter
 import com.example.data.model.RemoteSourceError
 import com.example.data.model.ResolvedAudioStream
 import com.example.data.model.Track
+import com.example.data.preferences.AudioQualityTier
+import com.example.data.source.AudioQualitySelector
 import com.example.data.source.innertube.AudioStreamResolver
+import com.example.data.source.innertube.StreamResolutionResult
 import com.example.data.source.innertube.YouTubeMusicInnerTubeClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -230,12 +233,38 @@ class NewPipeCatalogClient(
     fun resolveAudioStream(
         videoId: String,
         trackId: String,
-        excludedUrls: Set<String> = emptySet()
-    ): ResolvedAudioStream = streamResolver.resolveStream(
+        excludedUrls: Set<String> = emptySet(),
+        qualityTier: AudioQualityTier = AudioQualityTier.HIGH
+    ): ResolvedAudioStream = resolveAudioStreamWithCandidates(
         videoId = videoId,
         trackId = trackId,
-        excludedUrls = excludedUrls
+        excludedUrls = excludedUrls,
+        qualityTier = qualityTier
+    ).selectedStream
+
+    fun resolveAudioStreamWithCandidates(
+        videoId: String,
+        trackId: String,
+        excludedUrls: Set<String> = emptySet(),
+        qualityTier: AudioQualityTier = AudioQualityTier.HIGH
+    ): StreamResolutionResult = streamResolver.resolveStreamWithCandidates(
+        videoId = videoId,
+        trackId = trackId,
+        excludedUrls = excludedUrls,
+        qualityTier = qualityTier
     )
+
+    fun selectStreamFromCandidates(
+        candidates: List<ResolvedAudioStream>,
+        qualityTier: AudioQualityTier,
+        excludedUrls: Set<String>
+    ): ResolvedAudioStream? {
+        return if (streamResolver is NewPipeStreamResolver) {
+            streamResolver.selectReachableFromCandidates(candidates, qualityTier, excludedUrls)
+        } else {
+            AudioQualitySelector.selectBestStream(candidates, qualityTier, excludedUrls)
+        }
+    }
 
     private fun mapItemsToCatalog(
         query: String,

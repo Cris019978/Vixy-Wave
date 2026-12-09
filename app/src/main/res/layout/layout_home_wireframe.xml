@@ -1790,6 +1790,95 @@
                                 android:layout_height="wrap_content"
                                 android:contentDescription="@string/sound_bass_title" />
                         </LinearLayout>
+
+                        <View
+                            android:id="@+id/dividerSettingsSoundQuality"
+                            android:layout_width="match_parent"
+                            android:layout_height="1dp"
+                            android:background="@color/vixy_hairline_border" />
+
+                        <LinearLayout
+                            android:id="@+id/rowSoundQuality"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical"
+                            android:paddingVertical="12dp">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:gravity="center_vertical"
+                                android:orientation="horizontal">
+
+                                <ImageView
+                                    android:id="@+id/ivSoundQuality"
+                                    android:layout_width="22dp"
+                                    android:layout_height="22dp"
+                                    android:importantForAccessibility="no"
+                                    android:src="@drawable/ic_bitrate_meter"
+                                    app:tint="@color/vixy_text_primary" />
+
+                                <LinearLayout
+                                    android:layout_width="0dp"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginStart="14dp"
+                                    android:layout_weight="1"
+                                    android:orientation="vertical">
+
+                                    <TextView
+                                        android:id="@+id/tvSoundQualityTitle"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:fontFamily="@font/space_grotesk"
+                                        android:text="@string/sound_quality_title"
+                                        android:textColor="@color/vixy_text_primary"
+                                        android:textSize="15sp" />
+
+                                    <TextView
+                                        android:id="@+id/tvSoundQualitySub"
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="2dp"
+                                        android:fontFamily="@font/space_grotesk"
+                                        android:text="@string/sound_quality_sub_high"
+                                        android:textColor="@color/vixy_text_secondary"
+                                        android:textSize="12sp" />
+                                </LinearLayout>
+                            </LinearLayout>
+
+                            <com.google.android.material.chip.ChipGroup
+                                android:id="@+id/chipGroupSoundQuality"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="36dp"
+                                android:layout_marginTop="10dp"
+                                app:chipSpacingHorizontal="8dp"
+                                app:selectionRequired="true"
+                                app:singleSelection="true">
+
+                                <com.google.android.material.chip.Chip
+                                    android:id="@+id/chipQualityLow"
+                                    style="@style/Widget.Vixy.SoftFilterChip"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="@string/sound_quality_low" />
+
+                                <com.google.android.material.chip.Chip
+                                    android:id="@+id/chipQualityStandard"
+                                    style="@style/Widget.Vixy.SoftFilterChip"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:text="@string/sound_quality_standard" />
+
+                                <com.google.android.material.chip.Chip
+                                    android:id="@+id/chipQualityHigh"
+                                    style="@style/Widget.Vixy.SoftFilterChip"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="wrap_content"
+                                    android:checked="true"
+                                    android:text="@string/sound_quality_high" />
+                            </com.google.android.material.chip.ChipGroup>
+                        </LinearLayout>
                     </LinearLayout>
                 </LinearLayout>
             </androidx.core.widget.NestedScrollView>

@@ -2,8 +2,11 @@ package com.example.data.source.newpipe
 
 import com.example.data.model.RemoteSourceError
 import com.example.data.model.ResolvedAudioStream
+import com.example.data.preferences.AudioQualityTier
+import com.example.data.source.AudioQualitySelector
 import com.example.data.source.innertube.AudioStreamResolver
 import com.example.data.source.innertube.InnerTubeStreamResolver
+import com.example.data.source.innertube.StreamResolutionResult
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.schabi.newpipe.extractor.MediaFormat
@@ -45,20 +48,43 @@ class NewPipeStreamResolver(
         trackId: String,
         excludedUrls: Set<String>
     ): ResolvedAudioStream {
+        return resolveStreamWithCandidates(
+            videoId = videoId,
+            trackId = trackId,
+            excludedUrls = excludedUrls,
+            qualityTier = AudioQualityTier.HIGH
+        ).selectedStream
+    }
+
+    override fun resolveStreamWithCandidates(
+        videoId: String,
+        trackId: String,
+        excludedUrls: Set<String>,
+        qualityTier: AudioQualityTier
+    ): StreamResolutionResult {
         NewPipeOkHttpDownloader.ensureInitialized(httpClient)
         val watchUrl = "https://www.youtube.com/watch?v=$videoId"
 
         var newPipeFailure: Throwable? = null
         try {
             val streamInfo = StreamInfo.getInfo(ServiceList.YouTube, watchUrl)
-            val candidates = rankExtractedCandidates(streamInfo, trackId)
-            val reachable = pickFirstReachable(candidates, excludedUrls)
+            val allCandidates = rankExtractedCandidates(streamInfo, trackId)
+            val ordered = AudioQualitySelector.orderByQuality(allCandidates, qualityTier)
+            val reachable = pickFirstReachable(ordered, excludedUrls)
             if (reachable != null) {
-                return reachable
+                return StreamResolutionResult(
+                    selectedStream = reachable,
+                    allCandidates = allCandidates
+                )
             }
             // If probing timed out transiently on every mirror edge, still return top direct URL
-            // if not explicitly excluded (ExoPlayer has its own retry/Happy Eyeballs OkHttp stack).
-            candidates.firstOrNull { it.streamUrl !in excludedUrls }?.let { return it }
+            // matching the requested tier if not explicitly excluded.
+            ordered.firstOrNull { it.streamUrl !in excludedUrls }?.let { chosen ->
+                return StreamResolutionResult(
+                    selectedStream = chosen,
+                    allCandidates = allCandidates
+                )
+            }
         } catch (notAvailable: ContentNotAvailableException) {
             throw RemoteSourceError.RestrictedContent(notAvailable)
         } catch (t: Throwable) {
@@ -68,10 +94,11 @@ class NewPipeStreamResolver(
         val fallback = fallbackResolver
         if (fallback != null) {
             runCatching {
-                return fallback.resolveStream(
+                return fallback.resolveStreamWithCandidates(
                     videoId = videoId,
                     trackId = trackId,
-                    excludedUrls = excludedUrls
+                    excludedUrls = excludedUrls,
+                    qualityTier = qualityTier
                 )
             }
         }
@@ -88,13 +115,26 @@ class NewPipeStreamResolver(
         throw RemoteSourceError.NoPlayableStream()
     }
 
+    fun selectReachableFromCandidates(
+        candidates: List<ResolvedAudioStream>,
+        qualityTier: AudioQualityTier,
+        excludedUrls: Set<String>
+    ): ResolvedAudioStream? {
+        if (candidates.isEmpty()) return null
+        val ordered = AudioQualitySelector.orderByQuality(candidates, qualityTier)
+        return pickFirstReachable(ordered, excludedUrls)
+            ?: ordered.firstOrNull { it.streamUrl !in excludedUrls }
+    }
+
     internal fun rankExtractedCandidates(
         streamInfo: StreamInfo,
-        trackId: String
+        trackId: String,
+        qualityTier: AudioQualityTier = AudioQualityTier.HIGH
     ): List<ResolvedAudioStream> {
         val rankedAudio = rankAudioStreams(
             streams = streamInfo.audioStreams,
-            trackId = trackId
+            trackId = trackId,
+            qualityTier = qualityTier
         )
         if (rankedAudio.isNotEmpty()) return rankedAudio
 
@@ -106,15 +146,25 @@ class NewPipeStreamResolver(
 
     internal fun rankAudioStreams(
         streams: List<AudioStream>,
-        trackId: String
+        trackId: String,
+        qualityTier: AudioQualityTier = AudioQualityTier.HIGH
     ): List<ResolvedAudioStream> {
         val expiresAt = System.currentTimeMillis() + ResolvedAudioStream.DEFAULT_STREAM_TTL_MS
-        return streams.asSequence()
-            .filter { stream ->
-                stream.isUrl &&
-                    stream.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP &&
-                    isDirectPlayableUrl(stream.content)
-            }
+        val validStreams = streams.filter { stream ->
+            stream.isUrl &&
+                stream.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP &&
+                isDirectPlayableUrl(stream.content)
+        }
+        val hasOriginalTrack = validStreams.any { it.audioTrackType == AudioTrackType.ORIGINAL }
+        val languageScoped = if (hasOriginalTrack) {
+            validStreams.filter {
+                it.audioTrackType == AudioTrackType.ORIGINAL || it.audioTrackType == null
+            }.ifEmpty { validStreams }
+        } else {
+            validStreams
+        }
+
+        val mapped = languageScoped
             .sortedWith(
                 compareByDescending<AudioStream> { stream ->
                     scoreAudioStream(stream)
@@ -134,8 +184,8 @@ class NewPipeStreamResolver(
                 )
             }
             .distinctBy { it.streamUrl }
-            .take(5)
-            .toList()
+
+        return AudioQualitySelector.orderByQuality(mapped, qualityTier)
     }
 
     private fun rankMuxedVideoFallback(

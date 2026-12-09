@@ -416,6 +416,13 @@
     <string name="sound_loudness_subtitle">Equilibra el volumen entre canciones y controla los picos de audio.</string>
     <string name="sound_bass_title">Refuerzo de graves</string>
     <string name="sound_bass_subtitle">Realza las frecuencias graves para dar más profundidad al sonido.</string>
+    <string name="sound_quality_title">Calidad de audio</string>
+    <string name="sound_quality_low">Bajo</string>
+    <string name="sound_quality_standard">Estándar</string>
+    <string name="sound_quality_high">Alta</string>
+    <string name="sound_quality_sub_low">Ahorro de datos · Menor bitrate disponible</string>
+    <string name="sound_quality_sub_standard">Equilibrada · Alrededor de 128 kbps</string>
+    <string name="sound_quality_sub_high">Máxima fidelidad · Opus hasta 160 kbps</string>
     <string name="sound_switch_on">Activado</string>
     <string name="sound_switch_off">Desactivado</string>
 

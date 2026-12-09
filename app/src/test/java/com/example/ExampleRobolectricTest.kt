@@ -18,10 +18,10 @@ import org.robolectric.annotation.Config
 class ExampleRobolectricTest {
 
     @Test
-    fun `app name is Vixy`() {
+    fun `app name is Vixy Wave`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
-        assertEquals("Vixy", appName)
+        assertEquals("Vixy : Wave", appName)
     }
 
     @Test
@@ -42,5 +42,22 @@ class ExampleRobolectricTest {
         progressView.setVisualStyle(ProgressVisualStyle.DOT_MATRIX)
         progressView.updatePlaybackProgress(30_000L, 120_000L, 60_000L, isPlaying = true)
         assertTrue(progressView.minimumHeight >= 0)
+    }
+
+    @Test
+    fun `audio quality preference persists synchronously across instances`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = com.example.data.preferences.VixyAudioPreferences(context)
+        assertEquals(com.example.data.preferences.AudioQualityTier.HIGH, prefs.currentState().streamingQuality)
+
+        prefs.setStreamingQuality(com.example.data.preferences.AudioQualityTier.LOW)
+        val reloaded = com.example.data.preferences.VixyAudioPreferences(context)
+        assertEquals(com.example.data.preferences.AudioQualityTier.LOW, reloaded.currentState().streamingQuality)
+
+        reloaded.setStreamingQuality(com.example.data.preferences.AudioQualityTier.STANDARD)
+        assertEquals(
+            com.example.data.preferences.AudioQualityTier.STANDARD,
+            com.example.data.preferences.VixyAudioPreferences(context).currentState().streamingQuality
+        )
     }
 }

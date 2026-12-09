@@ -1,6 +1,12 @@
 package com.example.data.source.innertube
 
 import com.example.data.model.ResolvedAudioStream
+import com.example.data.preferences.AudioQualityTier
+
+data class StreamResolutionResult(
+    val selectedStream: ResolvedAudioStream,
+    val allCandidates: List<ResolvedAudioStream> = listOf(selectedStream)
+)
 
 /**
  * Cleanly separates playback stream resolution (`/youtubei/v1/player` + client fallbacks + probing)
@@ -15,6 +21,23 @@ interface AudioStreamResolver {
         trackId: String,
         excludedUrls: Set<String> = emptySet()
     ): ResolvedAudioStream
+
+    fun resolveStreamWithCandidates(
+        videoId: String,
+        trackId: String,
+        excludedUrls: Set<String> = emptySet(),
+        qualityTier: AudioQualityTier = AudioQualityTier.HIGH
+    ): StreamResolutionResult {
+        val selected = resolveStream(
+            videoId = videoId,
+            trackId = trackId,
+            excludedUrls = excludedUrls
+        )
+        return StreamResolutionResult(
+            selectedStream = selected,
+            allCandidates = listOf(selected)
+        )
+    }
 }
 
 /**

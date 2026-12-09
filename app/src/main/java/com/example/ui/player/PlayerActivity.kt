@@ -39,6 +39,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.doOnPreDraw
 import androidx.core.view.updatePadding
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -56,6 +57,7 @@ import com.example.data.model.RemoteSearchFilter
 import com.example.data.model.SearchResultPage
 import com.example.data.model.Track
 import com.example.data.model.UserPlaylist
+import com.example.data.preferences.AudioQualityTier
 import com.example.data.source.ArtistSearchMatcher
 import com.example.data.source.TrackMetadataInspector
 import com.example.data.source.YoutubeOpenSourceProvider
@@ -153,6 +155,9 @@ class PlayerActivity : AppCompatActivity() {
     private var queueOriginalIndices: List<Int> = emptyList()
     private var isScrubbingLocally = false
     private var renderedExpandedState: Boolean? = null
+    private var isPlayerTransitionAnimating = false
+    private var hasDeferredRenderAfterTransition = false
+    private var lastMiniPlayerTopY: Float = -1f
     private var lastLoadedArtworkKey: String? = null
     private var lastLoadedNextArtworkKey: String? = null
     private var lastMiniTrackId: String? = null
@@ -700,6 +705,15 @@ class PlayerActivity : AppCompatActivity() {
         homeUi.switchSoundBassBoost.setOnCheckedChangeListener { _, isChecked ->
             viewModel.setBassBoostEnabled(isChecked)
         }
+        homeUi.chipGroupSoundQuality.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (isSyncingSettingsUi) return@setOnCheckedStateChangeListener
+            val tier = when (checkedIds.firstOrNull()) {
+                R.id.chipQualityLow -> AudioQualityTier.LOW
+                R.id.chipQualityStandard -> AudioQualityTier.STANDARD
+                else -> AudioQualityTier.HIGH
+            }
+            viewModel.setStreamingQuality(tier)
+        }
 
         // Sub-Screen 1: Búsqueda controls
         searchUi.btnSearchBack.setOnClickListener { closeSubScreen() }
@@ -888,10 +902,17 @@ class PlayerActivity : AppCompatActivity() {
                     overlay.scaleX = scale
                     overlay.scaleY = scale
                     overlay.alpha = 1f - 0.25f * progress
+                    val homeRoot = homeUi.homeContainer
+                    homeRoot.animate().cancel()
+                    val homeScale = 0.96f + 0.04f * progress
+                    homeRoot.scaleX = homeScale
+                    homeRoot.scaleY = homeScale
+                    homeRoot.alpha = 0.45f + 0.55f * progress
                 }
 
                 override fun onPullReleased(offsetY: Float, velocityY: Float) {
                     val overlay = binding.fullPlayerOverlay
+                    val homeRoot = homeUi.homeContainer
                     val heightPx = (overlay.height.takeIf { it > 0 } ?: 1000).toFloat()
                     val shouldCollapse = PullDownGestureLogic.shouldCommitCollapse(
                         offsetY = offsetY,
@@ -904,14 +925,24 @@ class PlayerActivity : AppCompatActivity() {
                         density = resources.displayMetrics.density
                     )
                     if (shouldCollapse) {
-                        val animDur = if (viewModel.uiState.value.theme.reduceAnimations) 60L else 200L
+                        val animDur = if (viewModel.uiState.value.theme.reduceAnimations) 60L else 220L
+                        isPlayerTransitionAnimating = true
+                        overlay.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                        homeRoot.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                        homeRoot.animate()
+                            .scaleX(1f)
+                            .scaleY(1f)
+                            .alpha(1f)
+                            .setDuration(animDur)
+                            .setInterpolator(fluidMotionInterpolator)
+                            .start()
                         overlay.animate()
                             .translationY(heightPx)
                             .alpha(0f)
-                            .scaleX(0.94f)
-                            .scaleY(0.94f)
+                            .scaleX(0.93f)
+                            .scaleY(0.93f)
                             .setDuration(animDur)
-                            .setInterpolator(DecelerateInterpolator())
+                            .setInterpolator(fluidMotionInterpolator)
                             .withEndAction {
                                 renderedExpandedState = false
                                 overlay.visibility = View.GONE
@@ -920,16 +951,24 @@ class PlayerActivity : AppCompatActivity() {
                                 overlay.scaleY = 1f
                                 overlay.alpha = 1f
                                 viewModel.collapsePlayer()
+                                finishPlayerTransition()
                             }
                             .start()
                     } else {
+                        homeRoot.animate()
+                            .scaleX(0.96f)
+                            .scaleY(0.96f)
+                            .alpha(0.45f)
+                            .setDuration(200L)
+                            .setInterpolator(fluidMotionInterpolator)
+                            .start()
                         overlay.animate()
                             .translationY(0f)
                             .scaleX(1f)
                             .scaleY(1f)
                             .alpha(1f)
                             .setDuration(200L)
-                            .setInterpolator(DecelerateInterpolator())
+                            .setInterpolator(fluidMotionInterpolator)
                             .start()
                     }
                 }
@@ -1464,6 +1503,17 @@ class PlayerActivity : AppCompatActivity() {
                             checked = sound.bassBoostEnabled,
                             animate = !reduceAnim
                         )
+                        val qualityChipId = when (sound.streamingQuality) {
+                            AudioQualityTier.LOW -> R.id.chipQualityLow
+                            AudioQualityTier.STANDARD -> R.id.chipQualityStandard
+                            AudioQualityTier.HIGH -> R.id.chipQualityHigh
+                        }
+                        isSyncingSettingsUi = true
+                        if (homeUi.chipGroupSoundQuality.checkedChipId != qualityChipId) {
+                            homeUi.chipGroupSoundQuality.check(qualityChipId)
+                        }
+                        homeUi.tvSoundQualitySub.text = qualitySubtitleFor(sound.streamingQuality)
+                        isSyncingSettingsUi = false
                     }
                 }
                 launch {
@@ -1514,9 +1564,19 @@ class PlayerActivity : AppCompatActivity() {
         applyArtworkDisplayStyle(state.theme.artworkStyle)
         applyPlayerVisualStyle(state.theme.playerStyle)
         applyDynamicBackgroundSetting(state.theme.dynamicBackground, palette)
-        renderLibraryTab(state, viewModel.userPlaylists.value)
+        if (homeUi.miniPlayerBar.visibility == View.VISIBLE && homeUi.miniPlayerBar.top > 0) {
+            lastMiniPlayerTopY = homeUi.miniPlayerBar.top.toFloat()
+        }
 
         applyPlayerExpansionState(state.isPlayerExpanded, reduceAnimations = state.theme.reduceAnimations)
+        val deferHeavy = isPlayerTransitionAnimating
+        if (deferHeavy) {
+            hasDeferredRenderAfterTransition = true
+        }
+
+        if (!deferHeavy) {
+            renderLibraryTab(state, viewModel.userPlaylists.value)
+        }
         syncMiniPlayerAndDockVisibility(state)
 
         // Local audio permission banner strictly inside Biblioteca
@@ -1528,7 +1588,8 @@ class PlayerActivity : AppCompatActivity() {
                 state = state,
                 palette = palette,
                 downloadingIds = viewModel.downloadingTrackIds.value,
-                sleepTimerMinutes = viewModel.sleepTimerMinutes.value
+                sleepTimerMinutes = viewModel.sleepTimerMinutes.value,
+                deferHeavyWork = deferHeavy
             )
         }
         if (::style3Controller.isInitialized) {
@@ -1536,7 +1597,8 @@ class PlayerActivity : AppCompatActivity() {
                 state = state,
                 palette = palette,
                 downloadingIds = viewModel.downloadingTrackIds.value,
-                sleepTimerSeconds = viewModel.sleepTimerRemainingSeconds.value
+                sleepTimerSeconds = viewModel.sleepTimerRemainingSeconds.value,
+                deferHeavyWork = deferHeavy
             )
         }
 
@@ -1555,9 +1617,11 @@ class PlayerActivity : AppCompatActivity() {
             else -> getString(R.string.status_idle)
         }
 
-        // Inicio -> Recientes horizontal carousel (memoized)
-        if (lastRecentMostPlayed !== state.mostPlayedTracks ||
-            lastRecentAllTracks !== state.allTracks
+        // Inicio -> Recientes horizontal carousel (memoized; deferred during player transition)
+        if (!deferHeavy && (
+                lastRecentMostPlayed !== state.mostPlayedTracks ||
+                    lastRecentAllTracks !== state.allTracks
+            )
         ) {
             lastRecentMostPlayed = state.mostPlayedTracks
             lastRecentAllTracks = state.allTracks
@@ -1574,7 +1638,8 @@ class PlayerActivity : AppCompatActivity() {
             }
         }
 
-        if (lastPlaylistSeedTracks !== state.allTracks &&
+        if (!deferHeavy &&
+            lastPlaylistSeedTracks !== state.allTracks &&
             activeSubScreen == WireframeSubScreen.PLAYLISTS
         ) {
             lastPlaylistSeedTracks = state.allTracks
@@ -1600,7 +1665,7 @@ class PlayerActivity : AppCompatActivity() {
             getString(R.string.player_next_end)
         }
         val nextArtKey = nextUp?.artworkUri ?: "__empty_next__"
-        if (lastLoadedNextArtworkKey != nextArtKey) {
+        if (!deferHeavy && lastLoadedNextArtworkKey != nextArtKey) {
             lastLoadedNextArtworkKey = nextArtKey
             binding.ivNextThumb.load(nextUp?.parsedArtworkUri()) {
                 crossfade(160)
@@ -1619,16 +1684,18 @@ class PlayerActivity : AppCompatActivity() {
 
         binding.carouselStyle1Artwork.reduceAnimations = state.theme.reduceAnimations
         val prevTrack = state.previousTrack
-        binding.carouselStyle1Artwork.bindTracks(
-            previousArtworkUri = prevTrack?.parsedArtworkUri(),
-            previousKey = prevTrack?.let { "${it.id}_${it.artworkUri.orEmpty()}" },
-            currentArtworkUri = track?.parsedArtworkUri(),
-            currentKey = track?.let { "${it.id}_${it.artworkUri.orEmpty()}" },
-            nextArtworkUri = nextUp?.parsedArtworkUri(),
-            nextKey = nextUp?.let { "${it.id}_${it.artworkUri.orEmpty()}" },
-            hasPrevious = prevTrack != null,
-            hasNext = nextUp != null
-        )
+        if (!deferHeavy) {
+            binding.carouselStyle1Artwork.bindTracks(
+                previousArtworkUri = prevTrack?.parsedArtworkUri(),
+                previousKey = prevTrack?.let { "${it.id}_${it.artworkUri.orEmpty()}" },
+                currentArtworkUri = track?.parsedArtworkUri(),
+                currentKey = track?.let { "${it.id}_${it.artworkUri.orEmpty()}" },
+                nextArtworkUri = nextUp?.parsedArtworkUri(),
+                nextKey = nextUp?.let { "${it.id}_${it.artworkUri.orEmpty()}" },
+                hasPrevious = prevTrack != null,
+                hasNext = nextUp != null
+            )
+        }
 
         if (track != null) {
             val style1Changed = lastStyle1TrackId != track.id
@@ -1638,12 +1705,18 @@ class PlayerActivity : AppCompatActivity() {
                 binding.tvTrackTitle.alpha = 0.25f
                 binding.tvTrackTitle.text = track.title
                 binding.tvTrackTitle.animate().alpha(1f).setDuration(190L).start()
-            } else {
+            } else if (binding.tvTrackTitle.text?.toString() != track.title) {
                 binding.tvTrackTitle.text = track.title
             }
-            binding.tvTrackArtist.text = track.artist
-            binding.tvLyricsHeaderTitle.text = track.title
-            binding.tvLyricsHeaderArtist.text = track.artist
+            if (binding.tvTrackArtist.text?.toString() != track.artist) {
+                binding.tvTrackArtist.text = track.artist
+            }
+            if (binding.tvLyricsHeaderTitle.text?.toString() != track.title) {
+                binding.tvLyricsHeaderTitle.text = track.title
+            }
+            if (binding.tvLyricsHeaderArtist.text?.toString() != track.artist) {
+                binding.tvLyricsHeaderArtist.text = track.artist
+            }
             binding.tvTechnicalMeta.text = track.technicalOriginLabel()
             binding.tvTechnicalRate.text = track.technicalQualityLabel()
             binding.tvPlayingFromLabel.text = when {
@@ -1673,10 +1746,12 @@ class PlayerActivity : AppCompatActivity() {
                 homeUi.tvMiniTitle.alpha = 0.25f
                 homeUi.tvMiniTitle.text = track.title
                 homeUi.tvMiniTitle.animate().alpha(1f).setDuration(180L).start()
-            } else {
+            } else if (homeUi.tvMiniTitle.text?.toString() != track.title) {
                 homeUi.tvMiniTitle.text = track.title
             }
-            homeUi.tvMiniSubtitle.text = track.artist
+            if (homeUi.tvMiniSubtitle.text?.toString() != track.artist) {
+                homeUi.tvMiniSubtitle.text = track.artist
+            }
 
             if (isLyricsVisible && lastLyricsTrackId != track.id) {
                 lastLyricsTrackId = track.id
@@ -1684,7 +1759,7 @@ class PlayerActivity : AppCompatActivity() {
             }
 
             val artKey = track.artworkUri ?: "__placeholder__"
-            if (lastLoadedArtworkKey != artKey) {
+            if (!deferHeavy && lastLoadedArtworkKey != artKey) {
                 lastLoadedArtworkKey = artKey
                 val artUri = track.parsedArtworkUri()
                 binding.ivLyricsHeaderArt.load(artUri) {
@@ -1748,7 +1823,7 @@ class PlayerActivity : AppCompatActivity() {
             binding.btnPlayerFavorite.setImageResource(R.drawable.ic_star_outline)
             binding.btnPlayerFavorite.imageTintList = ColorStateList.valueOf(0x66FFFFFF)
             binding.ivCachedStatus.imageTintList = ColorStateList.valueOf(0x55FFFFFF)
-            if (lastLoadedArtworkKey != "__empty__") {
+            if (!deferHeavy && lastLoadedArtworkKey != "__empty__") {
                 lastLoadedArtworkKey = "__empty__"
                 binding.ivAlbumArtwork.setImageResource(R.drawable.artwork_vixy_placeholder_1796229770135)
                 binding.ivLyricsHeaderArt.setImageResource(R.drawable.artwork_vixy_placeholder_1796229770135)
@@ -1790,13 +1865,15 @@ class PlayerActivity : AppCompatActivity() {
             binding.tvRemainingTime.text = remainingStr
         }
 
-        // Sync open queue bottom sheet
-        queueAdapter?.let { adapter ->
-            val ordered = buildOrderedQueueDisplay(state)
-            queueOriginalIndices = ordered.map { it.index }
-            adapter.submitList(ordered.map { it.value })
-            adapter.updateSelection(track?.id, palette.accent)
-            activeQueueSheetSubtitle?.text = buildQueueSubtitle(state, ordered.size)
+        // Sync open queue bottom sheet (deferred during player transition)
+        if (!deferHeavy) {
+            queueAdapter?.let { adapter ->
+                val ordered = buildOrderedQueueDisplay(state)
+                queueOriginalIndices = ordered.map { it.index }
+                adapter.submitList(ordered.map { it.value })
+                adapter.updateSelection(track?.id, palette.accent)
+                activeQueueSheetSubtitle?.text = buildQueueSubtitle(state, ordered.size)
+            }
         }
     }
 
@@ -1875,6 +1952,7 @@ class PlayerActivity : AppCompatActivity() {
         }
         homeUi.ivLibraryEmptyIcon.imageTintList = ColorStateList.valueOf(palette.accent)
         homeUi.dividerSettingsSound.setBackgroundColor(palette.hairline)
+        homeUi.dividerSettingsSoundQuality.setBackgroundColor(palette.hairline)
         homeUi.switchSoundLoudness.setAdaptiveSurface(palette.isLightTheme, palette.accent)
         homeUi.switchSoundBassBoost.setAdaptiveSurface(palette.isLightTheme, palette.accent)
 
@@ -1922,6 +2000,7 @@ class PlayerActivity : AppCompatActivity() {
             homeUi.tvSettingsSoundHeader,
             homeUi.tvSoundLoudnessTitle,
             homeUi.tvSoundBassTitle,
+            homeUi.tvSoundQualityTitle,
             searchUi.tvSearchOverlayTitle,
             searchUi.etInlineSearchQuery,
             searchUi.tvSearchRecentHeader,
@@ -1968,6 +2047,7 @@ class PlayerActivity : AppCompatActivity() {
             homeUi.tvCacheUsage,
             homeUi.tvSoundLoudnessSub,
             homeUi.tvSoundBassSub,
+            homeUi.tvSoundQualitySub,
             searchUi.tvInlineSearchStatusMessage,
             appearanceUi.tvAppearancePlayerStyleLabel,
             appearanceUi.tvAppearanceMiniStyleLabel,
@@ -2010,6 +2090,7 @@ class PlayerActivity : AppCompatActivity() {
             homeUi.ivRowAbout,
             homeUi.ivSoundLoudness,
             homeUi.ivSoundBassBoost,
+            homeUi.ivSoundQuality,
             searchUi.btnSearchBack,
             playlistsUi.btnPlaylistsBack,
             playlistsUi.ivCreatePlaylistPlus,
@@ -2063,7 +2144,10 @@ class PlayerActivity : AppCompatActivity() {
             searchUi.chipTrendEdm,
             searchUi.chipTrendLofi,
             searchUi.chipTrendGaming,
-            searchUi.chipTrendAnime
+            searchUi.chipTrendAnime,
+            homeUi.chipQualityLow,
+            homeUi.chipQualityStandard,
+            homeUi.chipQualityHigh
         ).forEach { chip ->
             chip.chipBackgroundColor = chipBgStateList
             chip.setTextColor(chipTextStateList)
@@ -3244,47 +3328,105 @@ class PlayerActivity : AppCompatActivity() {
         renderedExpandedState = expanded
 
         val overlay = binding.fullPlayerOverlay
+        val homeRoot = homeUi.homeContainer
         overlay.animate().cancel()
+        homeRoot.animate().cancel()
 
         if (isInitialRender || reduceAnimations) {
+            isPlayerTransitionAnimating = false
+            overlay.setLayerType(View.LAYER_TYPE_NONE, null)
+            homeRoot.setLayerType(View.LAYER_TYPE_NONE, null)
             overlay.visibility = if (expanded) View.VISIBLE else View.GONE
             overlay.alpha = if (expanded) 1f else 0f
             overlay.translationY = 0f
             overlay.scaleX = 1f
             overlay.scaleY = 1f
+            homeRoot.scaleX = 1f
+            homeRoot.scaleY = 1f
+            homeRoot.alpha = 1f
             return
         }
 
-        val shiftY = (binding.playerRoot.height.takeIf { it > 0 } ?: 1000) * 0.18f
+        val rootHeight = (binding.playerRoot.height.takeIf { it > 0 }
+            ?: resources.displayMetrics.heightPixels).toFloat()
+        val miniBarTop = homeUi.miniPlayerBar.top.takeIf { it > 0 }?.toFloat()
+            ?: lastMiniPlayerTopY.takeIf { it > 0f }
+            ?: (rootHeight * 0.80f)
+        val originTranslationY = miniBarTop.coerceIn(rootHeight * 0.50f, rootHeight * 0.88f)
+
+        isPlayerTransitionAnimating = true
 
         if (expanded) {
             overlay.visibility = View.VISIBLE
-            overlay.alpha = 0f
-            overlay.translationY = shiftY
-            overlay.scaleX = 0.96f
-            overlay.scaleY = 0.96f
-            overlay.animate()
-                .alpha(1f)
-                .translationY(0f)
+            overlay.alpha = 0.001f
+            overlay.doOnPreDraw {
+                if (renderedExpandedState != true) return@doOnPreDraw
+                overlay.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                homeRoot.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+
+                overlay.translationY = originTranslationY
+                overlay.scaleX = 0.93f
+                overlay.scaleY = 0.93f
+                overlay.alpha = 0.14f
+
+                homeRoot.animate()
+                    .scaleX(0.96f)
+                    .scaleY(0.96f)
+                    .alpha(0.45f)
+                    .setDuration(300L)
+                    .setInterpolator(fluidMotionInterpolator)
+                    .start()
+
+                overlay.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(310L)
+                    .setInterpolator(fluidMotionInterpolator)
+                    .withEndAction { finishPlayerTransition() }
+                    .start()
+            }
+        } else {
+            overlay.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            homeRoot.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+
+            homeRoot.animate()
                 .scaleX(1f)
                 .scaleY(1f)
+                .alpha(1f)
                 .setDuration(260L)
-                .setInterpolator(DecelerateInterpolator())
+                .setInterpolator(fluidMotionInterpolator)
                 .start()
-        } else {
+
             overlay.animate()
                 .alpha(0f)
-                .translationY(shiftY)
-                .scaleX(0.95f)
-                .scaleY(0.95f)
-                .setDuration(240L)
-                .setInterpolator(DecelerateInterpolator())
+                .translationY(originTranslationY)
+                .scaleX(0.93f)
+                .scaleY(0.93f)
+                .setDuration(260L)
+                .setInterpolator(fluidMotionInterpolator)
                 .withEndAction {
                     if (renderedExpandedState == false) {
                         overlay.visibility = View.GONE
+                        overlay.translationY = 0f
+                        overlay.scaleX = 1f
+                        overlay.scaleY = 1f
+                        overlay.alpha = 1f
                     }
+                    finishPlayerTransition()
                 }
                 .start()
+        }
+    }
+
+    private fun finishPlayerTransition() {
+        isPlayerTransitionAnimating = false
+        binding.fullPlayerOverlay.setLayerType(View.LAYER_TYPE_NONE, null)
+        homeUi.homeContainer.setLayerType(View.LAYER_TYPE_NONE, null)
+        if (hasDeferredRenderAfterTransition) {
+            hasDeferredRenderAfterTransition = false
+            renderState(viewModel.uiState.value)
         }
     }
 
@@ -3890,7 +4032,35 @@ class PlayerActivity : AppCompatActivity() {
             viewModel.setEqualizerPreset(presetIdx)
         }
 
+        val currentTier = viewModel.soundPreferences.value.streamingQuality
+        var isSyncingSheetQuality = true
+        sheet.tvSheetQualitySubtitle.text = qualitySubtitleFor(currentTier)
+        sheet.chipGroupSheetQuality.check(
+            when (currentTier) {
+                AudioQualityTier.LOW -> R.id.chipSheetQualityLow
+                AudioQualityTier.STANDARD -> R.id.chipSheetQualityStandard
+                AudioQualityTier.HIGH -> R.id.chipSheetQualityHigh
+            }
+        )
+        isSyncingSheetQuality = false
+        sheet.chipGroupSheetQuality.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (isSyncingSheetQuality) return@setOnCheckedStateChangeListener
+            val tier = when (checkedIds.firstOrNull()) {
+                R.id.chipSheetQualityLow -> AudioQualityTier.LOW
+                R.id.chipSheetQualityStandard -> AudioQualityTier.STANDARD
+                else -> AudioQualityTier.HIGH
+            }
+            sheet.tvSheetQualitySubtitle.text = qualitySubtitleFor(tier)
+            viewModel.setStreamingQuality(tier)
+        }
+
         dialog.show()
+    }
+
+    private fun qualitySubtitleFor(tier: AudioQualityTier): String = when (tier) {
+        AudioQualityTier.LOW -> getString(R.string.sound_quality_sub_low)
+        AudioQualityTier.STANDARD -> getString(R.string.sound_quality_sub_standard)
+        AudioQualityTier.HIGH -> getString(R.string.sound_quality_sub_high)
     }
 
     private fun showUserPlaylistOptionsMenu(anchor: View, playlistId: String, title: String) {

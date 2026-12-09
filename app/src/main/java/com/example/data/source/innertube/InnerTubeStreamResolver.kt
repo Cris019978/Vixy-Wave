@@ -2,6 +2,8 @@ package com.example.data.source.innertube
 
 import com.example.data.model.RemoteSourceError
 import com.example.data.model.ResolvedAudioStream
+import com.example.data.preferences.AudioQualityTier
+import com.example.data.source.AudioQualitySelector
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -76,6 +78,20 @@ class InnerTubeStreamResolver(
         trackId: String,
         excludedUrls: Set<String>
     ): ResolvedAudioStream {
+        return resolveStreamWithCandidates(
+            videoId = videoId,
+            trackId = trackId,
+            excludedUrls = excludedUrls,
+            qualityTier = AudioQualityTier.HIGH
+        ).selectedStream
+    }
+
+    override fun resolveStreamWithCandidates(
+        videoId: String,
+        trackId: String,
+        excludedUrls: Set<String>,
+        qualityTier: AudioQualityTier
+    ): StreamResolutionResult {
         var networkError: Throwable? = null
         var restrictionReason: String? = null
         var rateLimited = false
@@ -90,7 +106,10 @@ class InnerTubeStreamResolver(
                 restrictionReason = primaryAttempt.restrictionReason
             }
             if (!primaryAttempt.rejectedByHttpOrPlayability) {
-                pickFirstReachable(primaryAttempt.candidates, excludedUrls)?.let { return it }
+                val ordered = AudioQualitySelector.orderByQuality(primaryAttempt.candidates, qualityTier)
+                pickFirstReachable(ordered, excludedUrls)?.let { chosen ->
+                    return StreamResolutionResult(chosen, primaryAttempt.candidates)
+                }
             }
         } catch (t: Throwable) {
             if (t is RemoteSourceError.RateLimited) rateLimited = true
@@ -110,7 +129,10 @@ class InnerTubeStreamResolver(
                         if (attempt.rejectedByHttpOrPlayability) {
                             null
                         } else {
-                            pickFirstReachable(attempt.candidates, excludedUrls)
+                            val ordered = AudioQualitySelector.orderByQuality(attempt.candidates, qualityTier)
+                            pickFirstReachable(ordered, excludedUrls)?.let { chosen ->
+                                StreamResolutionResult(chosen, attempt.candidates)
+                            }
                         }
                     }
                 },
@@ -127,7 +149,10 @@ class InnerTubeStreamResolver(
         val mirrorTasks = PIPED_INSTANCES.map { baseUrl ->
             Callable {
                 val candidates = resolveViaPipedCandidates(baseUrl, videoId, trackId)
-                pickFirstReachable(candidates, excludedUrls)
+                val ordered = AudioQualitySelector.orderByQuality(candidates, qualityTier)
+                pickFirstReachable(ordered, excludedUrls)?.let { chosen ->
+                    StreamResolutionResult(chosen, candidates)
+                }
             }
         } + INVIDIOUS_INSTANCES.map { baseUrl ->
             Callable {
@@ -144,8 +169,12 @@ class InnerTubeStreamResolver(
                         requiredUserAgent = null
                     )
                 )
-                pickFirstReachable(proxiedCandidates.distinctBy { it.streamUrl }, excludedUrls)
-                    ?: pickFirstReachable(candidates, excludedUrls)
+                val distinctProxied = proxiedCandidates.distinctBy { it.streamUrl }
+                val orderedProxied = AudioQualitySelector.orderByQuality(distinctProxied, qualityTier)
+                val orderedRaw = AudioQualitySelector.orderByQuality(candidates, qualityTier)
+                val chosen = pickFirstReachable(orderedProxied, excludedUrls)
+                    ?: pickFirstReachable(orderedRaw, excludedUrls)
+                chosen?.let { StreamResolutionResult(it, distinctProxied + candidates) }
             }
         }
 
@@ -542,7 +571,7 @@ class InnerTubeStreamResolver(
                 val bps = fmt.bitrate?.takeIf { it > 0L } ?: fmt.averageBitrate ?: 128_000L
                 scoreAudioCandidate(mimeType = mime, bitrateKbps = (bps / 1000L).toInt())
             }
-            .take(4)
+            .take(10)
 
         return ordered.mapNotNull { fmt ->
             val url = fmt.url ?: return@mapNotNull null

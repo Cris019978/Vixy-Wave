@@ -7,6 +7,7 @@ import com.example.data.local.UserPlaylistDao
 import com.example.data.local.UserPlaylistEntity
 import com.example.data.model.ArtistOriginKind
 import com.example.data.model.AudioSourceType
+import com.example.data.model.CatalogSearchResult
 import com.example.data.model.RecommendedPlaylist
 import com.example.data.model.RemoteArtistProfile
 import com.example.data.model.RemoteLoadState
@@ -575,9 +576,11 @@ class TrackRepository(
     }
 
     /**
-     * Executes a paginated, cancellable search across songs, artists, albums, and playlists
-     * using the active [AudioSourceProvider] + local MediaStore / cached tracks for fuzzy
-     * artist direct-profile matching and prioritizing nearby artist songs.
+     * Executes a paginated, cancellable **online-only** search across songs, artists, albums,
+     * and playlists using the active remote [AudioSourceProvider].
+     *
+     * Local device files and downloaded/cached offline tracks are intentionally excluded here so
+     * online search results never mix with offline library content (which lives in Biblioteca).
      */
     suspend fun searchOnline(
         query: String,
@@ -587,104 +590,42 @@ class TrackRepository(
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return@withContext RemoteLoadState.Idle
 
+        val searchProvider = remoteProviders.firstOrNull { it.supportsRemoteSearch }
+            ?: return@withContext RemoteLoadState.Error(RemoteSourceError.NoPlayableStream())
+
+        return@withContext try {
+            val catalog = searchProvider.searchCatalog(trimmed, filter, pageToken)
+            buildPureOnlineSearchState(
+                query = trimmed,
+                filter = filter,
+                pageToken = pageToken,
+                catalog = catalog
+            )
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (remoteError: RemoteSourceError) {
+            RemoteLoadState.Error(remoteError)
+        } catch (t: Throwable) {
+            RemoteLoadState.Error(RemoteSourceError.ExtractionChanged(t))
+        }
+    }
+
+    /**
+     * Separate offline/local library search helper (never called from [searchOnline]).
+     */
+    suspend fun searchOfflineLibrary(
+        query: String,
+        filter: RemoteSearchFilter = RemoteSearchFilter.ALL
+    ): RemoteLoadState<SearchResultPage> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return@withContext RemoteLoadState.Idle
         val localTracks = trackDao.getTracksBySourceSnapshot(AudioSourceType.LOCAL.name)
             .map(::hydrateCacheFlag)
         val cachedRemoteTracks = trackDao.getTracksBySourceSnapshot(AudioSourceType.REMOTE_FREE.name)
             .map(::hydrateCacheFlag)
             .filter { it.isCachedOffline }
         val offlinePool = (localTracks + cachedRemoteTracks).distinctBy { it.id }
-
-        val searchProvider = remoteProviders.firstOrNull { it.supportsRemoteSearch }
-        if (searchProvider == null) {
-            return@withContext buildOfflineSearchResult(trimmed, filter, offlinePool)
-        }
-
-        return@withContext try {
-            val catalog = searchProvider.searchCatalog(trimmed, filter, pageToken)
-            val hydratedSongs = catalog.songs.map { track ->
-                track.copy(isCachedOffline = isTrackCached(track.id, track.uri))
-            }
-
-            val shortcuts = if (pageToken == null &&
-                (filter == RemoteSearchFilter.ALL || filter == RemoteSearchFilter.ARTISTS)
-            ) {
-                ArtistSearchMatcher.resolveMatchingArtists(
-                    query = trimmed,
-                    localTracks = offlinePool,
-                    remoteSongs = hydratedSongs,
-                    remoteCollections = catalog.collections,
-                    remoteArtists = catalog.artists,
-                    maxResults = 6
-                )
-            } else {
-                emptyList()
-            }
-            val shortcutNames = shortcuts.map { it.name }
-
-            val localMatchesForQuery = if (pageToken == null &&
-                (filter == RemoteSearchFilter.ALL || filter == RemoteSearchFilter.SONGS)
-            ) {
-                offlinePool.filter { track ->
-                    shortcutNames.any { name -> ArtistSearchMatcher.isSameArtist(track.artist, name) } ||
-                        ArtistSearchMatcher.scoreArtistMatch(trimmed, track.artist) >= 480 ||
-                        ArtistSearchMatcher.normalize(track.title).contains(ArtistSearchMatcher.normalize(trimmed))
-                }
-            } else {
-                emptyList()
-            }
-
-            val mergedSongs = (localMatchesForQuery + hydratedSongs)
-                .distinctBy { it.id }
-                .let { list ->
-                    if (shortcutNames.isNotEmpty()) {
-                        ArtistSearchMatcher.prioritizeSongsForArtists(list, shortcutNames, trimmed)
-                    } else {
-                        list
-                    }
-                }
-
-            val rankedArtists = ArtistSearchMatcher.rankRemoteArtists(trimmed, catalog.artists)
-
-            if (mergedSongs.isEmpty() &&
-                catalog.collections.isEmpty() &&
-                rankedArtists.isEmpty() &&
-                shortcuts.isEmpty() &&
-                pageToken == null
-            ) {
-                RemoteLoadState.Empty(trimmed)
-            } else {
-                RemoteLoadState.Success(
-                    SearchResultPage(
-                        query = catalog.query,
-                        items = mergedSongs,
-                        nextPageToken = catalog.nextPageToken,
-                        providerId = catalog.providerId,
-                        collections = catalog.collections,
-                        artists = rankedArtists,
-                        artistShortcut = shortcuts.firstOrNull(),
-                        artistShortcuts = shortcuts
-                    )
-                )
-            }
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (remoteError: RemoteSourceError) {
-            if (pageToken == null) {
-                val offlineResult = buildOfflineSearchResult(trimmed, filter, offlinePool)
-                if (offlineResult is RemoteLoadState.Success) {
-                    return@withContext offlineResult
-                }
-            }
-            RemoteLoadState.Error(remoteError)
-        } catch (t: Throwable) {
-            if (pageToken == null) {
-                val offlineResult = buildOfflineSearchResult(trimmed, filter, offlinePool)
-                if (offlineResult is RemoteLoadState.Success) {
-                    return@withContext offlineResult
-                }
-            }
-            RemoteLoadState.Error(RemoteSourceError.ExtractionChanged(t))
-        }
+        buildOfflineSearchResult(trimmed, filter, offlinePool)
     }
 
     private fun buildOfflineSearchResult(
@@ -939,6 +880,69 @@ class TrackRepository(
             )
         } else {
             domain
+        }
+    }
+
+    companion object {
+        /**
+         * Transforms a remote [CatalogSearchResult] into a strictly online [RemoteLoadState]
+         * without injecting local device tracks or downloaded/offline library items.
+         */
+        internal fun buildPureOnlineSearchState(
+            query: String,
+            filter: RemoteSearchFilter,
+            pageToken: String?,
+            catalog: CatalogSearchResult
+        ): RemoteLoadState<SearchResultPage> {
+            val remoteSongs = catalog.songs
+                .filter { it.sourceType == AudioSourceType.REMOTE_FREE }
+                .distinctBy { it.id }
+
+            val shortcuts = if (pageToken == null &&
+                (filter == RemoteSearchFilter.ALL || filter == RemoteSearchFilter.ARTISTS)
+            ) {
+                ArtistSearchMatcher.resolveMatchingArtists(
+                    query = query,
+                    localTracks = emptyList(),
+                    remoteSongs = remoteSongs,
+                    remoteCollections = catalog.collections,
+                    remoteArtists = catalog.artists,
+                    maxResults = 6
+                )
+            } else {
+                emptyList()
+            }
+            val shortcutNames = shortcuts.map { it.name }
+
+            val orderedSongs = if (shortcutNames.isNotEmpty()) {
+                ArtistSearchMatcher.prioritizeSongsForArtists(remoteSongs, shortcutNames, query)
+            } else {
+                remoteSongs
+            }
+
+            val rankedArtists = ArtistSearchMatcher.rankRemoteArtists(query, catalog.artists)
+
+            return if (orderedSongs.isEmpty() &&
+                catalog.collections.isEmpty() &&
+                rankedArtists.isEmpty() &&
+                shortcuts.isEmpty() &&
+                pageToken == null
+            ) {
+                RemoteLoadState.Empty(query)
+            } else {
+                RemoteLoadState.Success(
+                    SearchResultPage(
+                        query = catalog.query,
+                        items = orderedSongs,
+                        nextPageToken = catalog.nextPageToken,
+                        providerId = catalog.providerId,
+                        collections = catalog.collections,
+                        artists = rankedArtists,
+                        artistShortcut = shortcuts.firstOrNull(),
+                        artistShortcuts = shortcuts
+                    )
+                )
+            }
         }
     }
 }

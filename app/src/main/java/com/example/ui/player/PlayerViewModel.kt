@@ -248,6 +248,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var artistAllSongsJob: Job? = null
     private var lyricsJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private var qualitySwitchJob: Job? = null
     private var lastSearchQuery: String = ""
     private var lastRecordedPlayTrackId: String? = null
     private var lastNotifiedPausedTrackId: String? = null
@@ -704,11 +705,14 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun collectUpcomingSeedTracks(currentId: String): List<Track> {
-        val searchItems = (_searchState.value as? RemoteLoadState.Success)?.data?.items.orEmpty()
+        val searchItems = (_searchState.value as? RemoteLoadState.Success)?.data?.items
+            .orEmpty()
+            .filter { it.sourceType == AudioSourceType.REMOTE_FREE }
         val recItems = (_recommendationsState.value as? RemoteLoadState.Success)
-            ?.data?.flatMap { it.tracks }.orEmpty()
-        val libraryItems = uiState.value.allTracks
-        val orderedPool = (searchItems + recItems + libraryItems)
+            ?.data?.flatMap { it.tracks }
+            .orEmpty()
+            .filter { it.sourceType == AudioSourceType.REMOTE_FREE }
+        val orderedPool = (searchItems + recItems)
             .distinctBy { it.id }
             .filter { it.id != currentId }
         val idxInSearch = searchItems.indexOfFirst { it.id == currentId }
@@ -1776,6 +1780,28 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             smartNormalizationEnabled = confirmed.smartNormalizationEnabled,
             bassBoostEnabled = confirmed.bassBoostEnabled
         )
+    }
+
+    fun setStreamingQuality(tier: com.example.data.preferences.AudioQualityTier) {
+        val previous = audioPrefs.currentState().streamingQuality
+        val confirmed = audioPrefs.setStreamingQuality(tier)
+        if (previous == confirmed.streamingQuality) return
+
+        val activeTrack = uiState.value.currentTrack ?: return
+        if (activeTrack.sourceType != AudioSourceType.REMOTE_FREE ||
+            activeTrack.isCachedOffline ||
+            !activeTrack.isLazyResolvable() ||
+            playbackController.currentQueueCount() <= 0
+        ) {
+            return
+        }
+
+        qualitySwitchJob?.cancel()
+        qualitySwitchJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(220L)
+            val resolvedTrack = trackRepository.prepareTrackForPlayback(activeTrack).getOrNull() ?: activeTrack
+            playbackController.reloadCurrentTrackAtCurrentPosition(resolvedTrack)
+        }
     }
 
     fun setUserDisplayName(name: String) {

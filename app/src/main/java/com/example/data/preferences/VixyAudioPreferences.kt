@@ -6,15 +6,31 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+enum class AudioQualityTier(
+    val key: String,
+    val labelEs: String,
+    val shortSummaryEs: String
+) {
+    LOW("low", "Baja", "Ahorro de datos (menor bitrate)"),
+    STANDARD("standard", "Estándar", "Equilibrada (~128 kbps)"),
+    HIGH("high", "Alta", "Opus hasta 160 kbps");
+
+    companion object {
+        fun fromKey(raw: String?): AudioQualityTier =
+            entries.firstOrNull { it.key == raw } ?: HIGH
+    }
+}
+
 data class VixySoundPreferencesState(
     val smartNormalizationEnabled: Boolean = false,
-    val bassBoostEnabled: Boolean = false
+    val bassBoostEnabled: Boolean = false,
+    val streamingQuality: AudioQualityTier = AudioQualityTier.HIGH
 )
 
 /**
- * Lightweight SharedPreferences store for Vixy's independent sound toggles.
- * Keeps normalization and bass boost states persisted locally and confirmed synchronously
- * before applying audio effects to an active playback session.
+ * Lightweight SharedPreferences store for Vixy's independent sound toggles and streaming quality.
+ * Keeps normalization, bass boost, and quality tier persisted locally and confirmed synchronously
+ * before applying audio effects or resolving streams.
  */
 class VixyAudioPreferences(context: Context) {
 
@@ -56,10 +72,27 @@ class VixyAudioPreferences(context: Context) {
         return confirmed
     }
 
+    fun setStreamingQuality(tier: AudioQualityTier): VixySoundPreferencesState {
+        val committed = prefs.edit()
+            .putString(KEY_STREAMING_QUALITY, tier.key)
+            .commit()
+        val confirmed = if (committed) {
+            readSnapshot()
+        } else {
+            prefs.edit().putString(KEY_STREAMING_QUALITY, tier.key).apply()
+            readSnapshot().copy(streamingQuality = tier)
+        }
+        _state.value = confirmed
+        return confirmed
+    }
+
     private fun readSnapshot(): VixySoundPreferencesState {
         return VixySoundPreferencesState(
             smartNormalizationEnabled = prefs.getBoolean(KEY_SMART_NORMALIZATION, false),
-            bassBoostEnabled = prefs.getBoolean(KEY_BASS_BOOST, false)
+            bassBoostEnabled = prefs.getBoolean(KEY_BASS_BOOST, false),
+            streamingQuality = AudioQualityTier.fromKey(
+                prefs.getString(KEY_STREAMING_QUALITY, AudioQualityTier.HIGH.key)
+            )
         )
     }
 
@@ -67,5 +100,6 @@ class VixyAudioPreferences(context: Context) {
         const val PREFS_NAME = "vixy_audio_prefs"
         const val KEY_SMART_NORMALIZATION = "sound_smart_normalization_enabled"
         const val KEY_BASS_BOOST = "sound_bass_boost_enabled"
+        const val KEY_STREAMING_QUALITY = "sound_streaming_quality"
     }
 }

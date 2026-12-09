@@ -325,7 +325,7 @@ class PlayerStyle3Controller(
         binding.btnStyle3Lyrics.setOnClickListener { setLyricsOpen(!isLyricsOpen) }
         binding.btnStyle3LyricsExit.setOnClickListener { setLyricsOpen(false) }
         binding.btnStyle3LyricsMore.setOnClickListener { showStyle3OptionsSheet() }
-        binding.btnStyle3VisualMore.setOnClickListener { showStyle3OptionsSheet() }
+        binding.btnStyle3More.setOnClickListener { showStyle3OptionsSheet() }
         binding.btnStyle3Repeat.setOnClickListener { onCycleRepeat() }
 
         binding.seekStyle3Progress.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -635,7 +635,8 @@ class PlayerStyle3Controller(
         state: PlayerUiState,
         palette: VeyraResolvedColors,
         downloadingIds: Set<String>,
-        sleepTimerSeconds: Int?
+        sleepTimerSeconds: Int?,
+        deferHeavyWork: Boolean = false
     ) {
         latestState = state
         latestPalette = palette
@@ -652,20 +653,31 @@ class PlayerStyle3Controller(
         val loading = state.showMorphingLoader
         val isPlaying = state.playback.isPlaying
         if (loading) {
-            binding.style3PlayNormalContent.visibility = View.GONE
-            binding.style3PlayMorphLoader.visibility = View.VISIBLE
+            if (binding.style3PlayNormalContent.visibility != View.GONE) {
+                binding.style3PlayNormalContent.visibility = View.GONE
+            }
+            if (binding.style3PlayMorphLoader.visibility != View.VISIBLE) {
+                binding.style3PlayMorphLoader.visibility = View.VISIBLE
+            }
             binding.style3PlayMorphLoader.setLoading(true)
             binding.style3PlayMorphLoader.setAccentColor(Color.BLACK)
         } else {
             binding.style3PlayMorphLoader.setLoading(false)
-            binding.style3PlayMorphLoader.visibility = View.GONE
-            binding.style3PlayNormalContent.visibility = View.VISIBLE
+            if (binding.style3PlayMorphLoader.visibility != View.GONE) {
+                binding.style3PlayMorphLoader.visibility = View.GONE
+            }
+            if (binding.style3PlayNormalContent.visibility != View.VISIBLE) {
+                binding.style3PlayNormalContent.visibility = View.VISIBLE
+            }
             binding.ivStyle3PlayIcon.setImageResource(
                 if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play
             )
-            binding.tvStyle3PlayLabel.text = context.getString(
+            val playLabel = context.getString(
                 if (isPlaying) R.string.style3_pause else R.string.style3_play
             )
+            if (binding.tvStyle3PlayLabel.text?.toString() != playLabel) {
+                binding.tvStyle3PlayLabel.text = playLabel
+            }
         }
 
         // Progress & Timestamps
@@ -675,9 +687,15 @@ class PlayerStyle3Controller(
             } else {
                 0
             }
-            binding.tvStyle3Elapsed.text = VeyraTimeFormatter.formatElapsed(positionMs)
+            val elapsedStr = VeyraTimeFormatter.formatElapsed(positionMs)
+            if (binding.tvStyle3Elapsed.text?.toString() != elapsedStr) {
+                binding.tvStyle3Elapsed.text = elapsedStr
+            }
         }
-        binding.tvStyle3Duration.text = VeyraTimeFormatter.formatElapsed(durationMs)
+        val durationStr = VeyraTimeFormatter.formatElapsed(durationMs)
+        if (binding.tvStyle3Duration.text?.toString() != durationStr) {
+            binding.tvStyle3Duration.text = durationStr
+        }
 
         // Shuffle, Repeat & Lyrics highlight
         binding.btnStyle3Shuffle.imageTintList = ColorStateList.valueOf(
@@ -697,33 +715,48 @@ class PlayerStyle3Controller(
         binding.carouselStyle3Artwork.reduceAnimations = state.theme.reduceAnimations
         val prevTrack = state.previousTrack
         val nextTrack = state.nextTrack
-        binding.carouselStyle3Artwork.bindTracks(
-            previousArtworkUri = prevTrack?.parsedArtworkUri(),
-            previousKey = prevTrack?.let { "${it.id}_${it.artworkUri.orEmpty()}" },
-            currentArtworkUri = track?.parsedArtworkUri(),
-            currentKey = track?.let { "${it.id}_${it.artworkUri.orEmpty()}" },
-            nextArtworkUri = nextTrack?.parsedArtworkUri(),
-            nextKey = nextTrack?.let { "${it.id}_${it.artworkUri.orEmpty()}" },
-            hasPrevious = prevTrack != null,
-            hasNext = nextTrack != null
-        )
+        if (!deferHeavyWork) {
+            binding.carouselStyle3Artwork.bindTracks(
+                previousArtworkUri = prevTrack?.parsedArtworkUri(),
+                previousKey = prevTrack?.let { "${it.id}_${it.artworkUri.orEmpty()}" },
+                currentArtworkUri = track?.parsedArtworkUri(),
+                currentKey = track?.let { "${it.id}_${it.artworkUri.orEmpty()}" },
+                nextArtworkUri = nextTrack?.parsedArtworkUri(),
+                nextKey = nextTrack?.let { "${it.id}_${it.artworkUri.orEmpty()}" },
+                hasPrevious = prevTrack != null,
+                hasNext = nextTrack != null
+            )
+        }
 
         if (track != null) {
             val trackChanged = lastRenderedTrackId != track.id
             lastRenderedTrackId = track.id
+            val titleChanged = binding.tvStyle3Title.text?.toString() != track.title
             if (trackChanged && !state.theme.reduceAnimations) {
                 binding.tvStyle3Title.animate().cancel()
                 binding.tvStyle3Title.alpha = 0.25f
-                binding.tvStyle3Title.text = track.title
+                if (titleChanged) {
+                    binding.tvStyle3Title.text = track.title
+                }
                 binding.tvStyle3Title.animate().alpha(1f).setDuration(200L).start()
-            } else {
+            } else if (titleChanged) {
                 binding.tvStyle3Title.text = track.title
             }
-            binding.tvStyle3Title.isSelected = true
-            binding.tvStyle3Artist.text = track.artist
-            binding.tvStyle3LyricsTitle.text = track.title
-            binding.tvStyle3LyricsArtist.text = track.artist
-            binding.tvStyle3QueueTitle.text = track.title
+            if (!binding.tvStyle3Title.isSelected) {
+                binding.tvStyle3Title.isSelected = true
+            }
+            if (binding.tvStyle3Artist.text?.toString() != track.artist) {
+                binding.tvStyle3Artist.text = track.artist
+            }
+            if (binding.tvStyle3LyricsTitle.text?.toString() != track.title) {
+                binding.tvStyle3LyricsTitle.text = track.title
+            }
+            if (binding.tvStyle3LyricsArtist.text?.toString() != track.artist) {
+                binding.tvStyle3LyricsArtist.text = track.artist
+            }
+            if (binding.tvStyle3QueueTitle.text?.toString() != track.title) {
+                binding.tvStyle3QueueTitle.text = track.title
+            }
 
             binding.btnStyle3Favorite.isEnabled = true
             binding.btnStyle3Favorite.setImageResource(
@@ -734,7 +767,7 @@ class PlayerStyle3Controller(
             )
 
             val artKey = track.artworkUri ?: "__placeholder__"
-            if (lastArtworkKey != artKey) {
+            if (!deferHeavyWork && lastArtworkKey != artKey) {
                 lastArtworkKey = artKey
                 val artUri = track.parsedArtworkUri()
                 binding.ivStyle3Artwork75.load(artUri) {
@@ -757,13 +790,22 @@ class PlayerStyle3Controller(
             }
         } else {
             lastRenderedTrackId = null
-            binding.tvStyle3Title.text = context.getString(R.string.empty_track_title)
-            binding.tvStyle3Artist.text = context.getString(R.string.empty_track_artist)
-            binding.tvStyle3QueueTitle.text = context.getString(R.string.style2_tab_queue)
+            val emptyTitle = context.getString(R.string.empty_track_title)
+            val emptyArtist = context.getString(R.string.empty_track_artist)
+            val queueTabLabel = context.getString(R.string.style2_tab_queue)
+            if (binding.tvStyle3Title.text?.toString() != emptyTitle) {
+                binding.tvStyle3Title.text = emptyTitle
+            }
+            if (binding.tvStyle3Artist.text?.toString() != emptyArtist) {
+                binding.tvStyle3Artist.text = emptyArtist
+            }
+            if (binding.tvStyle3QueueTitle.text?.toString() != queueTabLabel) {
+                binding.tvStyle3QueueTitle.text = queueTabLabel
+            }
             binding.btnStyle3Favorite.isEnabled = false
             binding.btnStyle3Favorite.setImageResource(R.drawable.ic_heart_outline)
             binding.btnStyle3Favorite.imageTintList = ColorStateList.valueOf(0x66FFFFFF)
-            if (lastArtworkKey != "__empty__") {
+            if (!deferHeavyWork && lastArtworkKey != "__empty__") {
                 lastArtworkKey = "__empty__"
                 binding.ivStyle3Artwork75.setImageResource(R.drawable.artwork_vixy_placeholder_1796229770135)
                 binding.ivStyle3LyricsArt.setImageResource(R.drawable.artwork_vixy_placeholder_1796229770135)
@@ -775,9 +817,11 @@ class PlayerStyle3Controller(
         val currentIdx = state.currentQueueIndex.takeIf { it in baseQueue.indices }
             ?: baseQueue.indexOfFirst { it.id == track?.id }
         val trackId = track?.id
-        if (lastSubmittedQueueSource !== baseQueue ||
-            lastSubmittedQueueIdx != currentIdx ||
-            lastSubmittedQueueTrackId != trackId
+        if (!deferHeavyWork && (
+                lastSubmittedQueueSource !== baseQueue ||
+                    lastSubmittedQueueIdx != currentIdx ||
+                    lastSubmittedQueueTrackId != trackId
+            )
         ) {
             lastSubmittedQueueSource = baseQueue
             lastSubmittedQueueIdx = currentIdx

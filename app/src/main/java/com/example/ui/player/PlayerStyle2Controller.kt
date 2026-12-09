@@ -723,7 +723,8 @@ class PlayerStyle2Controller(
         state: PlayerUiState,
         palette: VeyraResolvedColors,
         downloadingIds: Set<String>,
-        sleepTimerMinutes: Int?
+        sleepTimerMinutes: Int?,
+        deferHeavyWork: Boolean = false
     ) {
         latestState = state
         latestPalette = palette
@@ -773,25 +774,39 @@ class PlayerStyle2Controller(
         binding.carouselStyle2Artwork.reduceAnimations = state.theme.reduceAnimations
         val prevTrack = state.previousTrack
         val nextTrack = state.nextTrack
-        binding.carouselStyle2Artwork.bindTracks(
-            previousArtworkUri = prevTrack?.parsedArtworkUri(),
-            previousKey = prevTrack?.let { "${it.id}_${it.artworkUri.orEmpty()}" },
-            currentArtworkUri = track?.parsedArtworkUri(),
-            currentKey = track?.let { "${it.id}_${it.artworkUri.orEmpty()}" },
-            nextArtworkUri = nextTrack?.parsedArtworkUri(),
-            nextKey = nextTrack?.let { "${it.id}_${it.artworkUri.orEmpty()}" },
-            hasPrevious = prevTrack != null,
-            hasNext = nextTrack != null
-        )
+        if (!deferHeavyWork) {
+            binding.carouselStyle2Artwork.bindTracks(
+                previousArtworkUri = prevTrack?.parsedArtworkUri(),
+                previousKey = prevTrack?.let { "${it.id}_${it.artworkUri.orEmpty()}" },
+                currentArtworkUri = track?.parsedArtworkUri(),
+                currentKey = track?.let { "${it.id}_${it.artworkUri.orEmpty()}" },
+                nextArtworkUri = nextTrack?.parsedArtworkUri(),
+                nextKey = nextTrack?.let { "${it.id}_${it.artworkUri.orEmpty()}" },
+                hasPrevious = prevTrack != null,
+                hasNext = nextTrack != null
+            )
+        }
 
         if (track != null) {
-            binding.tvStyle2Title.text = track.title
-            binding.tvStyle2Artist.text = track.artist
-            binding.tvStyle2SingTitle.text = track.title
-            binding.tvStyle2SingArtist.text = track.artist
-            binding.tvStyle2QueueNowTitle.text = track.title
+            if (binding.tvStyle2Title.text?.toString() != track.title) {
+                binding.tvStyle2Title.text = track.title
+            }
+            if (binding.tvStyle2Artist.text?.toString() != track.artist) {
+                binding.tvStyle2Artist.text = track.artist
+            }
+            if (binding.tvStyle2SingTitle.text?.toString() != track.title) {
+                binding.tvStyle2SingTitle.text = track.title
+            }
+            if (binding.tvStyle2SingArtist.text?.toString() != track.artist) {
+                binding.tvStyle2SingArtist.text = track.artist
+            }
+            if (binding.tvStyle2QueueNowTitle.text?.toString() != track.title) {
+                binding.tvStyle2QueueNowTitle.text = track.title
+            }
             binding.tvStyle2QueueNowTitle.setTextColor(palette.accent)
-            binding.tvStyle2QueueNowArtist.text = track.artist
+            if (binding.tvStyle2QueueNowArtist.text?.toString() != track.artist) {
+                binding.tvStyle2QueueNowArtist.text = track.artist
+            }
 
             binding.tvStyle2AudioSpec.text = formatStyle2AudioSpec(track)
 
@@ -807,7 +822,7 @@ class PlayerStyle2Controller(
             )
 
             val artKey = track.artworkUri ?: "__placeholder__"
-            if (lastArtworkKey != artKey) {
+            if (!deferHeavyWork && lastArtworkKey != artKey) {
                 lastArtworkKey = artKey
                 val artUri = track.parsedArtworkUri()
                 binding.ivStyle2Artwork75.load(artUri) {
@@ -821,7 +836,7 @@ class PlayerStyle2Controller(
                     error(R.drawable.artwork_vixy_placeholder_1796229770135)
                 }
             }
-            if (lastQueueNowArtKey != artKey) {
+            if (!deferHeavyWork && lastQueueNowArtKey != artKey) {
                 lastQueueNowArtKey = artKey
                 binding.ivStyle2QueueNowArt.load(track.parsedArtworkUri()) {
                     size(128, 128)
@@ -858,9 +873,11 @@ class PlayerStyle2Controller(
         val currentIdx = state.currentQueueIndex.takeIf { it in baseQueue.indices }
             ?: baseQueue.indexOfFirst { it.id == track?.id }
         val trackId = track?.id
-        if (lastSubmittedQueueSource !== baseQueue ||
-            lastSubmittedQueueIdx != currentIdx ||
-            lastSubmittedQueueTrackId != trackId
+        if (!deferHeavyWork && (
+                lastSubmittedQueueSource !== baseQueue ||
+                    lastSubmittedQueueIdx != currentIdx ||
+                    lastSubmittedQueueTrackId != trackId
+            )
         ) {
             lastSubmittedQueueSource = baseQueue
             lastSubmittedQueueIdx = currentIdx

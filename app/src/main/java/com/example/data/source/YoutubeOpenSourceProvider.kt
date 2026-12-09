@@ -11,6 +11,7 @@ import com.example.data.model.RemoteSourceError
 import com.example.data.model.ResolvedAudioStream
 import com.example.data.model.SearchResultPage
 import com.example.data.model.Track
+import com.example.data.preferences.AudioQualityTier
 import com.example.data.source.innertube.YouTubeMusicInnerTubeClient
 import com.example.data.source.newpipe.NewPipeCatalogClient
 import com.example.data.source.newpipe.NewPipeStreamResolver
@@ -30,8 +31,16 @@ import kotlin.coroutines.coroutineContext
  */
 class YoutubeOpenSourceProvider(
     private val newPipeClient: NewPipeCatalogClient = NewPipeCatalogClient(),
-    private val client: YouTubeMusicInnerTubeClient = YouTubeMusicInnerTubeClient()
+    private val client: YouTubeMusicInnerTubeClient = YouTubeMusicInnerTubeClient(),
+    private val qualityProvider: () -> AudioQualityTier = { AudioQualityTier.HIGH }
 ) : AudioSourceProvider {
+
+    private data class CachedCandidateList(
+        val candidates: List<ResolvedAudioStream>,
+        val expiresAtMs: Long
+    ) {
+        fun isExpired(nowMs: Long = System.currentTimeMillis()): Boolean = nowMs >= expiresAtMs
+    }
 
     override val providerId: String = PROVIDER_ID
     override val displayName: String = "NewPipeExtractor · YouTube Music"
@@ -39,10 +48,14 @@ class YoutubeOpenSourceProvider(
     override val supportsRemoteSearch: Boolean = true
 
     private val resolvedUrlCache = ConcurrentHashMap<String, ResolvedAudioStream>()
+    private val extractedCandidatesCache = ConcurrentHashMap<String, CachedCandidateList>()
     private val failedUrlsByTrack = ConcurrentHashMap<String, MutableSet<String>>()
 
+    private fun cacheKey(trackId: String, tier: AudioQualityTier): String = "${trackId}:${tier.key}"
+
     override fun invalidateCachedStream(trackId: String, failedStreamUrl: String?) {
-        resolvedUrlCache.remove(trackId)
+        val prefix = "${trackId}:"
+        resolvedUrlCache.keys.removeIf { it == trackId || it.startsWith(prefix) }
         if (!failedStreamUrl.isNullOrBlank()) {
             val failedSet = failedUrlsByTrack.getOrPut(trackId) {
                 java.util.Collections.synchronizedSet(LinkedHashSet())
@@ -293,21 +306,22 @@ class YoutubeOpenSourceProvider(
     override suspend fun resolvePlayableStream(track: Track): ResolvedAudioStream =
         withContext(Dispatchers.IO) {
             val videoId = extractVideoId(track.uri)
+            val tier = qualityProvider()
             val excluded = failedUrlsByTrack[track.id]?.toSet().orEmpty()
-            val cached = resolvedUrlCache[track.id]
+            val tierKey = cacheKey(track.id, tier)
+            val cached = resolvedUrlCache[tierKey]
             if (cached != null && !cached.isExpired() && cached.streamUrl !in excluded) {
                 return@withContext cached
             }
 
             coroutineContext.ensureActive()
             try {
-                newPipeClient.resolveAudioStream(
+                resolveForTierUsingCandidateCache(
                     videoId = videoId,
                     trackId = track.id,
-                    excludedUrls = excluded
-                ).also {
-                    resolvedUrlCache[track.id] = it
-                }
+                    tier = tier,
+                    excluded = excluded
+                )
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (remote: RemoteSourceError) {
@@ -326,20 +340,21 @@ class YoutubeOpenSourceProvider(
     fun resolveStreamBlocking(vixyUri: String): ResolvedAudioStream {
         val videoId = extractVideoId(vixyUri)
         val trackId = "yt_$videoId"
+        val tier = qualityProvider()
         val excluded = failedUrlsByTrack[trackId]?.toSet().orEmpty()
-        val cached = resolvedUrlCache[trackId]
+        val tierKey = cacheKey(trackId, tier)
+        val cached = resolvedUrlCache[tierKey]
         if (cached != null && !cached.isExpired() && cached.streamUrl !in excluded) {
             return cached
         }
 
         return try {
-            newPipeClient.resolveAudioStream(
+            resolveForTierUsingCandidateCache(
                 videoId = videoId,
                 trackId = trackId,
-                excludedUrls = excluded
-            ).also {
-                resolvedUrlCache[trackId] = it
-            }
+                tier = tier,
+                excluded = excluded
+            )
         } catch (e: IOException) {
             throw e
         } catch (e: RemoteSourceError) {
@@ -347,6 +362,42 @@ class YoutubeOpenSourceProvider(
         } catch (e: Exception) {
             throw IOException("Failed to resolve remote audio stream: ${e.message}", e)
         }
+    }
+
+    private fun resolveForTierUsingCandidateCache(
+        videoId: String,
+        trackId: String,
+        tier: AudioQualityTier,
+        excluded: Set<String>
+    ): ResolvedAudioStream {
+        val tierKey = cacheKey(trackId, tier)
+        val candidateSnapshot = extractedCandidatesCache[videoId]
+        if (candidateSnapshot != null && !candidateSnapshot.isExpired()) {
+            val reselected = newPipeClient.selectStreamFromCandidates(
+                candidates = candidateSnapshot.candidates.map { it.copy(trackId = trackId) },
+                qualityTier = tier,
+                excludedUrls = excluded
+            )
+            if (reselected != null) {
+                resolvedUrlCache[tierKey] = reselected
+                return reselected
+            }
+        }
+
+        val result = newPipeClient.resolveAudioStreamWithCandidates(
+            videoId = videoId,
+            trackId = trackId,
+            excludedUrls = excluded,
+            qualityTier = tier
+        )
+        if (result.allCandidates.isNotEmpty()) {
+            extractedCandidatesCache[videoId] = CachedCandidateList(
+                candidates = result.allCandidates,
+                expiresAtMs = result.selectedStream.expiresAtMs
+            )
+        }
+        resolvedUrlCache[tierKey] = result.selectedStream
+        return result.selectedStream
     }
 
     @Throws(IOException::class)

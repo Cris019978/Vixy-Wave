@@ -206,6 +206,35 @@ class PlaybackController(
         syncFromPlayer(mediaController)
     }
 
+    /**
+     * Hot-swaps the currently playing item (e.g. after switching streaming audio quality)
+     * while preserving its exact millisecond position, queue context, and play/pause state.
+     */
+    fun reloadCurrentTrackAtCurrentPosition(updatedTrack: Track? = null) {
+        val mediaController = controller ?: return
+        val currentIdx = mediaController.currentMediaItemIndex
+        val count = mediaController.mediaItemCount
+        if (currentIdx !in 0 until count) return
+
+        val exactPositionMs = mediaController.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = mediaController.isPlaying || mediaController.playWhenReady
+
+        val currentQueue = (0 until count).mapNotNull { idx ->
+            if (idx == currentIdx && updatedTrack != null) {
+                updatedTrack
+            } else {
+                PlaybackQueueManager.toTrack(mediaController.getMediaItemAt(idx))
+            }
+        }
+        if (currentQueue.isEmpty()) return
+
+        val items = PlaybackQueueManager.toMediaItems(currentQueue)
+        mediaController.setMediaItems(items, currentIdx, exactPositionMs)
+        mediaController.prepare()
+        mediaController.playWhenReady = wasPlaying
+        syncFromPlayer(mediaController, refreshQueue = true)
+    }
+
     fun enqueueTrack(track: Track) {
         enqueueTracks(listOf(track))
     }

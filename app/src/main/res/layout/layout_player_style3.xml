@@ -179,21 +179,9 @@
                 app:layout_constraintEnd_toEndOf="@id/carouselStyle3Artwork">
 
                 <ImageButton
-                    android:id="@+id/btnStyle3VisualMore"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
-                    android:background="@drawable/bg_style2_circle_dark"
-                    android:contentDescription="@string/style3_more_actions_cd"
-                    android:padding="10dp"
-                    android:scaleType="centerInside"
-                    android:src="@drawable/ic_more_horiz"
-                    app:tint="@color/vixy_text_primary" />
-
-                <ImageButton
                     android:id="@+id/btnStyle3VisualExpand"
                     android:layout_width="40dp"
                     android:layout_height="40dp"
-                    android:layout_marginStart="8dp"
                     android:background="@drawable/bg_style2_circle_dark"
                     android:contentDescription="@string/style3_visual_expand_cd"
                     android:padding="10dp"
@@ -393,8 +381,6 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:ellipsize="marquee"
-                    android:focusable="true"
-                    android:focusableInTouchMode="true"
                     android:fontFamily="@font/space_grotesk"
                     android:marqueeRepeatLimit="marquee_forever"
                     android:scrollHorizontally="true"
@@ -588,7 +574,7 @@
                 app:tint="@color/vixy_text_primary" />
         </LinearLayout>
 
-        <!-- BOTTOM 5-BUTTON UTILITY ROW: [Queue] [Timer/Badge] [Shuffle] [Lyrics] [Repeat] -->
+        <!-- BOTTOM 6-BUTTON UTILITY ROW: [Queue] [Timer/Badge] [Shuffle] [Lyrics] [Repeat] [More] -->
         <LinearLayout
             android:id="@+id/style3BottomUtilityRow"
             android:layout_width="wrap_content"
@@ -603,11 +589,11 @@
 
             <ImageButton
                 android:id="@+id/btnStyle3Queue"
-                android:layout_width="48dp"
+                android:layout_width="45dp"
                 android:layout_height="48dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/action_queue"
-                android:padding="13dp"
+                android:padding="12dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_queue_music"
                 app:tint="@color/vixy_text_primary" />
@@ -616,12 +602,12 @@
                 android:id="@+id/btnStyle3Timer"
                 android:layout_width="wrap_content"
                 android:layout_height="38dp"
-                android:layout_marginHorizontal="2dp"
+                android:layout_marginHorizontal="1dp"
                 android:clickable="true"
                 android:contentDescription="@string/style3_timer_cd"
                 android:focusable="true"
-                android:minWidth="48dp"
-                android:paddingHorizontal="8dp">
+                android:minWidth="45dp"
+                android:paddingHorizontal="6dp">
 
                 <ImageView
                     android:id="@+id/ivStyle3TimerIcon"
@@ -639,7 +625,7 @@
                     android:layout_gravity="center"
                     android:fontFamily="@font/jetbrains_mono"
                     android:fontFeatureSettings="tnum"
-                    android:paddingHorizontal="6dp"
+                    android:paddingHorizontal="5dp"
                     android:textColor="@color/vixy_pure_black"
                     android:textSize="12sp"
                     android:textStyle="bold"
@@ -649,36 +635,47 @@
 
             <ImageButton
                 android:id="@+id/btnStyle3Shuffle"
-                android:layout_width="48dp"
+                android:layout_width="45dp"
                 android:layout_height="48dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/action_shuffle"
-                android:padding="13dp"
+                android:padding="12dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_shuffle"
                 app:tint="#99FFFFFF" />
 
             <ImageButton
                 android:id="@+id/btnStyle3Lyrics"
-                android:layout_width="48dp"
+                android:layout_width="45dp"
                 android:layout_height="48dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/cd_lyrics_toggle"
-                android:padding="13dp"
+                android:padding="12dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_lyrics"
                 app:tint="@color/vixy_text_primary" />
 
             <ImageButton
                 android:id="@+id/btnStyle3Repeat"
-                android:layout_width="48dp"
+                android:layout_width="45dp"
                 android:layout_height="48dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="@string/action_repeat"
-                android:padding="13dp"
+                android:padding="12dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/ic_repeat"
                 app:tint="#99FFFFFF" />
+
+            <ImageButton
+                android:id="@+id/btnStyle3More"
+                android:layout_width="45dp"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/style3_more_actions_cd"
+                android:padding="12dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_more_horiz"
+                app:tint="@color/vixy_text_primary" />
         </LinearLayout>
     </com.example.ui.views.PullDownConstraintLayout>
 

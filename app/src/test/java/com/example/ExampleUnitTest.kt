@@ -1863,4 +1863,302 @@ class ExampleUnitTest {
         assertEquals(6, emptySummaries.size)
         assertTrue(emptySummaries.all { it.isEmpty && it.count == 0 })
     }
+
+    @Test
+    fun `audioQualitySelector maps LOW, STANDARD, and HIGH to 160 kbps Opus cap with automatic fallbacks`() {
+        val lowOpus = ResolvedAudioStream("yt_q", "https://cdn/low.opus", "OPUS", 48, 48000)
+        val medOpus = ResolvedAudioStream("yt_q", "https://cdn/med.opus", "OPUS", 70, 48000)
+        val stdM4a = ResolvedAudioStream("yt_q", "https://cdn/std.m4a", "M4A", 128, 44100)
+        val highOpus = ResolvedAudioStream("yt_q", "https://cdn/high.opus", "OPUS", 160, 48000)
+        val fullList = listOf(lowOpus, medOpus, stdM4a, highOpus)
+
+        assertEquals(
+            highOpus.streamUrl,
+            com.example.data.source.AudioQualitySelector.selectBestStream(
+                fullList,
+                com.example.data.preferences.AudioQualityTier.HIGH
+            )?.streamUrl
+        )
+        assertEquals(
+            stdM4a.streamUrl,
+            com.example.data.source.AudioQualitySelector.selectBestStream(
+                fullList,
+                com.example.data.preferences.AudioQualityTier.STANDARD
+            )?.streamUrl
+        )
+        assertEquals(
+            lowOpus.streamUrl,
+            com.example.data.source.AudioQualitySelector.selectBestStream(
+                fullList,
+                com.example.data.preferences.AudioQualityTier.LOW
+            )?.streamUrl
+        )
+
+        // Fallback when song lacks 160 kbps: HIGH takes highest available (128 M4A)
+        val limitedList = listOf(lowOpus, stdM4a)
+        assertEquals(
+            stdM4a.streamUrl,
+            com.example.data.source.AudioQualitySelector.selectBestStream(
+                limitedList,
+                com.example.data.preferences.AudioQualityTier.HIGH
+            )?.streamUrl
+        )
+
+        // Fallback when song lacks ~128 kbps: STANDARD selects intermediate midpoint
+        val gappedList = listOf(lowOpus, medOpus, highOpus)
+        assertEquals(
+            medOpus.streamUrl,
+            com.example.data.source.AudioQualitySelector.selectBestStream(
+                gappedList,
+                com.example.data.preferences.AudioQualityTier.STANDARD
+            )?.streamUrl
+        )
+
+        // Single stream fallback never fails across all 3 tiers
+        val singleOnly = listOf(ResolvedAudioStream("yt_q", "https://cdn/only.m4a", "M4A", 96, 44100))
+        com.example.data.preferences.AudioQualityTier.entries.forEach { tier ->
+            assertEquals(
+                "https://cdn/only.m4a",
+                com.example.data.source.AudioQualitySelector.selectBestStream(singleOnly, tier)?.streamUrl
+            )
+        }
+
+        // Opus wins tie-break at equal bitrate
+        val stdOpus = ResolvedAudioStream("yt_q", "https://cdn/std.opus", "OPUS", 128, 48000)
+        assertEquals(
+            stdOpus.streamUrl,
+            com.example.data.source.AudioQualitySelector.selectBestStream(
+                listOf(stdM4a, stdOpus),
+                com.example.data.preferences.AudioQualityTier.STANDARD
+            )?.streamUrl
+        )
+    }
+
+    @Test
+    fun `youtubeOpenSourceProvider reuses extracted candidate pool across quality hot-swaps without re-extracting`() {
+        var extractionCount = 0
+        var activeTier = com.example.data.preferences.AudioQualityTier.HIGH
+
+        val candidates = listOf(
+            ResolvedAudioStream("yt_swap", "https://cdn/48.opus", "OPUS", 48, 48000),
+            ResolvedAudioStream("yt_swap", "https://cdn/128.m4a", "M4A", 128, 44100),
+            ResolvedAudioStream("yt_swap", "https://cdn/160.opus", "OPUS", 160, 48000)
+        )
+
+        val stubResolver = object : AudioStreamResolver {
+            override fun resolveStream(
+                videoId: String,
+                trackId: String,
+                excludedUrls: Set<String>
+            ): ResolvedAudioStream = candidates.last()
+
+            override fun resolveStreamWithCandidates(
+                videoId: String,
+                trackId: String,
+                excludedUrls: Set<String>,
+                qualityTier: com.example.data.preferences.AudioQualityTier
+            ): com.example.data.source.innertube.StreamResolutionResult {
+                extractionCount++
+                val chosen = com.example.data.source.AudioQualitySelector.selectBestStream(
+                    candidates = candidates,
+                    tier = qualityTier,
+                    excludedUrls = excludedUrls
+                ) ?: candidates.first()
+                return com.example.data.source.innertube.StreamResolutionResult(
+                    selectedStream = chosen,
+                    allCandidates = candidates
+                )
+            }
+        }
+
+        val provider = YoutubeOpenSourceProvider(
+            newPipeClient = NewPipeCatalogClient(streamResolver = stubResolver),
+            qualityProvider = { activeTier }
+        )
+
+        // First resolution extracts once and selects HIGH (160 kbps Opus)
+        val first = provider.resolveStreamBlocking("vixy-yt://swapVideo1")
+        assertEquals(160, first.bitrateKbps)
+        assertEquals("OPUS", first.codec)
+        assertEquals(1, extractionCount)
+
+        // Hot-swapping to STANDARD and LOW reuses in-memory candidates with zero re-extraction
+        activeTier = com.example.data.preferences.AudioQualityTier.STANDARD
+        val second = provider.resolveStreamBlocking("vixy-yt://swapVideo1")
+        assertEquals(128, second.bitrateKbps)
+        assertEquals("M4A", second.codec)
+        assertEquals(1, extractionCount)
+
+        activeTier = com.example.data.preferences.AudioQualityTier.LOW
+        val third = provider.resolveStreamBlocking("vixy-yt://swapVideo1")
+        assertEquals(48, third.bitrateKbps)
+        assertEquals("OPUS", third.codec)
+        assertEquals(1, extractionCount)
+    }
+
+    @Test
+    fun `vixyAudioFocusController handles call transient pause, notification smooth ducking, and user pause cleanly`() {
+        var focusRequestResult = android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        var abandonCount = 0
+        var lastRampFrom: Float? = null
+        var lastRampTo: Float? = null
+
+        class FakeTarget : com.example.playback.AudioFocusTarget {
+            override var isPlaying: Boolean = false
+            override var playWhenReady: Boolean = false
+            private var currentVolume: Float = 1.0f
+            override val volume: Float get() = currentVolume
+            var playCalls = 0
+            var pauseCalls = 0
+            override fun play() {
+                playCalls++
+                isPlaying = true
+                playWhenReady = true
+            }
+            override fun pause() {
+                pauseCalls++
+                isPlaying = false
+                playWhenReady = false
+            }
+            override fun setVolume(volume: Float) {
+                currentVolume = volume
+            }
+        }
+
+        val target = FakeTarget()
+        val platform = object : com.example.playback.AudioFocusPlatform {
+            override fun requestAudioFocus(listener: android.media.AudioManager.OnAudioFocusChangeListener): Int =
+                focusRequestResult
+
+            override fun abandonAudioFocus(listener: android.media.AudioManager.OnAudioFocusChangeListener) {
+                abandonCount++
+            }
+
+            override fun animateVolume(
+                from: Float,
+                to: Float,
+                durationMs: Long,
+                onUpdate: (Float) -> Unit
+            ) {
+                lastRampFrom = from
+                lastRampTo = to
+                onUpdate(to)
+            }
+
+            override fun cancelVolumeAnimation() = Unit
+        }
+
+        val controller = com.example.playback.VixyAudioFocusController(target, platform)
+
+        // 1. Start playback -> focus granted
+        target.play()
+        assertTrue(controller.onPlaybackRequested())
+        assertTrue(controller.hasAudioFocus)
+        assertEquals(1.0f, target.volume, 0.01f)
+
+        // 2. Notification arrives -> smooth duck down without pausing, then restore on GAIN
+        controller.onAudioFocusChange(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        assertTrue(controller.isDucked)
+        assertTrue(target.isPlaying)
+        assertEquals(1.0f, lastRampFrom ?: -1f, 0.01f)
+        assertEquals(com.example.playback.VixyAudioFocusController.DUCK_VOLUME, target.volume, 0.01f)
+
+        controller.onAudioFocusChange(android.media.AudioManager.AUDIOFOCUS_GAIN)
+        assertFalse(controller.isDucked)
+        assertEquals(1.0f, target.volume, 0.01f)
+        assertEquals(1.0f, lastRampTo ?: -1f, 0.01f)
+
+        // 3. Incoming call -> pauses playback and resumes when call ends
+        controller.onAudioFocusChange(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        assertFalse(target.isPlaying)
+        assertTrue(controller.resumeOnFocusGain)
+
+        controller.onAudioFocusChange(android.media.AudioManager.AUDIOFOCUS_GAIN)
+        assertTrue(target.isPlaying)
+        assertFalse(controller.resumeOnFocusGain)
+
+        // 4. User manually pauses during a transient loss -> does NOT auto-resume on GAIN
+        controller.onAudioFocusChange(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+        assertTrue(controller.resumeOnFocusGain)
+        controller.onPlaybackPausedOrEnded()
+        assertFalse(controller.resumeOnFocusGain)
+        controller.onAudioFocusChange(android.media.AudioManager.AUDIOFOCUS_GAIN)
+        assertFalse(target.isPlaying)
+
+        // 5. Competing app permanent focus loss -> pauses and abandons focus without auto-resume
+        target.play()
+        assertTrue(controller.onPlaybackRequested())
+        controller.onAudioFocusChange(android.media.AudioManager.AUDIOFOCUS_LOSS)
+        assertFalse(target.isPlaying)
+        assertFalse(controller.hasAudioFocus)
+        assertTrue(abandonCount >= 1)
+
+        // 6. Delayed focus while phone call is ongoing -> stays paused until GAIN arrives
+        focusRequestResult = android.media.AudioManager.AUDIOFOCUS_REQUEST_DELAYED
+        target.play()
+        assertFalse(controller.onPlaybackRequested())
+        assertFalse(target.isPlaying)
+        assertTrue(controller.resumeOnFocusGain)
+
+        controller.onAudioFocusChange(android.media.AudioManager.AUDIOFOCUS_GAIN)
+        assertTrue(target.isPlaying)
+        assertFalse(controller.resumeOnFocusGain)
+    }
+
+    @Test
+    fun `buildPureOnlineSearchState excludes local tracks and produces strictly online results`() {
+        val localTrack = Track(
+            id = "loc_daft_1",
+            title = "Get Lucky (Local MP3)",
+            artist = "Daft Punk",
+            album = "Downloads",
+            durationMs = 240_000L,
+            uri = "content://media/external/audio/99",
+            sourceType = AudioSourceType.LOCAL,
+            providerId = "local_mediastore",
+            isCachedOffline = true
+        )
+        val onlineTrack = Track(
+            id = "yt_daft_1",
+            title = "Instant Crush",
+            artist = "Daft Punk",
+            album = "Random Access Memories",
+            durationMs = 337_000L,
+            uri = "vixy-yt://a5uQMwRMHcs",
+            sourceType = AudioSourceType.REMOTE_FREE,
+            providerId = YoutubeOpenSourceProvider.PROVIDER_ID,
+            isCachedOffline = false
+        )
+        val catalog = com.example.data.model.CatalogSearchResult(
+            query = "Daft Punk",
+            filter = RemoteSearchFilter.ALL,
+            songs = listOf(localTrack, onlineTrack),
+            artists = listOf(
+                com.example.data.model.RemoteArtistResult(
+                    id = "art_daft",
+                    browseId = "UC_daft",
+                    name = "Daft Punk",
+                    subtitle = "Artista",
+                    providerId = YoutubeOpenSourceProvider.PROVIDER_ID
+                )
+            ),
+            providerId = YoutubeOpenSourceProvider.PROVIDER_ID
+        )
+
+        val state = com.example.data.repository.TrackRepository.buildPureOnlineSearchState(
+            query = "Daft Punk",
+            filter = RemoteSearchFilter.ALL,
+            pageToken = null,
+            catalog = catalog
+        )
+        assertTrue(state is com.example.data.model.RemoteLoadState.Success)
+        val page = (state as com.example.data.model.RemoteLoadState.Success).data
+        assertEquals(listOf("yt_daft_1"), page.items.map { it.id })
+        assertTrue(page.items.none { it.sourceType == AudioSourceType.LOCAL })
+        assertTrue(
+            page.artistShortcuts.all {
+                it.origin == com.example.data.model.ArtistOriginKind.ONLINE
+            }
+        )
+    }
 }
