@@ -586,7 +586,7 @@
                         android:maxLines="2"
                         android:text="@string/settings_player_style_one"
                         android:textColor="@color/vixy_text_primary"
-                        android:textSize="11.5sp"
+                        android:textSize="12sp"
                         android:textStyle="bold" />
                 </LinearLayout>
 
@@ -594,7 +594,7 @@
                     android:id="@+id/cardPreviewPlayerStyle2"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginHorizontal="4dp"
+                    android:layout_marginStart="6dp"
                     android:layout_weight="1"
                     android:clickable="true"
                     android:focusable="true"
@@ -652,14 +652,22 @@
                         android:maxLines="2"
                         android:text="@string/settings_player_style_two"
                         android:textColor="@color/vixy_text_secondary"
-                        android:textSize="11.5sp" />
+                        android:textSize="12sp" />
                 </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:baselineAligned="false"
+                android:orientation="horizontal">
 
                 <LinearLayout
                     android:id="@+id/cardPreviewPlayerStyle3"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="6dp"
+                    android:layout_marginEnd="6dp"
                     android:layout_weight="1"
                     android:clickable="true"
                     android:focusable="true"
@@ -717,7 +725,77 @@
                         android:maxLines="2"
                         android:text="@string/settings_player_style_three"
                         android:textColor="@color/vixy_text_secondary"
-                        android:textSize="11.5sp" />
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/cardPreviewPlayerStyle4"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_horizontal"
+                    android:orientation="vertical">
+
+                    <FrameLayout
+                        android:id="@+id/framePreviewPlayerStyle4"
+                        android:layout_width="match_parent"
+                        android:layout_height="74dp"
+                        android:background="@drawable/bg_preview_card_normal"
+                        android:padding="10dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:gravity="center"
+                            android:orientation="vertical">
+
+                            <View
+                                android:layout_width="28dp"
+                                android:layout_height="28dp"
+                                android:background="@drawable/bg_preview_card_normal"
+                                android:backgroundTint="#1E1E1E" />
+
+                            <View
+                                android:layout_width="38dp"
+                                android:layout_height="7dp"
+                                android:layout_marginTop="5dp"
+                                android:background="@drawable/bg_style4_codec_pill" />
+
+                            <View
+                                android:layout_width="14dp"
+                                android:layout_height="14dp"
+                                android:layout_marginTop="4dp"
+                                android:background="@drawable/bg_style4_play_square" />
+                        </LinearLayout>
+
+                        <ImageView
+                            android:id="@+id/ivCheckPlayerStyle4"
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:layout_gravity="bottom|start"
+                            android:background="@drawable/bg_hairline_pill"
+                            android:backgroundTint="@color/veyra_accent_signal_red"
+                            android:importantForAccessibility="no"
+                            android:padding="3dp"
+                            android:src="@drawable/ic_check"
+                            android:visibility="gone"
+                            app:tint="@color/vixy_text_primary" />
+                    </FrameLayout>
+
+                    <TextView
+                        android:id="@+id/tvPreviewPlayerStyle4Label"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:fontFamily="@font/space_grotesk"
+                        android:gravity="center"
+                        android:maxLines="2"
+                        android:text="@string/settings_player_style_four"
+                        android:textColor="@color/vixy_text_secondary"
+                        android:textSize="12sp" />
                 </LinearLayout>
             </LinearLayout>
 

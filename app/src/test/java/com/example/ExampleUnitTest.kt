@@ -2161,4 +2161,64 @@ class ExampleUnitTest {
             }
         )
     }
+
+    @Test
+    fun `style 4 technical skin resolves enum, formats codec pill, and computes morph interpolation accurately`() {
+        assertEquals(
+            PlayerVisualStyle.STYLE_FOUR_TECHNICAL,
+            PlayerVisualStyle.fromId("style_four_technical")
+        )
+
+        val opusTrack = Track(
+            id = "yt_op1",
+            title = "blud (Slowed)",
+            artist = "raen",
+            album = "Single",
+            durationMs = 132_000L,
+            uri = "vixy-yt://op1",
+            sourceType = AudioSourceType.REMOTE_FREE,
+            codec = "opus",
+            bitrateKbps = 132
+        )
+        assertEquals(
+            "Opus · 132 kbps",
+            com.example.ui.player.PlayerStyle4Controller.formatStyle4CodecSpec(opusTrack)
+        )
+        assertEquals(
+            "FLAC",
+            com.example.ui.player.PlayerStyle4Controller.formatStyle4CodecSpec(
+                opusTrack.copy(codec = "flac", bitrateKbps = null)
+            )
+        )
+        assertEquals(
+            "AUDIO",
+            com.example.ui.player.PlayerStyle4Controller.formatStyle4CodecSpec(null)
+        )
+
+        assertEquals(
+            1f,
+            com.example.ui.player.PlayerStyle4Controller.computeStyle4ControlsFadeAlpha(0f),
+            0.001f
+        )
+        assertEquals(
+            0f,
+            com.example.ui.player.PlayerStyle4Controller.computeStyle4ControlsFadeAlpha(0.5f),
+            0.001f
+        )
+        assertEquals(
+            1f,
+            com.example.ui.player.PlayerStyle4Controller.computeStyle4OverlayAlpha(0.70f),
+            0.001f
+        )
+        assertEquals(
+            0f,
+            com.example.ui.player.PlayerStyle4Controller.computeStyle4OverlayAlpha(1f),
+            0.001f
+        )
+        assertEquals(
+            11f,
+            com.example.ui.player.PlayerStyle4Controller.lerp(0f, 22f, 0.5f),
+            0.001f
+        )
+    }
 }

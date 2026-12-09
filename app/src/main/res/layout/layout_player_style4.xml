@@ -1,0 +1,949 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.example.ui.views.PullDownConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/playerStyleFourContainer"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/vixy_pure_black"
+    android:clipChildren="false"
+    android:clipToPadding="false"
+    android:visibility="gone">
+
+    <!-- MAIN CONTENT STAGE -->
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:id="@+id/style4MainStage"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:paddingHorizontal="20dp"
+        android:paddingTop="14dp"
+        android:paddingBottom="16dp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <!-- TOP CONTEXT HEADER (No collapse button row - pull down anywhere to minimize as in Video 2) -->
+        <LinearLayout
+            android:id="@+id/style4TopContextHeader"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent">
+
+            <TextView
+                android:id="@+id/tvStyle4NowPlayingLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="@font/space_grotesk"
+                android:maxLines="1"
+                android:text="@string/style4_now_playing_label"
+                android:textColor="#9EFFFFFF"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/tvStyle4ContextTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:ellipsize="end"
+                android:fontFamily="@font/space_grotesk"
+                android:maxLines="1"
+                android:textColor="@color/vixy_text_primary"
+                android:textSize="16sp"
+                android:textStyle="bold"
+                tools:text="blud (Slowed) radio" />
+        </LinearLayout>
+
+        <!-- SWIPEABLE 1:1 ARTWORK STAGE -->
+        <androidx.constraintlayout.widget.ConstraintLayout
+            android:id="@+id/style4ArtworkStage"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:layout_marginTop="16dp"
+            android:layout_marginBottom="18dp"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            app:layout_constraintBottom_toTopOf="@id/style4MetaRow"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/style4TopContextHeader">
+
+            <com.example.ui.views.SwipeableArtworkCarouselView
+                android:id="@+id/carouselStyle4Artwork"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintDimensionRatio="1:1"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toTopOf="parent" />
+        </androidx.constraintlayout.widget.ConstraintLayout>
+
+        <!-- INLINE LYRICS STAGE (Replaces Header + Artwork + Meta cleanly above Scrubber, Video 1 00:00) -->
+        <androidx.constraintlayout.widget.ConstraintLayout
+            android:id="@+id/style4LyricsStage"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:layout_marginTop="6dp"
+            android:layout_marginBottom="10dp"
+            android:visibility="gone"
+            app:layout_constraintBottom_toTopOf="@id/style4ScrubberSection"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvStyle4Lyrics"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:clipToPadding="false"
+                android:paddingHorizontal="6dp"
+                android:paddingTop="18dp"
+                android:paddingBottom="18dp"
+                app:layout_constraintBottom_toTopOf="@id/style4LyricsMiniBar"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toTopOf="parent"
+                tools:listitem="@layout/item_style2_lyric_line" />
+
+            <ScrollView
+                android:id="@+id/scrollStyle4LyricsPlain"
+                android:layout_width="0dp"
+                android:layout_height="0dp"
+                android:clipToPadding="false"
+                android:paddingBottom="18dp"
+                android:scrollbars="none"
+                android:visibility="gone"
+                app:layout_constraintBottom_toTopOf="@id/style4LyricsMiniBar"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toTopOf="parent">
+
+                <TextView
+                    android:id="@+id/tvStyle4LyricsPlain"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="@font/space_grotesk"
+                    android:gravity="center"
+                    android:lineSpacingMultiplier="1.32"
+                    android:paddingHorizontal="10dp"
+                    android:paddingTop="20dp"
+                    android:textColor="@color/vixy_text_primary"
+                    android:textSize="21sp"
+                    android:textStyle="bold" />
+            </ScrollView>
+
+            <LinearLayout
+                android:id="@+id/style4LyricsEmptyGroup"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:paddingHorizontal="20dp"
+                android:visibility="gone"
+                app:layout_constraintBottom_toTopOf="@id/style4LyricsMiniBar"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toTopOf="parent">
+
+                <TextView
+                    android:id="@+id/tvStyle4LyricsEmptyTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="@font/space_grotesk"
+                    android:gravity="center"
+                    android:text="@string/style4_lyrics_not_found"
+                    android:textColor="#D0FFFFFF"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnStyle4LyricsRetry"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginTop="4dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:fontFamily="@font/space_grotesk"
+                    android:gravity="center"
+                    android:paddingHorizontal="14dp"
+                    android:text="@string/style4_lyrics_retry"
+                    android:textColor="@color/vixy_text_primary"
+                    android:textSize="13.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <com.example.ui.views.MorphingLoaderView
+                android:id="@+id/style4LyricsLoader"
+                android:layout_width="46dp"
+                android:layout_height="46dp"
+                android:visibility="gone"
+                app:layout_constraintBottom_toTopOf="@id/style4LyricsMiniBar"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toTopOf="parent"
+                app:vixyAccentColor="@color/vixy_text_primary"
+                app:vixyLobeCount="7"
+                app:vixyStrokeWidth="2.5dp" />
+
+            <!-- Compact Track Bar pinned above Scrubber inside Lyrics State -->
+            <LinearLayout
+                android:id="@+id/style4LyricsMiniBar"
+                android:layout_width="0dp"
+                android:layout_height="56dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintStart_toStartOf="parent">
+
+                <com.google.android.material.imageview.ShapeableImageView
+                    android:id="@+id/ivStyle4LyricsArt"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:contentDescription="@string/cd_album_art"
+                    android:scaleType="centerCrop"
+                    android:src="@drawable/artwork_vixy_placeholder_1796229770135"
+                    app:shapeAppearanceOverlay="@style/ShapeAppearance.Vixy.SoftThumb" />
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tvStyle4LyricsTitle"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="marquee"
+                        android:fontFamily="@font/space_grotesk"
+                        android:marqueeRepeatLimit="marquee_forever"
+                        android:scrollHorizontally="true"
+                        android:singleLine="true"
+                        android:textColor="@color/vixy_text_primary"
+                        android:textSize="15sp"
+                        android:textStyle="bold"
+                        tools:text="blud (Slowed)" />
+
+                    <TextView
+                        android:id="@+id/tvStyle4LyricsArtist"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="?attr/selectableItemBackground"
+                        android:clickable="true"
+                        android:ellipsize="end"
+                        android:focusable="true"
+                        android:fontFamily="@font/space_grotesk"
+                        android:maxLines="1"
+                        android:textColor="#A8FFFFFF"
+                        android:textSize="13sp"
+                        tools:text="raen" />
+                </LinearLayout>
+
+                <ImageButton
+                    android:id="@+id/btnStyle4LyricsClose"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/lyrics_close"
+                    android:padding="11dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_fullscreen"
+                    app:tint="@color/vixy_text_primary" />
+
+                <ImageButton
+                    android:id="@+id/btnStyle4LyricsMore"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/action_player_more"
+                    android:padding="11dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_more_horiz"
+                    app:tint="@color/vixy_text_primary" />
+            </LinearLayout>
+        </androidx.constraintlayout.widget.ConstraintLayout>
+
+        <!-- TRACK METADATA + HEART & MORE VERT ROW -->
+        <LinearLayout
+            android:id="@+id/style4MetaRow"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            app:layout_constraintBottom_toTopOf="@id/style4ScrubberSection"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tvStyle4Title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="marquee"
+                    android:fontFamily="@font/space_grotesk"
+                    android:marqueeRepeatLimit="marquee_forever"
+                    android:scrollHorizontally="true"
+                    android:singleLine="true"
+                    android:text="@string/empty_track_title"
+                    android:textColor="@color/vixy_text_primary"
+                    android:textSize="22sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvStyle4Artist"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="?attr/selectableItemBackground"
+                    android:clickable="true"
+                    android:ellipsize="end"
+                    android:focusable="true"
+                    android:fontFamily="@font/space_grotesk"
+                    android:maxLines="1"
+                    android:minHeight="32dp"
+                    android:paddingTop="2dp"
+                    android:paddingEnd="8dp"
+                    android:text="@string/empty_track_artist"
+                    android:textColor="#AEFFFFFF"
+                    android:textSize="15sp" />
+            </LinearLayout>
+
+            <ImageButton
+                android:id="@+id/btnStyle4Favorite"
+                android:layout_width="44dp"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/action_toggle_favorite"
+                android:padding="10dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_heart_outline"
+                app:tint="@color/vixy_text_primary" />
+
+            <ImageButton
+                android:id="@+id/btnStyle4More"
+                android:layout_width="40dp"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/action_player_more"
+                android:padding="9dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_more_vert"
+                app:tint="@color/vixy_text_primary" />
+        </LinearLayout>
+
+        <!-- THIN SCRUBBER + [0:00] [Opus · 132 kbps] [-2:12] -->
+        <LinearLayout
+            android:id="@+id/style4ScrubberSection"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:orientation="vertical"
+            app:layout_constraintBottom_toTopOf="@id/style4TransportRow"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent">
+
+            <SeekBar
+                android:id="@+id/seekStyle4Progress"
+                android:layout_width="match_parent"
+                android:layout_height="24dp"
+                android:max="1000"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:progressDrawable="@drawable/bg_style4_seekbar"
+                android:splitTrack="false"
+                android:thumb="@drawable/bg_style4_seek_thumb"
+                android:thumbOffset="3dp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/tvStyle4Elapsed"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="@font/jetbrains_mono"
+                    android:fontFeatureSettings="tnum"
+                    android:minWidth="46dp"
+                    android:text="@string/time_zero"
+                    android:textColor="#BAFFFFFF"
+                    android:textSize="11.5sp" />
+
+                <FrameLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1">
+
+                    <TextView
+                        android:id="@+id/tvStyle4CodecPill"
+                        android:layout_width="wrap_content"
+                        android:layout_height="26dp"
+                        android:layout_gravity="center"
+                        android:background="@drawable/bg_style4_codec_pill"
+                        android:fontFamily="@font/space_grotesk"
+                        android:gravity="center"
+                        android:maxLines="1"
+                        android:paddingHorizontal="12dp"
+                        android:textColor="@color/vixy_text_primary"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold"
+                        tools:text="Opus • 132 kbps" />
+                </FrameLayout>
+
+                <TextView
+                    android:id="@+id/tvStyle4Remaining"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="@font/jetbrains_mono"
+                    android:fontFeatureSettings="tnum"
+                    android:gravity="end"
+                    android:minWidth="46dp"
+                    android:text="@string/time_remaining_zero"
+                    android:textColor="#BAFFFFFF"
+                    android:textSize="11.5sp" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 5-BUTTON TRANSPORT ROW: [Shuffle] [Prev] [Rounded-Square Play] [Next] [Repeat] -->
+        <LinearLayout
+            android:id="@+id/style4TransportRow"
+            android:layout_width="0dp"
+            android:layout_height="64dp"
+            android:layout_marginBottom="18dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            app:layout_constraintBottom_toTopOf="@id/style4VolumeRow"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent">
+
+            <ImageButton
+                android:id="@+id/btnStyle4Shuffle"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/action_shuffle"
+                android:padding="13dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_shuffle"
+                app:tint="#88FFFFFF" />
+
+            <Space
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <ImageButton
+                android:id="@+id/btnStyle4Previous"
+                android:layout_width="52dp"
+                android:layout_height="52dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/action_previous"
+                android:padding="11dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_skip_previous"
+                app:tint="@color/vixy_text_primary" />
+
+            <Space
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="0.7" />
+
+            <FrameLayout
+                android:id="@+id/btnStyle4PlayPause"
+                android:layout_width="60dp"
+                android:layout_height="60dp"
+                android:background="@drawable/bg_style4_play_square"
+                android:clickable="true"
+                android:contentDescription="@string/action_play_pause"
+                android:focusable="true">
+
+                <ImageView
+                    android:id="@+id/ivStyle4PlayPauseIcon"
+                    android:layout_width="26dp"
+                    android:layout_height="26dp"
+                    android:layout_gravity="center"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_play"
+                    app:tint="@color/vixy_pure_black" />
+
+                <com.example.ui.views.MorphingLoaderView
+                    android:id="@+id/style4PlayMorphLoader"
+                    android:layout_width="30dp"
+                    android:layout_height="30dp"
+                    android:layout_gravity="center"
+                    android:visibility="gone"
+                    app:vixyAccentColor="@color/vixy_pure_black"
+                    app:vixyLobeCount="8"
+                    app:vixyStrokeWidth="2.5dp" />
+            </FrameLayout>
+
+            <Space
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="0.7" />
+
+            <ImageButton
+                android:id="@+id/btnStyle4Next"
+                android:layout_width="52dp"
+                android:layout_height="52dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/action_next"
+                android:padding="11dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_skip_next"
+                app:tint="@color/vixy_text_primary" />
+
+            <Space
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <ImageButton
+                android:id="@+id/btnStyle4Repeat"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/action_repeat"
+                android:padding="13dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_repeat"
+                app:tint="#88FFFFFF" />
+        </LinearLayout>
+
+        <!-- INLINE HARDWARE VOLUME BAR + BLUETOOTH OUTPUT ICON -->
+        <LinearLayout
+            android:id="@+id/style4VolumeRow"
+            android:layout_width="0dp"
+            android:layout_height="42dp"
+            android:layout_marginBottom="14dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            app:layout_constraintBottom_toTopOf="@id/style4BottomBar"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent">
+
+            <ImageView
+                android:id="@+id/ivStyle4VolDown"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_volume_down"
+                app:tint="#A8FFFFFF" />
+
+            <SeekBar
+                android:id="@+id/seekStyle4Volume"
+                android:layout_width="0dp"
+                android:layout_height="32dp"
+                android:layout_marginHorizontal="8dp"
+                android:layout_weight="1"
+                android:contentDescription="@string/style4_volume_cd"
+                android:max="100"
+                android:paddingStart="4dp"
+                android:paddingEnd="4dp"
+                android:progressDrawable="@drawable/bg_style4_seekbar"
+                android:splitTrack="false"
+                android:thumb="@drawable/bg_style4_seek_thumb"
+                android:thumbOffset="3dp" />
+
+            <ImageView
+                android:id="@+id/ivStyle4VolUp"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_volume_up"
+                app:tint="#A8FFFFFF" />
+
+            <ImageButton
+                android:id="@+id/btnStyle4Bluetooth"
+                android:layout_width="44dp"
+                android:layout_height="42dp"
+                android:layout_marginStart="6dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/style4_bluetooth_cd"
+                android:padding="11dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_bluetooth"
+                app:tint="#B8FFFFFF" />
+        </LinearLayout>
+
+        <!-- BOTTOM 4-ICON BAR: [Lyrics] [Queue] [Share] [Timer] -->
+        <LinearLayout
+            android:id="@+id/style4BottomBar"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent">
+
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1">
+
+                <ImageButton
+                    android:id="@+id/btnStyle4Lyrics"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:layout_gravity="center"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/cd_lyrics_toggle"
+                    android:padding="11dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_lyrics"
+                    app:tint="#B8FFFFFF" />
+            </FrameLayout>
+
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1">
+
+                <ImageButton
+                    android:id="@+id/btnStyle4Queue"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:layout_gravity="center"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/action_queue"
+                    android:padding="11dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_queue_music"
+                    app:tint="#B8FFFFFF" />
+            </FrameLayout>
+
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1">
+
+                <ImageButton
+                    android:id="@+id/btnStyle4Share"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:layout_gravity="center"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/player_option_share"
+                    android:padding="11dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_share"
+                    app:tint="#B8FFFFFF" />
+            </FrameLayout>
+
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1">
+
+                <FrameLayout
+                    android:id="@+id/btnStyle4Timer"
+                    android:layout_width="wrap_content"
+                    android:layout_height="38dp"
+                    android:layout_gravity="center"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:clickable="true"
+                    android:contentDescription="@string/style3_timer_cd"
+                    android:focusable="true"
+                    android:minWidth="44dp"
+                    android:paddingHorizontal="6dp">
+
+                    <ImageView
+                        android:id="@+id/ivStyle4TimerIcon"
+                        android:layout_width="21dp"
+                        android:layout_height="21dp"
+                        android:layout_gravity="center"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_moon"
+                        app:tint="#B8FFFFFF" />
+
+                    <TextView
+                        android:id="@+id/tvStyle4TimerBadge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="center"
+                        android:fontFamily="@font/jetbrains_mono"
+                        android:fontFeatureSettings="tnum"
+                        android:paddingHorizontal="6dp"
+                        android:textColor="@color/vixy_pure_black"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold"
+                        android:visibility="gone"
+                        tools:text="14:59" />
+                </FrameLayout>
+            </FrameLayout>
+        </LinearLayout>
+    </androidx.constraintlayout.widget.ConstraintLayout>
+
+    <!-- FULL QUEUE OVERLAY (Video 1 00:21 & 00:23) -->
+    <com.example.ui.views.TopDragHandleLayout
+        android:id="@+id/style4QueueOverlay"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:background="#FF0A0A0A"
+        android:clickable="true"
+        android:elevation="22dp"
+        android:focusable="true"
+        android:orientation="vertical"
+        android:paddingHorizontal="18dp"
+        android:paddingTop="12dp"
+        android:paddingBottom="14dp"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <View
+            android:layout_width="42dp"
+            android:layout_height="4dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginBottom="12dp"
+            android:background="@drawable/bg_hairline_pill"
+            android:backgroundTint="#48FFFFFF" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="@font/space_grotesk"
+                    android:text="@string/action_queue"
+                    android:textColor="@color/vixy_text_primary"
+                    android:textSize="22sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvStyle4QueueSummary"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:fontFamily="@font/jetbrains_mono"
+                    android:textColor="#94FFFFFF"
+                    android:textSize="12sp"
+                    tools:text="50 canciones · 1:25:43" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/btnStyle4QueueClear"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:background="@drawable/bg_style4_tile_dark"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFamily="@font/space_grotesk"
+                android:gravity="center"
+                android:paddingHorizontal="14dp"
+                android:text="@string/style2_queue_clear"
+                android:textColor="#DEFFFFFF"
+                android:textSize="12.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:fontFamily="@font/space_grotesk"
+            android:text="@string/style4_queue_now_playing"
+            android:textColor="#9AFFFFFF"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:id="@+id/style4QueueCurrentCard"
+            android:layout_width="match_parent"
+            android:layout_height="64dp"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_style4_tile_dark"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="10dp">
+
+            <com.google.android.material.imageview.ShapeableImageView
+                android:id="@+id/ivStyle4QueueCurArt"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:contentDescription="@string/cd_album_art"
+                android:scaleType="centerCrop"
+                android:src="@drawable/artwork_vixy_placeholder_1796229770135"
+                app:shapeAppearanceOverlay="@style/ShapeAppearance.Vixy.SoftThumb" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tvStyle4QueueCurTitle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:fontFamily="@font/space_grotesk"
+                    android:maxLines="1"
+                    android:textColor="@color/vixy_text_primary"
+                    android:textSize="14.5sp"
+                    android:textStyle="bold"
+                    tools:text="blud (Slowed)" />
+
+                <TextView
+                    android:id="@+id/tvStyle4QueueCurArtist"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:fontFamily="@font/space_grotesk"
+                    android:maxLines="1"
+                    android:textColor="#9EFFFFFF"
+                    android:textSize="12.5sp"
+                    tools:text="raen" />
+            </LinearLayout>
+
+            <ImageButton
+                android:id="@+id/btnStyle4QueueCurMore"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/action_player_more"
+                android:padding="11dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_more_vert"
+                app:tint="#BAFFFFFF" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:fontFamily="@font/space_grotesk"
+            android:text="@string/style4_queue_up_next"
+            android:textColor="#9AFFFFFF"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvStyle4QueueEmpty"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:fontFamily="@font/space_grotesk"
+            android:gravity="center"
+            android:text="@string/style2_queue_empty"
+            android:textColor="#88FFFFFF"
+            android:textSize="13.5sp"
+            android:visibility="gone" />
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/rvStyle4Queue"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="6dp"
+            android:layout_weight="1"
+            android:clipToPadding="false"
+            tools:listitem="@layout/item_style2_queue_track" />
+
+        <!-- Bottom Shuffle + Repeat Pills (Video 1 00:21 & 00:23) -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="46dp"
+            android:layout_marginTop="10dp"
+            android:gravity="center"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:id="@+id/btnStyle4QueueShuffle"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_style4_tile_dark"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="horizontal"
+                android:paddingHorizontal="14dp">
+
+                <ImageView
+                    android:id="@+id/ivStyle4QueueShuffleIcon"
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_shuffle"
+                    app:tint="@color/vixy_text_primary" />
+
+                <TextView
+                    android:id="@+id/tvStyle4QueueShuffle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:fontFamily="@font/space_grotesk"
+                    android:text="@string/action_shuffle"
+                    android:textColor="@color/vixy_text_primary"
+                    android:textSize="13.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/btnStyle4QueueRepeat"
+                android:layout_width="0dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_style4_tile_dark"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:orientation="horizontal"
+                android:paddingHorizontal="14dp">
+
+                <ImageView
+                    android:id="@+id/ivStyle4QueueRepeatIcon"
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_repeat"
+                    app:tint="@color/vixy_text_primary" />
+
+                <TextView
+                    android:id="@+id/tvStyle4QueueRepeat"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:fontFamily="@font/space_grotesk"
+                    android:text="@string/action_repeat"
+                    android:textColor="@color/vixy_text_primary"
+                    android:textSize="13.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+    </com.example.ui.views.TopDragHandleLayout>
+</com.example.ui.views.PullDownConstraintLayout>

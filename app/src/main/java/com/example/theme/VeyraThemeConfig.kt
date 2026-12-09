@@ -92,7 +92,8 @@ enum class ArtworkDisplayStyle(val id: String) {
 enum class PlayerVisualStyle(val id: String) {
     STYLE_ONE_IMMERSIVE("style_one_immersive"),
     STYLE_TWO_MODULAR("style_two_modular"),
-    STYLE_THREE_CAPSULE("style_three_capsule");
+    STYLE_THREE_CAPSULE("style_three_capsule"),
+    STYLE_FOUR_TECHNICAL("style_four_technical");
 
     companion object {
         fun fromId(id: String?): PlayerVisualStyle =

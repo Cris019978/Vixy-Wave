@@ -1083,6 +1083,21 @@
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent"
             app:layout_constraintWidth_max="540dp" />
+
+        <!-- ============================================================ -->
+        <!-- PLAYER STYLE 4: TÉCNICO (VIDEOS 1 & 2)                       -->
+        <!-- ============================================================ -->
+        <include
+            android:id="@+id/playerStyleFourInclude"
+            layout="@layout/layout_player_style4"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:visibility="gone"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            app:layout_constraintWidth_max="540dp" />
     </androidx.constraintlayout.widget.ConstraintLayout>
 
 </FrameLayout>

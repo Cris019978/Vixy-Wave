@@ -479,4 +479,30 @@
     <string name="style3_queue_header_fmt">%1$d canciones · %2$s</string>
     <string name="style3_visual_expand_cd">Alternar relación panorámica</string>
     <string name="style3_more_actions_cd">Más acciones de reproducción</string>
+
+    <!-- Player Style 4 (Técnico · Videos 1 & 2) -->
+    <string name="settings_player_style_four">Estilo 4 · Técnico</string>
+    <string name="style4_now_playing_label">Reproduciendo ahora</string>
+    <string name="style4_radio_suffix_fmt">%1$s radio</string>
+    <string name="style4_lyrics_not_found">Letra no encontrada</string>
+    <string name="style4_lyrics_retry">Reintentar</string>
+    <string name="style4_volume_cd">Control de volumen</string>
+    <string name="style4_bluetooth_cd">Salida Bluetooth y audio</string>
+    <string name="style4_more_actions">Más acciones</string>
+    <string name="style4_less_actions">Volver</string>
+    <string name="style4_section_song">Canción</string>
+    <string name="style4_section_sound">Sonido</string>
+    <string name="style4_copy_link">Copiar enlace</string>
+    <string name="style4_link_copied">Enlace copiado al portapapeles</string>
+    <string name="style4_play_next">Reproducir siguiente</string>
+    <string name="style4_add_to_queue">Añadir a la cola</string>
+    <string name="style4_download">Descargar</string>
+    <string name="style4_download_sub">Escuchar sin conexión</string>
+    <string name="style4_view_artist">Ver artista</string>
+    <string name="style4_details">Detalles</string>
+    <string name="style4_opt_playlist">Playlist</string>
+    <string name="style4_opt_radio">Radio</string>
+    <string name="style4_opt_timer">Temporizador</string>
+    <string name="style4_queue_now_playing">Reproduciendo ahora</string>
+    <string name="style4_queue_up_next">A continuación</string>
 </resources>

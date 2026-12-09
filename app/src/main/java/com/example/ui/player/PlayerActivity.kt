@@ -8,6 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Outline
+import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.Shader
 import android.graphics.Typeface
@@ -18,6 +20,7 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.text.format.Formatter
 import android.view.View
+import android.view.ViewOutlineProvider
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.PathInterpolator
 import android.view.inputmethod.EditorInfo
@@ -147,6 +150,7 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var artistTopTracksAdapter: ArtistTopTracksAdapter
     private lateinit var style2Controller: PlayerStyle2Controller
     private lateinit var style3Controller: PlayerStyle3Controller
+    private lateinit var style4Controller: PlayerStyle4Controller
     private lateinit var navDockController: FloatingNavDockController
     private lateinit var miniPlayerController: MiniPlayerStyleController
 
@@ -158,6 +162,26 @@ class PlayerActivity : AppCompatActivity() {
     private var isPlayerTransitionAnimating = false
     private var hasDeferredRenderAfterTransition = false
     private var lastMiniPlayerTopY: Float = -1f
+    private var cachedMiniPlayerRectInRoot: RectF? = null
+    private var cachedMiniArtRectInRoot: RectF? = null
+    private var style4MorphProgress: Float = 0f
+    private var style4MorphAnimator: ValueAnimator? = null
+    private val style4MorphClipRect = RectF()
+    private var style4MorphClipRadiusPx: Float = 0f
+    private val style4MorphOutlineProvider = object : ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: Outline) {
+            val w = view.width
+            val h = view.height
+            if (w <= 0 || h <= 0) return
+            outline.setRoundRect(
+                style4MorphClipRect.left.toInt().coerceIn(0, w),
+                style4MorphClipRect.top.toInt().coerceIn(0, h),
+                style4MorphClipRect.right.toInt().coerceIn(0, w),
+                style4MorphClipRect.bottom.toInt().coerceIn(0, h),
+                style4MorphClipRadiusPx
+            )
+        }
+    }
     private var lastLoadedArtworkKey: String? = null
     private var lastLoadedNextArtworkKey: String? = null
     private var lastMiniTrackId: String? = null
@@ -212,6 +236,10 @@ class PlayerActivity : AppCompatActivity() {
                     state.theme.playerStyle == PlayerVisualStyle.STYLE_THREE_CAPSULE &&
                     ::style3Controller.isInitialized &&
                     style3Controller.handleBack() -> Unit
+                state.isPlayerExpanded &&
+                    state.theme.playerStyle == PlayerVisualStyle.STYLE_FOUR_TECHNICAL &&
+                    ::style4Controller.isInitialized &&
+                    style4Controller.handleBack() -> Unit
                 isLyricsVisible -> setLyricsOverlayVisible(false)
                 state.isPlayerExpanded -> viewModel.collapsePlayer()
                 viewModel.collectionDetail.value != null -> viewModel.closeCollectionDetail()
@@ -258,6 +286,9 @@ class PlayerActivity : AppCompatActivity() {
         }
         if (::miniPlayerController.isInitialized) {
             miniPlayerController.onLifecycleResume()
+        }
+        if (::style4Controller.isInitialized) {
+            style4Controller.syncSystemVolume()
         }
     }
 
@@ -330,6 +361,14 @@ class PlayerActivity : AppCompatActivity() {
             }
             if (::style3Controller.isInitialized) {
                 style3Controller.applyEdgeToEdgeInsets(
+                    left = systemBars.left,
+                    top = systemBars.top,
+                    right = systemBars.right,
+                    bottom = systemBars.bottom
+                )
+            }
+            if (::style4Controller.isInitialized) {
+                style4Controller.applyEdgeToEdgeInsets(
                     left = systemBars.left,
                     top = systemBars.top,
                     right = systemBars.right,
@@ -824,6 +863,9 @@ class PlayerActivity : AppCompatActivity() {
         appearanceUi.cardPreviewPlayerStyle3.setOnClickListener {
             viewModel.setPlayerStyle(PlayerVisualStyle.STYLE_THREE_CAPSULE)
         }
+        appearanceUi.cardPreviewPlayerStyle4.setOnClickListener {
+            viewModel.setPlayerStyle(PlayerVisualStyle.STYLE_FOUR_TECHNICAL)
+        }
         appearanceUi.cardPreviewMiniClassic.setOnClickListener {
             viewModel.setMiniPlayerStyle(MiniPlayerVisualStyle.CLASSIC_BAR)
         }
@@ -1054,6 +1096,81 @@ class PlayerActivity : AppCompatActivity() {
         style3Controller.setArtworkDisplayStyle(viewModel.uiState.value.theme.artworkStyle)
         style3Controller.applyAmbientPalette(currentAmbientPalette)
 
+        val style4PullDownListener = object : TopDragHandleLayout.OnPullDownListener {
+            override fun onPullProgress(offsetY: Float) {
+                style4MorphAnimator?.cancel()
+                val overlay = binding.fullPlayerOverlay
+                val density = resources.displayMetrics.density
+                val heightPx = (overlay.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels).toFloat()
+                val dragRange = (heightPx * 0.56f).coerceAtLeast(240f * density)
+                val progress = (offsetY / dragRange).coerceIn(0f, 1f)
+                homeUi.homeContainer.animate().cancel()
+                homeUi.homeContainer.scaleX = 1f
+                homeUi.homeContainer.scaleY = 1f
+                homeUi.homeContainer.alpha = 1f
+                applyStyle4MorphProgress(progress)
+            }
+
+            override fun onPullReleased(offsetY: Float, velocityY: Float) {
+                val overlay = binding.fullPlayerOverlay
+                val density = resources.displayMetrics.density
+                val heightPx = (overlay.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels).toFloat()
+                val shouldCollapse = PullDownGestureLogic.shouldCommitCollapse(
+                    offsetY = offsetY,
+                    velocityY = velocityY,
+                    containerHeightPx = heightPx,
+                    thresholdDp = 112f,
+                    maxFraction = 0.20f,
+                    velocityThreshold = 780f,
+                    minVelocityDistanceDp = 24f,
+                    density = density
+                )
+                animateStyle4MorphTo(
+                    targetProgress = if (shouldCollapse) 1f else 0f,
+                    durationMs = if (viewModel.uiState.value.theme.reduceAnimations) 50L else if (shouldCollapse) 235L else 200L,
+                    onEnd = {
+                        if (shouldCollapse) {
+                            renderedExpandedState = false
+                            overlay.visibility = View.GONE
+                            overlay.alpha = 1f
+                            resetStyle4MorphOutline()
+                            viewModel.collapsePlayer()
+                            finishPlayerTransition()
+                        } else {
+                            resetStyle4MorphOutline()
+                        }
+                    }
+                )
+            }
+        }
+
+        style4Controller = PlayerStyle4Controller(
+            binding = binding.playerStyleFourInclude,
+            pullDownListener = style4PullDownListener,
+            onTogglePlayPause = { viewModel.togglePlayPause() },
+            onSkipPrevious = { viewModel.skipPrevious() },
+            onSkipNext = { viewModel.skipNext() },
+            onSeekTo = { posMs -> viewModel.seekTo(posMs) },
+            onToggleShuffle = { viewModel.toggleShuffle() },
+            onCycleRepeat = { viewModel.cycleRepeatMode() },
+            onToggleFavorite = { viewModel.toggleFavoriteCurrentTrack() },
+            onAddToQueue = { track -> viewModel.addSearchTrackToQueue(track) },
+            onPlayQueueIndex = { index -> viewModel.playQueueTrackAt(index) },
+            onMoveQueueUp = { index -> viewModel.moveQueueTrackUp(index) },
+            onRemoveQueueAt = { index -> viewModel.removeQueueTrackAt(index) },
+            onClearUpcomingQueue = { viewModel.clearUpcomingQueue() },
+            onLoadLyrics = { viewModel.loadLyricsForCurrentTrack() },
+            onOpenSleepTimer = { showSleepTimerDialog() },
+            onCancelSleepTimer = { viewModel.setSleepTimerMinutes(null) },
+            onOpenAudioEffects = { startEq -> showAudioEffectsSheet(startOnEqualizer = startEq) },
+            onToggleDownloadTrack = { track -> viewModel.toggleDownloadOrRemoveTrack(track) },
+            onAddToPlaylist = { track -> showAddTrackToPlaylistPickerDialog(track) },
+            onStartSimilarWave = { viewModel.startSimilarWave() },
+            onOverlayVisibilityChanged = { updateBackCallbackState() },
+            onOpenSongInfo = { showSongInfoSheet() },
+            onOpenArtistProfile = { track -> openArtistProfileFromPlayer(track) }
+        )
+
         binding.carouselStyle1Artwork.setCornerRadiusDp(28f)
         binding.carouselStyle1Artwork.onSwipeTrackListener = { toNext ->
             if (toNext) viewModel.skipNext() else viewModel.skipPrevious()
@@ -1180,6 +1297,9 @@ class PlayerActivity : AppCompatActivity() {
         }
         if (::style3Controller.isInitialized) {
             style3Controller.resetSubModes()
+        }
+        if (::style4Controller.isInitialized) {
+            style4Controller.resetSubModes()
         }
         if (isLyricsVisible) {
             setLyricsOverlayVisible(false)
@@ -1470,15 +1590,32 @@ class PlayerActivity : AppCompatActivity() {
                                 sleepTimerSeconds = viewModel.sleepTimerRemainingSeconds.value
                             )
                         }
+                        if (::style4Controller.isInitialized) {
+                            style4Controller.render(
+                                state = currentState,
+                                palette = resolvedPalette,
+                                downloadingIds = ids,
+                                sleepTimerSeconds = viewModel.sleepTimerRemainingSeconds.value
+                            )
+                        }
                     }
                 }
                 launch {
                     viewModel.sleepTimerRemainingSeconds.collect { remainingSec ->
+                        val currentState = viewModel.uiState.value
+                        val resolvedPalette = VeyraThemeResolver.resolve(this@PlayerActivity, currentState.theme)
                         if (::style3Controller.isInitialized) {
-                            val currentState = viewModel.uiState.value
                             style3Controller.render(
                                 state = currentState,
-                                palette = VeyraThemeResolver.resolve(this@PlayerActivity, currentState.theme),
+                                palette = resolvedPalette,
+                                downloadingIds = viewModel.downloadingTrackIds.value,
+                                sleepTimerSeconds = remainingSec
+                            )
+                        }
+                        if (::style4Controller.isInitialized) {
+                            style4Controller.render(
+                                state = currentState,
+                                palette = resolvedPalette,
                                 downloadingIds = viewModel.downloadingTrackIds.value,
                                 sleepTimerSeconds = remainingSec
                             )
@@ -1535,8 +1672,13 @@ class PlayerActivity : AppCompatActivity() {
             state.theme.playerStyle == PlayerVisualStyle.STYLE_THREE_CAPSULE &&
             ::style3Controller.isInitialized &&
             style3Controller.isOverlayOpen()
+        val style4Open = state.isPlayerExpanded &&
+            state.theme.playerStyle == PlayerVisualStyle.STYLE_FOUR_TECHNICAL &&
+            ::style4Controller.isInitialized &&
+            style4Controller.isOverlayOpen()
         collapseBackCallback.isEnabled = style2Open ||
             style3Open ||
+            style4Open ||
             isLyricsVisible ||
             state.isPlayerExpanded ||
             viewModel.collectionDetail.value != null ||
@@ -1566,6 +1708,7 @@ class PlayerActivity : AppCompatActivity() {
         applyDynamicBackgroundSetting(state.theme.dynamicBackground, palette)
         if (homeUi.miniPlayerBar.visibility == View.VISIBLE && homeUi.miniPlayerBar.top > 0) {
             lastMiniPlayerTopY = homeUi.miniPlayerBar.top.toFloat()
+            captureMiniPlayerTargetRects()
         }
 
         applyPlayerExpansionState(state.isPlayerExpanded, reduceAnimations = state.theme.reduceAnimations)
@@ -1594,6 +1737,15 @@ class PlayerActivity : AppCompatActivity() {
         }
         if (::style3Controller.isInitialized) {
             style3Controller.render(
+                state = state,
+                palette = palette,
+                downloadingIds = viewModel.downloadingTrackIds.value,
+                sleepTimerSeconds = viewModel.sleepTimerRemainingSeconds.value,
+                deferHeavyWork = deferHeavy
+            )
+        }
+        if (::style4Controller.isInitialized) {
+            style4Controller.render(
                 state = state,
                 palette = palette,
                 downloadingIds = viewModel.downloadingTrackIds.value,
@@ -1885,7 +2037,9 @@ class PlayerActivity : AppCompatActivity() {
 
         binding.playerRoot.setBackgroundColor(palette.background)
         homeUi.homeContainer.setBackgroundColor(palette.background)
-        binding.fullPlayerOverlay.setBackgroundColor(Color.BLACK)
+        binding.fullPlayerOverlay.setBackgroundColor(
+            if (lastAppliedPlayerStyle == PlayerVisualStyle.STYLE_FOUR_TECHNICAL) Color.TRANSPARENT else Color.BLACK
+        )
         binding.collectionDetailOverlay.setBackgroundColor(palette.background)
 
         // Loaders & buttons
@@ -2370,6 +2524,7 @@ class PlayerActivity : AppCompatActivity() {
         val isStyleOne = state.theme.playerStyle == PlayerVisualStyle.STYLE_ONE_IMMERSIVE
         val isStyleTwo = state.theme.playerStyle == PlayerVisualStyle.STYLE_TWO_MODULAR
         val isStyleThree = state.theme.playerStyle == PlayerVisualStyle.STYLE_THREE_CAPSULE
+        val isStyleFour = state.theme.playerStyle == PlayerVisualStyle.STYLE_FOUR_TECHNICAL
         appearanceUi.framePreviewPlayerStyle1.setBackgroundResource(
             if (isStyleOne) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
         )
@@ -2379,12 +2534,17 @@ class PlayerActivity : AppCompatActivity() {
         appearanceUi.framePreviewPlayerStyle3.setBackgroundResource(
             if (isStyleThree) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
         )
+        appearanceUi.framePreviewPlayerStyle4.setBackgroundResource(
+            if (isStyleFour) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
+        )
         appearanceUi.ivCheckPlayerStyle1.visibility = if (isStyleOne) View.VISIBLE else View.GONE
         appearanceUi.ivCheckPlayerStyle1.backgroundTintList = accentTint
         appearanceUi.ivCheckPlayerStyle2.visibility = if (isStyleTwo) View.VISIBLE else View.GONE
         appearanceUi.ivCheckPlayerStyle2.backgroundTintList = accentTint
         appearanceUi.ivCheckPlayerStyle3.visibility = if (isStyleThree) View.VISIBLE else View.GONE
         appearanceUi.ivCheckPlayerStyle3.backgroundTintList = accentTint
+        appearanceUi.ivCheckPlayerStyle4.visibility = if (isStyleFour) View.VISIBLE else View.GONE
+        appearanceUi.ivCheckPlayerStyle4.backgroundTintList = accentTint
         appearanceUi.tvPreviewPlayerStyle1Label.setTextColor(
             if (isStyleOne) palette.textPrimary else palette.textSecondary
         )
@@ -2393,6 +2553,9 @@ class PlayerActivity : AppCompatActivity() {
         )
         appearanceUi.tvPreviewPlayerStyle3Label.setTextColor(
             if (isStyleThree) palette.textPrimary else palette.textSecondary
+        )
+        appearanceUi.tvPreviewPlayerStyle4Label.setTextColor(
+            if (isStyleFour) palette.textPrimary else palette.textSecondary
         )
 
         val isClassicMini = state.theme.miniPlayerStyle == MiniPlayerVisualStyle.CLASSIC_BAR
@@ -2491,14 +2654,26 @@ class PlayerActivity : AppCompatActivity() {
         val containers = mapOf(
             PlayerVisualStyle.STYLE_ONE_IMMERSIVE to binding.playerStyleOneContainer,
             PlayerVisualStyle.STYLE_TWO_MODULAR to binding.playerStyleTwoInclude.root,
-            PlayerVisualStyle.STYLE_THREE_CAPSULE to binding.playerStyleThreeInclude.root
+            PlayerVisualStyle.STYLE_THREE_CAPSULE to binding.playerStyleThreeInclude.root,
+            PlayerVisualStyle.STYLE_FOUR_TECHNICAL to binding.playerStyleFourInclude.root
         )
+
+        val isTechnicalStyle4 = style == PlayerVisualStyle.STYLE_FOUR_TECHNICAL
+        binding.ivPlayerBlurredBg.visibility = if (isTechnicalStyle4) View.GONE else View.VISIBLE
+        binding.viewPlayerAmbientOverlay.visibility = if (isTechnicalStyle4) View.GONE else View.VISIBLE
+        binding.fullPlayerOverlay.setBackgroundColor(if (isTechnicalStyle4) Color.TRANSPARENT else Color.BLACK)
 
         if (style != PlayerVisualStyle.STYLE_TWO_MODULAR && ::style2Controller.isInitialized) {
             style2Controller.resetSubModes()
         }
         if (style != PlayerVisualStyle.STYLE_THREE_CAPSULE && ::style3Controller.isInitialized) {
             style3Controller.resetSubModes()
+        }
+        if (!isTechnicalStyle4) {
+            resetStyle4MorphOutline()
+            if (::style4Controller.isInitialized) {
+                style4Controller.resetSubModes()
+            }
         }
         if (style != PlayerVisualStyle.STYLE_ONE_IMMERSIVE && isLyricsVisible) {
             setLyricsOverlayVisible(false)
@@ -2607,6 +2782,9 @@ class PlayerActivity : AppCompatActivity() {
         }
         if (::style3Controller.isInitialized) {
             style3Controller.renderLyrics(lyricsState)
+        }
+        if (::style4Controller.isInitialized) {
+            style4Controller.renderLyrics(lyricsState)
         }
         when (lyricsState) {
             LyricsLoadState.Idle -> {
@@ -3331,9 +3509,13 @@ class PlayerActivity : AppCompatActivity() {
         val homeRoot = homeUi.homeContainer
         overlay.animate().cancel()
         homeRoot.animate().cancel()
+        style4MorphAnimator?.cancel()
+
+        val isStyle4 = viewModel.uiState.value.theme.playerStyle == PlayerVisualStyle.STYLE_FOUR_TECHNICAL
 
         if (isInitialRender || reduceAnimations) {
             isPlayerTransitionAnimating = false
+            resetStyle4MorphOutline()
             overlay.setLayerType(View.LAYER_TYPE_NONE, null)
             homeRoot.setLayerType(View.LAYER_TYPE_NONE, null)
             overlay.visibility = if (expanded) View.VISIBLE else View.GONE
@@ -3347,6 +3529,48 @@ class PlayerActivity : AppCompatActivity() {
             return
         }
 
+        if (isStyle4) {
+            isPlayerTransitionAnimating = true
+            homeRoot.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            homeRoot.scaleX = 1f
+            homeRoot.scaleY = 1f
+            homeRoot.alpha = 1f
+            if (expanded) {
+                captureMiniPlayerTargetRects()
+                overlay.visibility = View.VISIBLE
+                overlay.alpha = 0.001f
+                overlay.doOnPreDraw {
+                    if (renderedExpandedState != true) return@doOnPreDraw
+                    overlay.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                    applyStyle4MorphProgress(1f)
+                    animateStyle4MorphTo(
+                        targetProgress = 0f,
+                        durationMs = 300L,
+                        onEnd = {
+                            resetStyle4MorphOutline()
+                            finishPlayerTransition()
+                        }
+                    )
+                }
+            } else {
+                overlay.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                animateStyle4MorphTo(
+                    targetProgress = 1f,
+                    durationMs = 250L,
+                    onEnd = {
+                        if (renderedExpandedState == false) {
+                            overlay.visibility = View.GONE
+                            overlay.alpha = 1f
+                            resetStyle4MorphOutline()
+                        }
+                        finishPlayerTransition()
+                    }
+                )
+            }
+            return
+        }
+
+        resetStyle4MorphOutline()
         val rootHeight = (binding.playerRoot.height.takeIf { it > 0 }
             ?: resources.displayMetrics.heightPixels).toFloat()
         val miniBarTop = homeUi.miniPlayerBar.top.takeIf { it > 0 }?.toFloat()
@@ -3417,6 +3641,138 @@ class PlayerActivity : AppCompatActivity() {
                     finishPlayerTransition()
                 }
                 .start()
+        }
+    }
+
+    private fun captureMiniPlayerTargetRects() {
+        val miniBar = homeUi.miniPlayerBar
+        val root = binding.playerRoot
+        if (miniBar.width <= 0 || miniBar.height <= 0 || root.width <= 0 || root.height <= 0) return
+        val rootLoc = IntArray(2)
+        val miniLoc = IntArray(2)
+        root.getLocationInWindow(rootLoc)
+        miniBar.getLocationInWindow(miniLoc)
+        val left = (miniLoc[0] - rootLoc[0]).toFloat()
+        val top = (miniLoc[1] - rootLoc[1]).toFloat()
+        cachedMiniPlayerRectInRoot = RectF(left, top, left + miniBar.width, top + miniBar.height)
+
+        val art = homeUi.miniArtworkFrame
+        if (art.width > 0 && art.height > 0) {
+            val artLoc = IntArray(2)
+            art.getLocationInWindow(artLoc)
+            val artLeft = (artLoc[0] - rootLoc[0]).toFloat()
+            val artTop = (artLoc[1] - rootLoc[1]).toFloat()
+            cachedMiniArtRectInRoot = RectF(artLeft, artTop, artLeft + art.width, artTop + art.height)
+        }
+    }
+
+    private fun resolveStyle4TargetRects(overlayW: Float, overlayH: Float): Pair<RectF, RectF> {
+        val density = resources.displayMetrics.density
+        val cardRect = cachedMiniPlayerRectInRoot?.takeIf { it.width() > 40f && it.height() > 24f }
+            ?: run {
+                val h = 64f * density
+                val marginH = 16f * density
+                val top = lastMiniPlayerTopY.takeIf { it > 0f } ?: (overlayH - h - 84f * density)
+                RectF(marginH, top, (overlayW - marginH).coerceAtLeast(marginH + 120f), top + h)
+            }
+        val artRect = cachedMiniArtRectInRoot?.takeIf { it.width() > 16f && it.height() > 16f }
+            ?: run {
+                val artSize = 44f * density
+                val artLeft = cardRect.left + 12f * density
+                val artTop = cardRect.top + (cardRect.height() - artSize) * 0.5f
+                RectF(artLeft, artTop, artLeft + artSize, artTop + artSize)
+            }
+        return cardRect to artRect
+    }
+
+    private fun applyStyle4MorphProgress(progress: Float) {
+        val p = progress.coerceIn(0f, 1f)
+        style4MorphProgress = p
+        val overlay = binding.fullPlayerOverlay
+        val density = resources.displayMetrics.density
+        val overlayW = (overlay.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels).toFloat()
+        val overlayH = (overlay.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels).toFloat()
+
+        val (destCardRect, destArtRect) = resolveStyle4TargetRects(overlayW, overlayH)
+        style4MorphClipRect.set(
+            PlayerStyle4Controller.lerp(0f, destCardRect.left, p),
+            PlayerStyle4Controller.lerp(0f, destCardRect.top, p),
+            PlayerStyle4Controller.lerp(overlayW, destCardRect.right, p),
+            PlayerStyle4Controller.lerp(overlayH, destCardRect.bottom, p)
+        )
+        style4MorphClipRadiusPx = PlayerStyle4Controller.lerp(0f, 22f * density, p)
+
+        if (p > 0.001f) {
+            if (overlay.outlineProvider !== style4MorphOutlineProvider) {
+                overlay.outlineProvider = style4MorphOutlineProvider
+            }
+            overlay.clipToOutline = true
+            overlay.invalidateOutline()
+        } else {
+            overlay.clipToOutline = false
+            overlay.outlineProvider = ViewOutlineProvider.BACKGROUND
+        }
+
+        overlay.translationY = 0f
+        overlay.scaleX = 1f
+        overlay.scaleY = 1f
+        overlay.alpha = PlayerStyle4Controller.computeStyle4OverlayAlpha(p)
+
+        if (::style4Controller.isInitialized) {
+            style4Controller.applyMorphProgress(
+                progress = p,
+                targetArtCenterXInOverlay = destArtRect.centerX(),
+                targetArtCenterYInOverlay = destArtRect.centerY(),
+                targetArtSizePx = destArtRect.width().coerceAtLeast(28f * density)
+            )
+        }
+    }
+
+    private fun animateStyle4MorphTo(
+        targetProgress: Float,
+        durationMs: Long,
+        onEnd: () -> Unit
+    ) {
+        style4MorphAnimator?.cancel()
+        val start = style4MorphProgress.coerceIn(0f, 1f)
+        val end = targetProgress.coerceIn(0f, 1f)
+        if (kotlin.math.abs(start - end) < 0.005f || durationMs <= 0L) {
+            applyStyle4MorphProgress(end)
+            onEnd()
+            return
+        }
+        var cancelled = false
+        style4MorphAnimator = ValueAnimator.ofFloat(start, end).apply {
+            duration = durationMs
+            interpolator = fluidMotionInterpolator
+            addUpdateListener { anim ->
+                applyStyle4MorphProgress(anim.animatedValue as Float)
+            }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationCancel(animation: android.animation.Animator) {
+                    cancelled = true
+                }
+
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    if (!cancelled) {
+                        onEnd()
+                    }
+                }
+            })
+            start()
+        }
+    }
+
+    private fun resetStyle4MorphOutline() {
+        style4MorphAnimator?.cancel()
+        style4MorphProgress = 0f
+        style4MorphClipRadiusPx = 0f
+        binding.fullPlayerOverlay.apply {
+            clipToOutline = false
+            outlineProvider = ViewOutlineProvider.BACKGROUND
+        }
+        if (::style4Controller.isInitialized) {
+            style4Controller.resetMorphVisuals()
         }
     }
 
