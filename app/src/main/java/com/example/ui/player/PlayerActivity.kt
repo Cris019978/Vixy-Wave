@@ -6,7 +6,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.RectF
@@ -19,6 +21,7 @@ import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
 import android.text.format.Formatter
+import android.view.OrientationEventListener
 import android.view.View
 import android.view.ViewOutlineProvider
 import android.view.animation.DecelerateInterpolator
@@ -43,6 +46,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.doOnPreDraw
+import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -85,6 +89,7 @@ import com.example.theme.VeyraThemeState
 import com.example.theme.VeyraTimeFormatter
 import com.example.ui.views.ArtworkAmbientPalette
 import com.example.ui.views.ArtworkColorExtractor
+import com.example.ui.views.OrientationTiltDetector
 import com.example.ui.views.PullDownGestureLogic
 import com.example.ui.views.RemainingTimeProgressView
 import com.example.ui.views.SoftBlurTransformation
@@ -151,8 +156,15 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var style2Controller: PlayerStyle2Controller
     private lateinit var style3Controller: PlayerStyle3Controller
     private lateinit var style4Controller: PlayerStyle4Controller
+    private lateinit var style5Controller: PlayerStyle5Controller
+    private lateinit var ambientModeController: AmbientModeController
     private lateinit var navDockController: FloatingNavDockController
     private lateinit var miniPlayerController: MiniPlayerStyleController
+
+    private var orientationEventListener: OrientationEventListener? = null
+    private var isDeviceTiltedLandscape: Boolean = false
+    private var isAmbientModeActive: Boolean = false
+    private var ambientDismissedForCurrentTilt: Boolean = false
 
     private var queueAdapter: QueueAdapter? = null
     private var activeQueueSheetSubtitle: TextView? = null
@@ -229,6 +241,7 @@ class PlayerActivity : AppCompatActivity() {
         override fun handleOnBackPressed() {
             val state = viewModel.uiState.value
             when {
+                isAmbientModeActive -> exitAmbientMode()
                 state.isPlayerExpanded &&
                     state.theme.playerStyle == PlayerVisualStyle.STYLE_TWO_MODULAR &&
                     ::style2Controller.isInitialized &&
@@ -241,6 +254,10 @@ class PlayerActivity : AppCompatActivity() {
                     state.theme.playerStyle == PlayerVisualStyle.STYLE_FOUR_TECHNICAL &&
                     ::style4Controller.isInitialized &&
                     style4Controller.handleBack() -> Unit
+                state.isPlayerExpanded &&
+                    state.theme.playerStyle == PlayerVisualStyle.STYLE_FIVE_HARMONIA &&
+                    ::style5Controller.isInitialized &&
+                    style5Controller.handleBack() -> Unit
                 isLyricsVisible -> setLyricsOverlayVisible(false)
                 state.isPlayerExpanded -> viewModel.collapsePlayer()
                 viewModel.collectionDetail.value != null -> viewModel.closeCollectionDetail()
@@ -264,6 +281,7 @@ class PlayerActivity : AppCompatActivity() {
         setupBlurredBackdrop()
         setupHomeLists()
         setupControls()
+        setupOrientationListener()
         observeUiState()
     }
 
@@ -282,6 +300,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        orientationEventListener?.enable()
         if (::navDockController.isInitialized) {
             navDockController.onLifecycleResume()
         }
@@ -291,9 +310,11 @@ class PlayerActivity : AppCompatActivity() {
         if (::style4Controller.isInitialized) {
             style4Controller.syncSystemVolume()
         }
+        updateAmbientPromptVisibility()
     }
 
     override fun onPause() {
+        orientationEventListener?.disable()
         if (::navDockController.isInitialized) {
             navDockController.onLifecyclePause()
         }
@@ -301,6 +322,16 @@ class PlayerActivity : AppCompatActivity() {
             miniPlayerController.onLifecyclePause()
         }
         super.onPause()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        ViewCompat.requestApplyInsets(binding.playerRoot)
+        if (!isAmbientModeActive && newConfig.orientation == Configuration.ORIENTATION_PORTRAIT) {
+            isDeviceTiltedLandscape = false
+            ambientDismissedForCurrentTilt = false
+        }
+        updateAmbientPromptVisibility()
     }
 
     override fun onStop() {
@@ -330,6 +361,10 @@ class PlayerActivity : AppCompatActivity() {
         val colRvLeft = binding.rvCollectionTracks.paddingLeft
         val colRvRight = binding.rvCollectionTracks.paddingRight
         val colRvBottom = binding.rvCollectionTracks.paddingBottom
+
+        val promptLp = binding.btnAmbientRotatePrompt.layoutParams as? ConstraintLayout.LayoutParams
+        val basePromptMarginStart = promptLp?.marginStart ?: 0
+        val basePromptMarginBottom = promptLp?.bottomMargin ?: 0
 
         ViewCompat.setOnApplyWindowInsetsListener(binding.playerRoot) { _, insets ->
             val systemBars = insets.getInsets(
@@ -375,6 +410,26 @@ class PlayerActivity : AppCompatActivity() {
                     right = systemBars.right,
                     bottom = systemBars.bottom
                 )
+            }
+            if (::style5Controller.isInitialized) {
+                style5Controller.applyEdgeToEdgeInsets(
+                    left = systemBars.left,
+                    top = systemBars.top,
+                    right = systemBars.right,
+                    bottom = systemBars.bottom
+                )
+            }
+            if (::ambientModeController.isInitialized) {
+                ambientModeController.applyEdgeToEdgeInsets(
+                    left = systemBars.left,
+                    top = systemBars.top,
+                    right = systemBars.right,
+                    bottom = systemBars.bottom
+                )
+            }
+            binding.btnAmbientRotatePrompt.updateLayoutParams<ConstraintLayout.LayoutParams> {
+                marginStart = basePromptMarginStart + systemBars.left
+                bottomMargin = basePromptMarginBottom + systemBars.bottom
             }
             binding.collectionHeaderContent.updatePadding(
                 left = colHeaderLeft + systemBars.left,
@@ -867,6 +922,9 @@ class PlayerActivity : AppCompatActivity() {
         appearanceUi.cardPreviewPlayerStyle4.setOnClickListener {
             viewModel.setPlayerStyle(PlayerVisualStyle.STYLE_FOUR_TECHNICAL)
         }
+        appearanceUi.cardPreviewPlayerStyle5.setOnClickListener {
+            viewModel.setPlayerStyle(PlayerVisualStyle.STYLE_FIVE_HARMONIA)
+        }
         appearanceUi.cardPreviewMiniClassic.setOnClickListener {
             viewModel.setMiniPlayerStyle(MiniPlayerVisualStyle.CLASSIC_BAR)
         }
@@ -1173,6 +1231,49 @@ class PlayerActivity : AppCompatActivity() {
         )
         style4Controller.applyArtworkPalette(currentCoverArtworkPalette)
 
+        style5Controller = PlayerStyle5Controller(
+            binding = binding.playerStyleFiveInclude,
+            pullDownListener = style2PullDownListener,
+            onTogglePlayPause = { viewModel.togglePlayPause() },
+            onSkipPrevious = { viewModel.skipPrevious() },
+            onSkipNext = { viewModel.skipNext() },
+            onSeekTo = { posMs -> viewModel.seekTo(posMs) },
+            onToggleShuffle = { viewModel.toggleShuffle() },
+            onCycleRepeat = { viewModel.cycleRepeatMode() },
+            onToggleFavorite = { viewModel.toggleFavoriteCurrentTrack() },
+            onPlayQueueIndex = { index -> viewModel.playQueueTrackAt(index) },
+            onMoveQueueUp = { index -> viewModel.moveQueueTrackUp(index) },
+            onRemoveQueueAt = { index -> viewModel.removeQueueTrackAt(index) },
+            onClearUpcomingQueue = { viewModel.clearUpcomingQueue() },
+            onLoadLyrics = { viewModel.loadLyricsForCurrentTrack() },
+            onOpenSleepTimer = { showSleepTimerDialog() },
+            onOpenAudioEffects = { startEq -> showAudioEffectsSheet(startOnEqualizer = startEq) },
+            onAddToPlaylist = { track -> showAddTrackToPlaylistPickerDialog(track) },
+            onOpenSongInfo = { showSongInfoSheet() },
+            onOpenArtistProfile = { track -> openArtistProfileFromPlayer(track) },
+            onSetVisualizerEnabled = { enabled -> viewModel.setHarmoniaVisualizerEnabled(enabled) },
+            onSetVisualizerStyle = { style -> viewModel.setHarmoniaVisualizerStyle(style) },
+            onSetLyricsAutoScroll = { enabled -> viewModel.setHarmoniaLyricsAutoScroll(enabled) },
+            onOverlayVisibilityChanged = { updateBackCallbackState() }
+        )
+        style5Controller.applyArtworkPalette(currentCoverArtworkPalette)
+
+        ambientModeController = AmbientModeController(
+            binding = binding.ambientModeInclude,
+            onTogglePlayPause = { viewModel.togglePlayPause() },
+            onSkipPrevious = { viewModel.skipPrevious() },
+            onSkipNext = { viewModel.skipNext() },
+            onSeekTo = { posMs -> viewModel.seekTo(posMs) },
+            onToggleFavorite = { viewModel.toggleFavoriteCurrentTrack() },
+            onRequestLyrics = { viewModel.loadLyricsForCurrentTrack() },
+            onExitAmbientMode = { exitAmbientMode() }
+        )
+        ambientModeController.applyArtworkPalette(currentCoverArtworkPalette)
+
+        binding.btnAmbientRotatePrompt.setOnClickListener {
+            enterAmbientMode()
+        }
+
         binding.carouselStyle1Artwork.setCornerRadiusDp(28f)
         binding.carouselStyle1Artwork.onSwipeTrackListener = { toNext ->
             if (toNext) viewModel.skipNext() else viewModel.skipPrevious()
@@ -1302,6 +1403,12 @@ class PlayerActivity : AppCompatActivity() {
         }
         if (::style4Controller.isInitialized) {
             style4Controller.resetSubModes()
+        }
+        if (::style5Controller.isInitialized) {
+            style5Controller.resetSubModes()
+        }
+        if (isAmbientModeActive) {
+            exitAmbientMode()
         }
         if (isLyricsVisible) {
             setLyricsOverlayVisible(false)
@@ -1678,9 +1785,15 @@ class PlayerActivity : AppCompatActivity() {
             state.theme.playerStyle == PlayerVisualStyle.STYLE_FOUR_TECHNICAL &&
             ::style4Controller.isInitialized &&
             style4Controller.isOverlayOpen()
-        collapseBackCallback.isEnabled = style2Open ||
+        val style5Open = state.isPlayerExpanded &&
+            state.theme.playerStyle == PlayerVisualStyle.STYLE_FIVE_HARMONIA &&
+            ::style5Controller.isInitialized &&
+            style5Controller.isOverlayOpen()
+        collapseBackCallback.isEnabled = isAmbientModeActive ||
+            style2Open ||
             style3Open ||
             style4Open ||
+            style5Open ||
             isLyricsVisible ||
             state.isPlayerExpanded ||
             viewModel.collectionDetail.value != null ||
@@ -1755,6 +1868,21 @@ class PlayerActivity : AppCompatActivity() {
                 deferHeavyWork = deferHeavy
             )
         }
+        if (::style5Controller.isInitialized) {
+            style5Controller.render(
+                state = state,
+                palette = palette,
+                deferHeavyWork = deferHeavy
+            )
+        }
+        if (::ambientModeController.isInitialized) {
+            ambientModeController.render(
+                state = state,
+                palette = palette,
+                isAmbientVisible = isAmbientModeActive
+            )
+        }
+        updateAmbientPromptVisibility()
 
         // Morphing Loader state (Full Player)
         val loading = state.showMorphingLoader
@@ -1937,6 +2065,12 @@ class PlayerActivity : AppCompatActivity() {
                             if (::style4Controller.isInitialized) {
                                 style4Controller.applyArtworkPalette(extracted)
                             }
+                            if (::style5Controller.isInitialized) {
+                                style5Controller.applyArtworkPalette(extracted)
+                            }
+                            if (::ambientModeController.isInitialized) {
+                                ambientModeController.applyArtworkPalette(extracted)
+                            }
                             applyDynamicAmbientPalette(extracted)
                             val (miniDark, miniLight) = ArtworkColorExtractor.extractMiniPlayerPalettes(drawable)
                             if (::miniPlayerController.isInitialized) {
@@ -1947,6 +2081,12 @@ class PlayerActivity : AppCompatActivity() {
                             currentCoverArtworkPalette = null
                             if (::style4Controller.isInitialized) {
                                 style4Controller.applyArtworkPalette(null)
+                            }
+                            if (::style5Controller.isInitialized) {
+                                style5Controller.applyArtworkPalette(null)
+                            }
+                            if (::ambientModeController.isInitialized) {
+                                ambientModeController.applyArtworkPalette(null)
                             }
                             applyDynamicAmbientPalette(ArtworkColorExtractor.DEFAULT_PALETTE)
                             if (::miniPlayerController.isInitialized) {
@@ -1996,6 +2136,12 @@ class PlayerActivity : AppCompatActivity() {
                 currentCoverArtworkPalette = null
                 if (::style4Controller.isInitialized) {
                     style4Controller.applyArtworkPalette(null)
+                }
+                if (::style5Controller.isInitialized) {
+                    style5Controller.applyArtworkPalette(null)
+                }
+                if (::ambientModeController.isInitialized) {
+                    ambientModeController.applyArtworkPalette(null)
                 }
                 if (::miniPlayerController.isInitialized) {
                     miniPlayerController.updateArtworkPalettes(
@@ -2540,6 +2686,7 @@ class PlayerActivity : AppCompatActivity() {
         val isStyleTwo = state.theme.playerStyle == PlayerVisualStyle.STYLE_TWO_MODULAR
         val isStyleThree = state.theme.playerStyle == PlayerVisualStyle.STYLE_THREE_CAPSULE
         val isStyleFour = state.theme.playerStyle == PlayerVisualStyle.STYLE_FOUR_TECHNICAL
+        val isStyleFive = state.theme.playerStyle == PlayerVisualStyle.STYLE_FIVE_HARMONIA
         appearanceUi.framePreviewPlayerStyle1.setBackgroundResource(
             if (isStyleOne) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
         )
@@ -2552,6 +2699,9 @@ class PlayerActivity : AppCompatActivity() {
         appearanceUi.framePreviewPlayerStyle4.setBackgroundResource(
             if (isStyleFour) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
         )
+        appearanceUi.framePreviewPlayerStyle5.setBackgroundResource(
+            if (isStyleFive) R.drawable.bg_preview_card_selected else R.drawable.bg_preview_card_normal
+        )
         appearanceUi.ivCheckPlayerStyle1.visibility = if (isStyleOne) View.VISIBLE else View.GONE
         appearanceUi.ivCheckPlayerStyle1.backgroundTintList = accentTint
         appearanceUi.ivCheckPlayerStyle2.visibility = if (isStyleTwo) View.VISIBLE else View.GONE
@@ -2560,6 +2710,8 @@ class PlayerActivity : AppCompatActivity() {
         appearanceUi.ivCheckPlayerStyle3.backgroundTintList = accentTint
         appearanceUi.ivCheckPlayerStyle4.visibility = if (isStyleFour) View.VISIBLE else View.GONE
         appearanceUi.ivCheckPlayerStyle4.backgroundTintList = accentTint
+        appearanceUi.ivCheckPlayerStyle5.visibility = if (isStyleFive) View.VISIBLE else View.GONE
+        appearanceUi.ivCheckPlayerStyle5.backgroundTintList = accentTint
         appearanceUi.tvPreviewPlayerStyle1Label.setTextColor(
             if (isStyleOne) palette.textPrimary else palette.textSecondary
         )
@@ -2571,6 +2723,9 @@ class PlayerActivity : AppCompatActivity() {
         )
         appearanceUi.tvPreviewPlayerStyle4Label.setTextColor(
             if (isStyleFour) palette.textPrimary else palette.textSecondary
+        )
+        appearanceUi.tvPreviewPlayerStyle5Label.setTextColor(
+            if (isStyleFive) palette.textPrimary else palette.textSecondary
         )
 
         val isClassicMini = state.theme.miniPlayerStyle == MiniPlayerVisualStyle.CLASSIC_BAR
@@ -2670,12 +2825,15 @@ class PlayerActivity : AppCompatActivity() {
             PlayerVisualStyle.STYLE_ONE_IMMERSIVE to binding.playerStyleOneContainer,
             PlayerVisualStyle.STYLE_TWO_MODULAR to binding.playerStyleTwoInclude.root,
             PlayerVisualStyle.STYLE_THREE_CAPSULE to binding.playerStyleThreeInclude.root,
-            PlayerVisualStyle.STYLE_FOUR_TECHNICAL to binding.playerStyleFourInclude.root
+            PlayerVisualStyle.STYLE_FOUR_TECHNICAL to binding.playerStyleFourInclude.root,
+            PlayerVisualStyle.STYLE_FIVE_HARMONIA to binding.playerStyleFiveInclude.root
         )
 
         val isTechnicalStyle4 = style == PlayerVisualStyle.STYLE_FOUR_TECHNICAL
-        binding.ivPlayerBlurredBg.visibility = if (isTechnicalStyle4) View.GONE else View.VISIBLE
-        binding.viewPlayerAmbientOverlay.visibility = if (isTechnicalStyle4) View.GONE else View.VISIBLE
+        val isHarmoniaStyle5 = style == PlayerVisualStyle.STYLE_FIVE_HARMONIA
+        val hideHeavyBlur = isTechnicalStyle4 || isHarmoniaStyle5
+        binding.ivPlayerBlurredBg.visibility = if (hideHeavyBlur) View.GONE else View.VISIBLE
+        binding.viewPlayerAmbientOverlay.visibility = if (hideHeavyBlur) View.GONE else View.VISIBLE
         binding.fullPlayerOverlay.setBackgroundColor(if (isTechnicalStyle4) Color.TRANSPARENT else Color.BLACK)
 
         if (style != PlayerVisualStyle.STYLE_TWO_MODULAR && ::style2Controller.isInitialized) {
@@ -2689,6 +2847,9 @@ class PlayerActivity : AppCompatActivity() {
             if (::style4Controller.isInitialized) {
                 style4Controller.resetSubModes()
             }
+        }
+        if (!isHarmoniaStyle5 && ::style5Controller.isInitialized) {
+            style5Controller.resetSubModes()
         }
         if (style != PlayerVisualStyle.STYLE_ONE_IMMERSIVE && isLyricsVisible) {
             setLyricsOverlayVisible(false)
@@ -2800,6 +2961,12 @@ class PlayerActivity : AppCompatActivity() {
         }
         if (::style4Controller.isInitialized) {
             style4Controller.renderLyrics(lyricsState)
+        }
+        if (::style5Controller.isInitialized) {
+            style5Controller.renderLyrics(lyricsState)
+        }
+        if (::ambientModeController.isInitialized) {
+            ambientModeController.renderLyrics(lyricsState, isAmbientModeActive)
         }
         when (lyricsState) {
             LyricsLoadState.Idle -> {
@@ -3514,6 +3681,10 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun applyPlayerExpansionState(expanded: Boolean, reduceAnimations: Boolean) {
+        if (!expanded && isAmbientModeActive) {
+            exitAmbientMode()
+        }
+        updateAmbientPromptVisibility()
         updateBackCallbackState()
         if (renderedExpandedState == expanded) return
 
@@ -3799,6 +3970,108 @@ class PlayerActivity : AppCompatActivity() {
             hasDeferredRenderAfterTransition = false
             renderState(viewModel.uiState.value)
         }
+    }
+
+    private fun setupOrientationListener() {
+        orientationEventListener = object : OrientationEventListener(this) {
+            override fun onOrientationChanged(orientation: Int) {
+                val nextLandscape = OrientationTiltDetector.updateLandscapeLatch(
+                    currentlyLandscape = isDeviceTiltedLandscape,
+                    orientationDeg = orientation
+                )
+                if (nextLandscape == isDeviceTiltedLandscape) return
+                isDeviceTiltedLandscape = nextLandscape
+                if (!nextLandscape) {
+                    ambientDismissedForCurrentTilt = false
+                }
+                updateAmbientPromptVisibility()
+            }
+        }
+    }
+
+    private fun updateAmbientPromptVisibility() {
+        val state = viewModel.uiState.value
+        val shouldShow = state.isPlayerExpanded &&
+            isDeviceTiltedLandscape &&
+            !isAmbientModeActive &&
+            !ambientDismissedForCurrentTilt
+        val prompt = binding.btnAmbientRotatePrompt
+        if (shouldShow) {
+            if (prompt.visibility != View.VISIBLE) {
+                prompt.animate().cancel()
+                prompt.alpha = 0f
+                prompt.scaleX = 0.92f
+                prompt.scaleY = 0.92f
+                prompt.visibility = View.VISIBLE
+                val dur = if (state.theme.reduceAnimations) 40L else 220L
+                prompt.animate()
+                    .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(dur)
+                    .setInterpolator(fluidMotionInterpolator)
+                    .start()
+            }
+        } else if (prompt.visibility == View.VISIBLE) {
+            prompt.animate().cancel()
+            val dur = if (state.theme.reduceAnimations) 40L else 150L
+            prompt.animate()
+                .alpha(0f)
+                .scaleX(0.92f)
+                .scaleY(0.92f)
+                .setDuration(dur)
+                .withEndAction { prompt.visibility = View.GONE }
+                .start()
+        }
+    }
+
+    private fun enterAmbientMode() {
+        if (isAmbientModeActive) return
+        isAmbientModeActive = true
+        updateAmbientPromptVisibility()
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+
+        val state = viewModel.uiState.value
+        val palette = VeyraThemeResolver.resolve(this, state.theme)
+        if (::ambientModeController.isInitialized) {
+            ambientModeController.applyArtworkPalette(currentCoverArtworkPalette)
+            ambientModeController.render(state, palette, isAmbientVisible = true)
+            ambientModeController.renderLyrics(viewModel.lyricsState.value, isAmbientVisible = true)
+        }
+
+        val root = binding.ambientModeInclude.root
+        root.animate().cancel()
+        root.alpha = 0f
+        root.visibility = View.VISIBLE
+        root.animate()
+            .alpha(1f)
+            .setDuration(if (state.theme.reduceAnimations) 40L else 220L)
+            .setInterpolator(fluidMotionInterpolator)
+            .start()
+        updateBackCallbackState()
+    }
+
+    private fun exitAmbientMode() {
+        if (!isAmbientModeActive) return
+        isAmbientModeActive = false
+        ambientDismissedForCurrentTilt = true
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+
+        val state = viewModel.uiState.value
+        val root = binding.ambientModeInclude.root
+        root.animate().cancel()
+        root.animate()
+            .alpha(0f)
+            .setDuration(if (state.theme.reduceAnimations) 40L else 180L)
+            .withEndAction {
+                if (!isAmbientModeActive) {
+                    root.visibility = View.GONE
+                    root.alpha = 1f
+                }
+            }
+            .start()
+        updateAmbientPromptVisibility()
+        updateBackCallbackState()
     }
 
     private fun applyDynamicAmbientPalette(target: ArtworkAmbientPalette) {

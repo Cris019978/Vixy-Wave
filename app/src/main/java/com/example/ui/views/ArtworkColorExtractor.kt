@@ -29,15 +29,96 @@ data class MiniPlayerDynamicPalette(
     @ColorInt val playCircleIcon: Int
 )
 
+data class SimpleAdaptiveTheme(
+    @ColorInt val background: Int,
+    @ColorInt val cardSurface: Int,
+    @ColorInt val pillSurface: Int,
+    @ColorInt val textPrimary: Int,
+    @ColorInt val textSecondary: Int,
+    @ColorInt val dividerColor: Int,
+    val isLightSurface: Boolean
+)
+
 object ArtworkColorExtractor {
 
     const val DEFAULT_STYLE4_PLAY_BUTTON_COLOR = 0xFFF2F4F3.toInt()
+
+    val DEFAULT_HARMONIA_THEME = SimpleAdaptiveTheme(
+        background = 0xFF232825.toInt(),
+        cardSurface = 0x1EFFFFFF,
+        pillSurface = 0x26FFFFFF,
+        textPrimary = 0xFFF5F7F6.toInt(),
+        textSecondary = 0xB3F5F7F6.toInt(),
+        dividerColor = 0x24FFFFFF,
+        isLightSurface = false
+    )
+
+    val DEFAULT_AMBIENT_THEME = SimpleAdaptiveTheme(
+        background = 0xFF313936.toInt(),
+        cardSurface = 0x22FFFFFF,
+        pillSurface = 0x28FFFFFF,
+        textPrimary = 0xFFF7F9F8.toInt(),
+        textSecondary = 0xB8F7F9F8.toInt(),
+        dividerColor = 0x28FFFFFF,
+        isLightSurface = false
+    )
 
     val DEFAULT_PALETTE = ArtworkAmbientPalette(
         ambientBase = 0xFF28192E.toInt(),
         ambientMid = 0xFF1A1120.toInt(),
         ambientBottom = 0xFF0E0912.toInt()
     )
+
+    fun extractSimpleAdaptiveTheme(
+        palette: ArtworkAmbientPalette?,
+        isAmbientMode: Boolean = false
+    ): SimpleAdaptiveTheme {
+        val fallback = if (isAmbientMode) DEFAULT_AMBIENT_THEME else DEFAULT_HARMONIA_THEME
+        if (palette == null || palette == DEFAULT_PALETTE) {
+            return fallback
+        }
+        val hsv = FloatArray(3)
+        Color.colorToHSV(palette.ambientBase, hsv)
+        val hue = hsv[0]
+        val rawSat = hsv[1]
+        val bgColor = if (isAmbientMode) {
+            val sat = if (rawSat < 0.08f) rawSat else (rawSat * 0.62f).coerceIn(0.14f, 0.44f)
+            val value = (hsv[2] * 0.92f).coerceIn(0.24f, 0.46f)
+            Color.HSVToColor(floatArrayOf(hue, sat, value))
+        } else {
+            // Simple matte Harmonia backdrop: low-saturation dark tint derived smoothly from cover
+            val sat = if (rawSat < 0.06f) rawSat else (rawSat * 0.42f).coerceIn(0.10f, 0.28f)
+            val value = (hsv[2] * 0.56f).coerceIn(0.14f, 0.24f)
+            Color.HSVToColor(floatArrayOf(hue, sat, value))
+        }
+
+        val lum = (0.299 * Color.red(bgColor) +
+            0.587 * Color.green(bgColor) +
+            0.114 * Color.blue(bgColor)) / 255.0
+        val isLight = lum > 0.64
+
+        return if (isLight) {
+            SimpleAdaptiveTheme(
+                background = bgColor,
+                cardSurface = 0x16000000,
+                pillSurface = 0x1E000000,
+                textPrimary = 0xFF141615.toInt(),
+                textSecondary = 0xA8141615.toInt(),
+                dividerColor = 0x1F000000,
+                isLightSurface = true
+            )
+        } else {
+            SimpleAdaptiveTheme(
+                background = bgColor,
+                cardSurface = 0x1CFFFFFF,
+                pillSurface = 0x26FFFFFF,
+                textPrimary = 0xFFF5F7F6.toInt(),
+                textSecondary = 0xB3F5F7F6.toInt(),
+                dividerColor = 0x22FFFFFF,
+                isLightSurface = false
+            )
+        }
+    }
 
     @ColorInt
     fun extractStyle4PlayButtonColor(palette: ArtworkAmbientPalette?): Int {

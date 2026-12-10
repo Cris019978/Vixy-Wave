@@ -277,7 +277,7 @@
                     android:contentDescription="@string/lyrics_close"
                     android:padding="11dp"
                     android:scaleType="centerInside"
-                    android:src="@drawable/ic_fullscreen"
+                    android:src="@drawable/ic_close_fullscreen"
                     app:tint="@color/vixy_text_primary" />
 
                 <ImageButton

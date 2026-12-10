@@ -72,14 +72,26 @@ class Style2LyricsAdapter(
     private var activeIndex: Int = -1
     @ColorInt
     private var activeColor: Int = 0xFFFFFFFF.toInt()
+    @ColorInt
+    private var inactiveColor: Int = 0x66FFFFFF
 
-    fun setActiveLine(index: Int, @ColorInt highlightColor: Int = 0xFFFFFFFF.toInt()) {
-        if (activeIndex == index && activeColor == highlightColor) return
+    fun setActiveLine(
+        index: Int,
+        @ColorInt highlightColor: Int = 0xFFFFFFFF.toInt(),
+        @ColorInt dimColor: Int = 0x66FFFFFF
+    ) {
+        if (activeIndex == index && activeColor == highlightColor && inactiveColor == dimColor) return
         val prev = activeIndex
+        val colorsChanged = activeColor != highlightColor || inactiveColor != dimColor
         activeIndex = index
         activeColor = highlightColor
-        if (prev in 0 until itemCount) notifyItemChanged(prev)
-        if (index in 0 until itemCount) notifyItemChanged(index)
+        inactiveColor = dimColor
+        if (colorsChanged) {
+            notifyItemRangeChanged(0, itemCount)
+        } else {
+            if (prev in 0 until itemCount) notifyItemChanged(prev)
+            if (index in 0 until itemCount) notifyItemChanged(index)
+        }
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): LyricLineViewHolder {
@@ -102,7 +114,7 @@ class Style2LyricsAdapter(
         fun bind(line: SyncedLyricLine, isActive: Boolean) {
             binding.tvStyle2LyricLine.text = line.text
             binding.tvStyle2LyricLine.setTextColor(
-                if (isActive) activeColor else 0x66FFFFFF
+                if (isActive) activeColor else inactiveColor
             )
             binding.tvStyle2LyricLine.alpha = if (isActive) 1f else 0.72f
             binding.tvStyle2LyricLine.scaleX = if (isActive) 1.02f else 1f

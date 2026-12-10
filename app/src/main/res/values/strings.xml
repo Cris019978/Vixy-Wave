@@ -505,4 +505,26 @@
     <string name="style4_opt_timer">Temporizador</string>
     <string name="style4_queue_now_playing">Reproduciendo ahora</string>
     <string name="style4_queue_up_next">A continuación</string>
+
+    <!-- Player Style 5 (Harmonia) & Ambient Mode -->
+    <string name="settings_player_style_five">Estilo 5 · Harmonia</string>
+    <string name="style5_menu_add_playlist">Agregar a la lista de reproducción</string>
+    <string name="style5_menu_share">Compartir</string>
+    <string name="style5_menu_visualizer">Visualizador de música</string>
+    <string name="style5_menu_effects">Velocidad y ecualizador</string>
+    <string name="style5_menu_timer">Temporizador para dormir</string>
+    <string name="style5_menu_details">Detalles de la canción</string>
+    <string name="style5_visualizer_title">Visualizador de música</string>
+    <string name="style5_vis_armonia">Armonía</string>
+    <string name="style5_vis_rebote">Rebote</string>
+    <string name="style5_vis_ascenso">Ascenso</string>
+    <string name="style5_vis_flujo">Flujo</string>
+    <string name="style5_lyrics_tap_hint">Toca para ver la letra completa</string>
+    <string name="style5_lyrics_autoscroll_off">Se ha desactivado el desplazamiento de letras</string>
+    <string name="style5_lyrics_autoscroll_on">Se ha activado el desplazamiento de letras</string>
+    <string name="style5_lyrics_autoscroll_cd">Alternar desplazamiento automático de letras</string>
+    <string name="style5_lyrics_close_cd">Cerrar vista de letras</string>
+    <string name="ambient_mode_prompt">Modo ambiental</string>
+    <string name="ambient_mode_exit_cd">Salir del modo ambiental</string>
+    <string name="ambient_mode_enter_cd">Cambiar a modo ambiental horizontal</string>
 </resources>

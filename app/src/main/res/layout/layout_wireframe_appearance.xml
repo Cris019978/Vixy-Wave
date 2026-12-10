@@ -799,6 +799,116 @@
                 </LinearLayout>
             </LinearLayout>
 
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:baselineAligned="false"
+                android:orientation="horizontal">
+
+                <LinearLayout
+                    android:id="@+id/cardPreviewPlayerStyle5"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_horizontal"
+                    android:orientation="vertical">
+
+                    <FrameLayout
+                        android:id="@+id/framePreviewPlayerStyle5"
+                        android:layout_width="match_parent"
+                        android:layout_height="74dp"
+                        android:background="@drawable/bg_preview_card_normal"
+                        android:padding="10dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:gravity="center"
+                            android:orientation="vertical">
+
+                            <View
+                                android:layout_width="26dp"
+                                android:layout_height="26dp"
+                                android:background="@drawable/bg_preview_card_normal"
+                                android:backgroundTint="#323A36" />
+
+                            <LinearLayout
+                                android:layout_width="42dp"
+                                android:layout_height="12dp"
+                                android:layout_marginTop="6dp"
+                                android:gravity="bottom|center_horizontal"
+                                android:orientation="horizontal">
+
+                                <View
+                                    android:layout_width="4dp"
+                                    android:layout_height="6dp"
+                                    android:layout_marginHorizontal="1.5dp"
+                                    android:background="#E6FFFFFF" />
+
+                                <View
+                                    android:layout_width="4dp"
+                                    android:layout_height="11dp"
+                                    android:layout_marginHorizontal="1.5dp"
+                                    android:background="#E6FFFFFF" />
+
+                                <View
+                                    android:layout_width="4dp"
+                                    android:layout_height="8dp"
+                                    android:layout_marginHorizontal="1.5dp"
+                                    android:background="#E6FFFFFF" />
+
+                                <View
+                                    android:layout_width="4dp"
+                                    android:layout_height="12dp"
+                                    android:layout_marginHorizontal="1.5dp"
+                                    android:background="#77FFFFFF" />
+
+                                <View
+                                    android:layout_width="4dp"
+                                    android:layout_height="7dp"
+                                    android:layout_marginHorizontal="1.5dp"
+                                    android:background="#77FFFFFF" />
+                            </LinearLayout>
+                        </LinearLayout>
+
+                        <ImageView
+                            android:id="@+id/ivCheckPlayerStyle5"
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:layout_gravity="bottom|start"
+                            android:background="@drawable/bg_hairline_pill"
+                            android:backgroundTint="@color/veyra_accent_signal_red"
+                            android:importantForAccessibility="no"
+                            android:padding="3dp"
+                            android:src="@drawable/ic_check"
+                            android:visibility="gone"
+                            app:tint="@color/vixy_text_primary" />
+                    </FrameLayout>
+
+                    <TextView
+                        android:id="@+id/tvPreviewPlayerStyle5Label"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
+                        android:fontFamily="@font/space_grotesk"
+                        android:gravity="center"
+                        android:maxLines="2"
+                        android:text="@string/settings_player_style_five"
+                        android:textColor="@color/vixy_text_secondary"
+                        android:textSize="12sp" />
+                </LinearLayout>
+
+                <Space
+                    android:layout_width="0dp"
+                    android:layout_height="1dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1" />
+            </LinearLayout>
+
             <View
                 android:layout_width="match_parent"
                 android:layout_height="1dp"

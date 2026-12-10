@@ -1,6 +1,7 @@
 package com.example.playback
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.media.audiofx.Equalizer
 import android.os.Bundle
@@ -10,7 +11,11 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -29,6 +34,8 @@ import com.google.common.util.concurrent.ListenableFuture
  * - Handles Audio Focus and automatic pause on headphone/Bluetooth disconnect (AudioBecomingNoisy).
  * - Hosts native Android Equalizer presets and VixyAudioEffectsManager (Smart Normalization + Bass Boost)
  *   tied to ExoPlayer's active audioSessionId.
+ * - Feeds decoded PCM frames to VixyAudioSpectrumEngine via TeeAudioProcessor for zero-permission
+ *   real-time Bass/Mid/Treble spectrum & beat visualization.
  * - Restores persisted sound toggles via SharedPreferences and applies them only when a valid session exists.
  */
 @OptIn(UnstableApi::class)
@@ -53,7 +60,23 @@ class VixyPlaybackService : MediaSessionService() {
         val mediaSourceFactory = DefaultMediaSourceFactory(this)
             .setDataSourceFactory(dataSourceFactory)
 
-        val player = ExoPlayer.Builder(this)
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(
+                        arrayOf(TeeAudioProcessor(VixyAudioSpectrumEngine.audioBufferSink))
+                    )
+                    .build()
+            }
+        }
+
+        val player = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ false)
             .setHandleAudioBecomingNoisy(true)
@@ -94,6 +117,10 @@ class VixyPlaybackService : MediaSessionService() {
                 audioEffectsManager.onAudioSessionIdChanged(audioSessionId)
             }
 
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                VixyAudioSpectrumEngine.onPlaybackStateChanged(isPlaying)
+            }
+
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 if (playWhenReady &&
                     player.playbackState != Player.STATE_ENDED &&
@@ -109,9 +136,11 @@ class VixyPlaybackService : MediaSessionService() {
                 audioEffectsManager.onPlaybackStateChanged(playbackState, player.audioSessionId)
                 when (playbackState) {
                     Player.STATE_ENDED, Player.STATE_IDLE -> {
+                        VixyAudioSpectrumEngine.onPlaybackStateChanged(false)
                         focusController.onPlaybackPausedOrEnded()
                     }
                     Player.STATE_READY -> {
+                        VixyAudioSpectrumEngine.onPlaybackStateChanged(player.isPlaying)
                         if (player.playWhenReady) {
                             focusController.onPlaybackRequested()
                         }
@@ -120,6 +149,7 @@ class VixyPlaybackService : MediaSessionService() {
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                VixyAudioSpectrumEngine.reset()
                 audioEffectsManager.onTrackChanged(player.audioSessionId, player.playbackState)
             }
         })

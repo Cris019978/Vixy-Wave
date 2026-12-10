@@ -2255,4 +2255,88 @@ class ExampleUnitTest {
         val endFrac = com.example.ui.player.PlayerStyle4Controller.computeLineSweepFraction(lines, 0, 11_950L)
         assertEquals(1f, endFrac, 0.001f)
     }
+
+    @Test
+    fun `harmonia fft analyzer accurately separates bass mid treble and silence`() {
+        val sampleRate = 44100
+        val n = com.example.playback.VixyAudioSpectrumEngine.FFT_SIZE
+
+        fun sineWave(freqHz: Double): FloatArray = FloatArray(n) { i ->
+            kotlin.math.sin(2.0 * kotlin.math.PI * freqHz * i / sampleRate.toDouble()).toFloat()
+        }
+
+        val silence = com.example.playback.VixyAudioSpectrumEngine.analyzePcmFrame(FloatArray(n), sampleRate)
+        assertEquals(0f, silence.bass, 0.001f)
+        assertEquals(0f, silence.mid, 0.001f)
+        assertEquals(0f, silence.treble, 0.001f)
+        assertTrue(silence.bands.all { it == 0f })
+
+        val bassAnalysis = com.example.playback.VixyAudioSpectrumEngine.analyzePcmFrame(sineWave(180.0), sampleRate)
+        assertTrue("Expected dominant bass (${bassAnalysis.bass}) > mid (${bassAnalysis.mid})", bassAnalysis.bass > bassAnalysis.mid)
+        assertTrue("Expected dominant bass (${bassAnalysis.bass}) > treble (${bassAnalysis.treble})", bassAnalysis.bass > bassAnalysis.treble)
+
+        val midAnalysis = com.example.playback.VixyAudioSpectrumEngine.analyzePcmFrame(sineWave(1000.0), sampleRate)
+        assertTrue("Expected dominant mid (${midAnalysis.mid}) > bass (${midAnalysis.bass})", midAnalysis.mid > midAnalysis.bass)
+        assertTrue("Expected dominant mid (${midAnalysis.mid}) > treble (${midAnalysis.treble})", midAnalysis.mid > midAnalysis.treble)
+
+        val trebleAnalysis = com.example.playback.VixyAudioSpectrumEngine.analyzePcmFrame(sineWave(8000.0), sampleRate)
+        assertTrue("Expected dominant treble (${trebleAnalysis.treble}) > bass (${trebleAnalysis.bass})", trebleAnalysis.treble > trebleAnalysis.bass)
+        assertTrue("Expected dominant treble (${trebleAnalysis.treble}) > mid (${trebleAnalysis.mid})", trebleAnalysis.treble > trebleAnalysis.mid)
+    }
+
+    @Test
+    fun `style 5 harmonia config, orientation hysteresis, and simple adaptive fallbacks behave deterministically`() {
+        assertEquals(
+            PlayerVisualStyle.STYLE_FIVE_HARMONIA,
+            PlayerVisualStyle.fromId("style_five_harmonia")
+        )
+        assertEquals(
+            com.example.theme.HarmoniaVisualizerStyle.ARMONIA,
+            com.example.theme.HarmoniaVisualizerStyle.fromId("armonia")
+        )
+        assertEquals(
+            com.example.theme.HarmoniaVisualizerStyle.REBOTE,
+            com.example.theme.HarmoniaVisualizerStyle.fromId("unknown_style")
+        )
+        assertEquals(
+            com.example.theme.HarmoniaVisualizerStyle.FLUJO,
+            com.example.theme.HarmoniaVisualizerStyle.fromId("flujo")
+        )
+
+        val defaults = VeyraThemeState()
+        assertTrue(defaults.harmoniaVisualizerEnabled)
+        assertEquals(com.example.theme.HarmoniaVisualizerStyle.REBOTE, defaults.harmoniaVisualizerStyle)
+        assertTrue(defaults.harmoniaLyricsAutoScroll)
+
+        assertEquals(
+            com.example.ui.views.OrientationTiltDetector.TiltZone.LANDSCAPE,
+            com.example.ui.views.OrientationTiltDetector.classifyAngle(90)
+        )
+        assertEquals(
+            com.example.ui.views.OrientationTiltDetector.TiltZone.LANDSCAPE,
+            com.example.ui.views.OrientationTiltDetector.classifyAngle(270)
+        )
+        assertEquals(
+            com.example.ui.views.OrientationTiltDetector.TiltZone.PORTRAIT,
+            com.example.ui.views.OrientationTiltDetector.classifyAngle(0)
+        )
+        assertEquals(
+            com.example.ui.views.OrientationTiltDetector.TiltZone.NEUTRAL,
+            com.example.ui.views.OrientationTiltDetector.classifyAngle(45)
+        )
+        // Deadband hysteresis preserves latched state inside neutral zone & unknown angle
+        assertTrue(com.example.ui.views.OrientationTiltDetector.updateLandscapeLatch(true, 45))
+        assertFalse(com.example.ui.views.OrientationTiltDetector.updateLandscapeLatch(false, 45))
+        assertTrue(com.example.ui.views.OrientationTiltDetector.updateLandscapeLatch(true, -1))
+        assertFalse(com.example.ui.views.OrientationTiltDetector.updateLandscapeLatch(true, 180))
+
+        assertEquals(
+            com.example.ui.views.ArtworkColorExtractor.DEFAULT_HARMONIA_THEME,
+            com.example.ui.views.ArtworkColorExtractor.extractSimpleAdaptiveTheme(null, isAmbientMode = false)
+        )
+        assertEquals(
+            com.example.ui.views.ArtworkColorExtractor.DEFAULT_AMBIENT_THEME,
+            com.example.ui.views.ArtworkColorExtractor.extractSimpleAdaptiveTheme(null, isAmbientMode = true)
+        )
+    }
 }

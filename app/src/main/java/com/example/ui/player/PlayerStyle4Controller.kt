@@ -303,6 +303,7 @@ class PlayerStyle4Controller(
                 val previewPos = ((progress / 1000.0) * currentDurationMs).toLong().coerceIn(0L, currentDurationMs)
                 binding.tvStyle4Elapsed.text = VeyraTimeFormatter.formatElapsed(previewPos)
                 binding.tvStyle4Remaining.text = VeyraTimeFormatter.formatRemaining(previewPos, currentDurationMs)
+                syncLiveLyricsWithPosition(previewPos)
             }
 
             override fun onStartTrackingTouch(seekBar: SeekBar?) {
@@ -317,6 +318,9 @@ class PlayerStyle4Controller(
                     0L
                 }
                 isScrubbingLocally = false
+                anchorPosMs = targetMs
+                anchorRealtimeMs = SystemClock.elapsedRealtime()
+                syncLiveLyricsWithPosition(targetMs)
                 onSeekTo(targetMs)
             }
         })

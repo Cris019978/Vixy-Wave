@@ -94,11 +94,24 @@ enum class PlayerVisualStyle(val id: String) {
     STYLE_ONE_IMMERSIVE("style_one_immersive"),
     STYLE_TWO_MODULAR("style_two_modular"),
     STYLE_THREE_CAPSULE("style_three_capsule"),
-    STYLE_FOUR_TECHNICAL("style_four_technical");
+    STYLE_FOUR_TECHNICAL("style_four_technical"),
+    STYLE_FIVE_HARMONIA("style_five_harmonia");
 
     companion object {
         fun fromId(id: String?): PlayerVisualStyle =
             entries.firstOrNull { it.id == id } ?: STYLE_ONE_IMMERSIVE
+    }
+}
+
+enum class HarmoniaVisualizerStyle(val id: String, val labelEs: String) {
+    ARMONIA("armonia", "Armonía"),
+    REBOTE("rebote", "Rebote"),
+    ASCENSO("ascenso", "Ascenso"),
+    FLUJO("flujo", "Flujo");
+
+    companion object {
+        fun fromId(id: String?): HarmoniaVisualizerStyle =
+            entries.firstOrNull { it.id == id } ?: REBOTE
     }
 }
 
@@ -136,6 +149,9 @@ data class VeyraThemeState(
     val dynamicBackground: Boolean = true,
     val reduceAnimations: Boolean = false,
     val syncLyricsEnabled: Boolean = true,
+    val harmoniaVisualizerEnabled: Boolean = true,
+    val harmoniaVisualizerStyle: HarmoniaVisualizerStyle = HarmoniaVisualizerStyle.REBOTE,
+    val harmoniaLyricsAutoScroll: Boolean = true,
     val userName: String = "Usuario"
 )
 

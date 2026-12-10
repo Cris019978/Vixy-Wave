@@ -1766,6 +1766,18 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch { themePrefs.setSyncLyricsEnabled(enabled) }
     }
 
+    fun setHarmoniaVisualizerEnabled(enabled: Boolean) {
+        viewModelScope.launch { themePrefs.setHarmoniaVisualizerEnabled(enabled) }
+    }
+
+    fun setHarmoniaVisualizerStyle(style: com.example.theme.HarmoniaVisualizerStyle) {
+        viewModelScope.launch { themePrefs.setHarmoniaVisualizerStyle(style) }
+    }
+
+    fun setHarmoniaLyricsAutoScroll(enabled: Boolean) {
+        viewModelScope.launch { themePrefs.setHarmoniaLyricsAutoScroll(enabled) }
+    }
+
     fun setSmartNormalizationEnabled(enabled: Boolean) {
         val confirmed = audioPrefs.setSmartNormalizationEnabled(enabled)
         playbackController.setAudioEffects(

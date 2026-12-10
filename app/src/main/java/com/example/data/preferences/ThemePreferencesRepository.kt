@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.theme.ArtworkDisplayStyle
+import com.example.theme.HarmoniaVisualizerStyle
 import com.example.theme.MiniPlayerVisualStyle
 import com.example.theme.NavBarVisualStyle
 import com.example.theme.PlayerVisualStyle
@@ -49,6 +50,9 @@ class ThemePreferencesRepository(private val context: Context) {
         val DYNAMIC_BACKGROUND = booleanPreferencesKey("veyra_dynamic_background")
         val REDUCE_ANIMATIONS = booleanPreferencesKey("veyra_reduce_animations")
         val SYNC_LYRICS_ENABLED = booleanPreferencesKey("veyra_sync_lyrics_enabled")
+        val HARMONIA_VISUALIZER_ENABLED = booleanPreferencesKey("harmonia_visualizer_enabled")
+        val HARMONIA_VISUALIZER_STYLE_ID = stringPreferencesKey("harmonia_visualizer_style_id")
+        val HARMONIA_LYRICS_AUTO_SCROLL = booleanPreferencesKey("harmonia_lyrics_auto_scroll")
         val USER_NAME = stringPreferencesKey("veyra_user_name")
         val RECENT_SEARCHES_JSON = stringPreferencesKey("veyra_recent_searches_json")
         val LAST_TRACK_ID = stringPreferencesKey("last_track_id")
@@ -70,6 +74,9 @@ class ThemePreferencesRepository(private val context: Context) {
             dynamicBackground = prefs[Keys.DYNAMIC_BACKGROUND] ?: true,
             reduceAnimations = prefs[Keys.REDUCE_ANIMATIONS] ?: false,
             syncLyricsEnabled = prefs[Keys.SYNC_LYRICS_ENABLED] ?: true,
+            harmoniaVisualizerEnabled = prefs[Keys.HARMONIA_VISUALIZER_ENABLED] ?: true,
+            harmoniaVisualizerStyle = HarmoniaVisualizerStyle.fromId(prefs[Keys.HARMONIA_VISUALIZER_STYLE_ID]),
+            harmoniaLyricsAutoScroll = prefs[Keys.HARMONIA_LYRICS_AUTO_SCROLL] ?: true,
             userName = prefs[Keys.USER_NAME]?.takeIf { it.isNotBlank() } ?: "Usuario"
         )
     }
@@ -132,6 +139,18 @@ class ThemePreferencesRepository(private val context: Context) {
 
     suspend fun setSyncLyricsEnabled(enabled: Boolean) {
         context.vixyPrefsDataStore.edit { it[Keys.SYNC_LYRICS_ENABLED] = enabled }
+    }
+
+    suspend fun setHarmoniaVisualizerEnabled(enabled: Boolean) {
+        context.vixyPrefsDataStore.edit { it[Keys.HARMONIA_VISUALIZER_ENABLED] = enabled }
+    }
+
+    suspend fun setHarmoniaVisualizerStyle(style: HarmoniaVisualizerStyle) {
+        context.vixyPrefsDataStore.edit { it[Keys.HARMONIA_VISUALIZER_STYLE_ID] = style.id }
+    }
+
+    suspend fun setHarmoniaLyricsAutoScroll(enabled: Boolean) {
+        context.vixyPrefsDataStore.edit { it[Keys.HARMONIA_LYRICS_AUTO_SCROLL] = enabled }
     }
 
     suspend fun setUserDisplayName(name: String) {
