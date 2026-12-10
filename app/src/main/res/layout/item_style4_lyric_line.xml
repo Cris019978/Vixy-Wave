@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.example.ui.views.SweepLyricTextView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/tvStyle4LyricLine"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="?attr/selectableItemBackground"
+    android:fontFamily="@font/space_grotesk"
+    android:gravity="start|top"
+    android:lineSpacingMultiplier="1.18"
+    android:paddingHorizontal="2dp"
+    android:paddingVertical="10dp"
+    android:textColor="#55FFFFFF"
+    android:textSize="24sp"
+    android:textStyle="bold"
+    tools:text="Pero de noche conmigo le gusta portarse mal" />

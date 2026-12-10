@@ -61,7 +61,8 @@ enum class VeyraSurfaceMode(
 enum class ProgressVisualStyle(val id: String, val labelEs: String) {
     MINIMAL_LINE("minimal_line", "Línea"),
     DOT_MATRIX("dot_matrix", "Puntos"),
-    ORGANIC_WAVE("organic_wave", "Onda");
+    ORGANIC_WAVE("organic_wave", "Onda"),
+    PILL_CAPSULE("pill_capsule", "Pastilla");
 
     companion object {
         fun fromId(id: String?): ProgressVisualStyle =

@@ -1,5 +1,6 @@
 package com.example.ui.player
 
+import android.animation.ValueAnimator
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -9,6 +10,7 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.transition.Fade
 import android.transition.TransitionManager
@@ -28,23 +30,29 @@ import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
 import androidx.media3.common.Player
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.LinearSmoothScroller
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
 import com.example.R
 import com.example.data.model.AudioSourceType
 import com.example.data.model.Track
+import com.example.data.repository.SyncedLyricLine
 import com.example.data.source.YoutubeOpenSourceProvider
 import com.example.databinding.BottomSheetAudioDevicesBinding
 import com.example.databinding.BottomSheetStyle4OptionsBinding
 import com.example.databinding.LayoutPlayerStyle4Binding
+import com.example.theme.PlayerVisualStyle
 import com.example.theme.VeyraResolvedColors
 import com.example.theme.VeyraTimeFormatter
+import com.example.ui.views.ArtworkAmbientPalette
+import com.example.ui.views.ArtworkColorExtractor
 import com.example.ui.views.PullDownConfig
 import com.example.ui.views.PullDownGestureLogic
 import com.example.ui.views.TopDragHandleLayout
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.util.Locale
+import kotlin.math.abs
 
 /**
  * Full-Player Style 4 ("Técnico" — strictly mirrors Video 1 & Video 2):
@@ -122,6 +130,36 @@ class PlayerStyle4Controller(
     private var baseQueuePadRight = 0
     private var baseQueuePadBottom = 0
 
+    private var currentPlayButtonColor: Int = ArtworkColorExtractor.DEFAULT_STYLE4_PLAY_BUTTON_COLOR
+    private var currentPlayCornerRadiusPx: Float = 30f * density
+    private var lastPlayBtnIsPlaying: Boolean? = null
+    private var playShapeAnimator: ValueAnimator? = null
+    private var playColorAnimator: ValueAnimator? = null
+    private val playButtonDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = currentPlayCornerRadiusPx
+        setColor(currentPlayButtonColor)
+    }
+
+    private var anchorPosMs: Long = 0L
+    private var anchorRealtimeMs: Long = 0L
+    private var anchorSpeed: Float = 1.0f
+    private var isSweepLoopRunning: Boolean = false
+    private val sweepFrameRunnable = object : Runnable {
+        override fun run() {
+            if (!isSweepLoopRunning) return
+            if (!binding.playerStyleFourContainer.isAttachedToWindow ||
+                binding.playerStyleFourContainer.visibility != View.VISIBLE ||
+                latestState?.playback?.isPlaying != true
+            ) {
+                isSweepLoopRunning = false
+                return
+            }
+            syncLiveLyricsWithPosition(computeInterpolatedPositionMs())
+            binding.playerStyleFourContainer.postOnAnimation(this)
+        }
+    }
+
     private val queueAdapter = Style2QueueAdapter(
         onPlayItem = { row ->
             onPlayQueueIndex(row.originalIndex)
@@ -131,7 +169,7 @@ class PlayerStyle4Controller(
         onRemoveItem = { row -> onRemoveQueueAt(row.originalIndex) }
     )
 
-    private val lyricsAdapter = Style2LyricsAdapter { line ->
+    private val lyricsAdapter = Style4LyricsAdapter { line ->
         onSeekTo(line.timeMs.coerceAtLeast(0L))
     }
     private val lyricsLayoutManager = LinearLayoutManager(context)
@@ -146,6 +184,8 @@ class PlayerStyle4Controller(
         baseQueuePadRight = binding.style4QueueOverlay.paddingRight
         baseQueuePadBottom = binding.style4QueueOverlay.paddingBottom
 
+        binding.btnStyle4PlayPause.background = playButtonDrawable
+        binding.tvStyle4InlineLyric.setSweepColors(0x66FFFFFF, Color.WHITE)
         binding.carouselStyle4Artwork.setCornerRadiusDp(12f)
         binding.carouselStyle4Artwork.onSwipeTrackListener = { toNext ->
             if (toNext) onSkipNext() else onSkipPrevious()
@@ -171,11 +211,36 @@ class PlayerStyle4Controller(
         )
     }
 
+    fun applyArtworkPalette(palette: ArtworkAmbientPalette?) {
+        val targetColor = ArtworkColorExtractor.extractStyle4PlayButtonColor(palette)
+        if (targetColor == currentPlayButtonColor) return
+        playColorAnimator?.cancel()
+        if (reduceAnimations() || binding.playerStyleFourContainer.visibility != View.VISIBLE) {
+            currentPlayButtonColor = targetColor
+            playButtonDrawable.setColor(targetColor)
+            binding.btnStyle4PlayPause.invalidate()
+            return
+        }
+        val startColor = currentPlayButtonColor
+        playColorAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 280L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { anim ->
+                val f = anim.animatedValue as Float
+                val blended = lerpColor(startColor, targetColor, f)
+                currentPlayButtonColor = blended
+                playButtonDrawable.setColor(blended)
+            }
+            start()
+        }
+    }
+
     private fun setupRecyclerViews() {
         binding.rvStyle4Queue.layoutManager = LinearLayoutManager(context)
         binding.rvStyle4Queue.adapter = queueAdapter
         binding.rvStyle4Lyrics.layoutManager = lyricsLayoutManager
         binding.rvStyle4Lyrics.adapter = lyricsAdapter
+        binding.rvStyle4Lyrics.itemAnimator = null
     }
 
     private fun setupListeners() {
@@ -212,6 +277,9 @@ class PlayerStyle4Controller(
         // Meta & Actions
         binding.tvStyle4Artist.setOnClickListener {
             currentTrackRef?.let(onOpenArtistProfile)
+        }
+        binding.tvStyle4InlineLyric.setOnClickListener {
+            setLyricsOpen(true)
         }
         binding.tvStyle4LyricsArtist.setOnClickListener {
             currentTrackRef?.let(onOpenArtistProfile)
@@ -385,6 +453,7 @@ class PlayerStyle4Controller(
     fun resetSubModes() {
         setQueueOpen(false, animate = false)
         setLyricsOpen(false, animate = false)
+        syncSweepLoopState()
     }
 
     fun setLyricsOpen(open: Boolean, animate: Boolean = true) {
@@ -438,7 +507,7 @@ class PlayerStyle4Controller(
                 lastLyricsTrackId = trackId
                 onLoadLyrics()
             }
-            syncLiveLyricsWithPosition()
+            syncLiveLyricsWithPosition(computeInterpolatedPositionMs())
         } else {
             topHeader.visibility = View.VISIBLE
             artworkStage.visibility = View.VISIBLE
@@ -465,6 +534,7 @@ class PlayerStyle4Controller(
             }
         }
         syncLyricsButtonHighlight()
+        syncSweepLoopState()
     }
 
     fun setQueueOpen(open: Boolean, animate: Boolean = true) {
@@ -606,10 +676,14 @@ class PlayerStyle4Controller(
         val durationMs = state.playback.durationMs.takeIf { it > 0L } ?: track?.durationMs ?: 0L
         currentDurationMs = durationMs
         val positionMs = state.playback.positionMs.coerceAtMost(durationMs.coerceAtLeast(0L))
+        anchorPosMs = positionMs
+        anchorRealtimeMs = SystemClock.elapsedRealtime()
+        anchorSpeed = state.playback.playbackSpeed
 
-        // Rounded-square Play/Pause + Loader
+        // Cover-adapted Circle (paused) <-> Rounded-Square (playing) Play/Pause + Loader
         val loading = state.showMorphingLoader
         val isPlaying = state.playback.isPlaying
+        syncPlayButtonShape(isPlaying)
         if (loading) {
             if (binding.ivStyle4PlayPauseIcon.visibility != View.GONE) {
                 binding.ivStyle4PlayPauseIcon.visibility = View.GONE
@@ -673,8 +747,9 @@ class PlayerStyle4Controller(
         renderTimerBadge(sleepTimerSeconds)
         syncSystemVolume()
 
-        // Swipeable Cover Carousel
+        // Swipeable Cover Carousel (lock previous swipe while playing)
         binding.carouselStyle4Artwork.reduceAnimations = state.theme.reduceAnimations
+        binding.carouselStyle4Artwork.allowPreviousSwipe = !isPlaying
         val prevTrack = state.previousTrack
         val nextTrack = state.nextTrack
         if (!deferHeavyWork) {
@@ -694,14 +769,36 @@ class PlayerStyle4Controller(
             val trackChanged = lastRenderedTrackId != track.id
             lastRenderedTrackId = track.id
 
-            val contextTitle = track.album.takeIf {
+            val cleanAlbum = track.album.takeIf {
                 it.isNotBlank() &&
                     !it.equals("YouTube Music", ignoreCase = true) &&
                     !it.equals("<unknown>", ignoreCase = true) &&
                     !it.equals("unknown", ignoreCase = true)
-            } ?: context.getString(R.string.style4_radio_suffix_fmt, track.title)
+            }
+            val contextTitle = cleanAlbum ?: context.getString(R.string.style4_radio_suffix_fmt, track.title)
             if (binding.tvStyle4ContextTitle.text?.toString() != contextTitle) {
                 binding.tvStyle4ContextTitle.text = contextTitle
+            }
+            if (cleanAlbum != null) {
+                if (binding.tvStyle4Album.text?.toString() != cleanAlbum) {
+                    binding.tvStyle4Album.text = cleanAlbum
+                }
+                if (binding.tvStyle4Album.visibility != View.VISIBLE) {
+                    binding.tvStyle4Album.visibility = View.VISIBLE
+                }
+                if (binding.tvStyle4LyricsAlbum.text?.toString() != cleanAlbum) {
+                    binding.tvStyle4LyricsAlbum.text = cleanAlbum
+                }
+                if (binding.tvStyle4LyricsAlbum.visibility != View.VISIBLE) {
+                    binding.tvStyle4LyricsAlbum.visibility = View.VISIBLE
+                }
+            } else {
+                if (binding.tvStyle4Album.visibility != View.GONE) {
+                    binding.tvStyle4Album.visibility = View.GONE
+                }
+                if (binding.tvStyle4LyricsAlbum.visibility != View.GONE) {
+                    binding.tvStyle4LyricsAlbum.visibility = View.GONE
+                }
             }
 
             val titleChanged = binding.tvStyle4Title.text?.toString() != track.title
@@ -763,18 +860,28 @@ class PlayerStyle4Controller(
                 }
             }
 
-            if (isLyricsOpen && lastLyricsTrackId != track.id) {
+            val isStyle4Selected = state.theme.playerStyle == PlayerVisualStyle.STYLE_FOUR_TECHNICAL
+            if ((isLyricsOpen || (isStyle4Selected && state.theme.syncLyricsEnabled)) &&
+                lastLyricsTrackId != track.id
+            ) {
                 lastLyricsTrackId = track.id
                 lastActiveLyricIndex = -1
+                if (binding.tvStyle4InlineLyric.visibility != View.GONE) {
+                    binding.tvStyle4InlineLyric.visibility = View.GONE
+                }
                 onLoadLyrics()
             }
         } else {
             lastRenderedTrackId = null
+            lastLyricsTrackId = null
             val emptyTitle = context.getString(R.string.empty_track_title)
             val emptyArtist = context.getString(R.string.empty_track_artist)
             if (binding.tvStyle4ContextTitle.text?.toString() != emptyTitle) {
                 binding.tvStyle4ContextTitle.text = emptyTitle
             }
+            binding.tvStyle4Album.visibility = View.GONE
+            binding.tvStyle4LyricsAlbum.visibility = View.GONE
+            binding.tvStyle4InlineLyric.visibility = View.GONE
             if (binding.tvStyle4Title.text?.toString() != emptyTitle) {
                 binding.tvStyle4Title.text = emptyTitle
             }
@@ -830,9 +937,10 @@ class PlayerStyle4Controller(
             )
         }
 
-        if (isLyricsOpen) {
-            syncLiveLyricsWithPosition()
+        if (state.theme.playerStyle == PlayerVisualStyle.STYLE_FOUR_TECHNICAL || isLyricsOpen) {
+            syncLiveLyricsWithPosition(positionMs)
         }
+        syncSweepLoopState()
     }
 
     private fun syncQueueTransportPills(shuffleActive: Boolean, repeatMode: Int) {
@@ -892,6 +1000,7 @@ class PlayerStyle4Controller(
                 binding.rvStyle4Lyrics.visibility = View.GONE
                 binding.scrollStyle4LyricsPlain.visibility = View.GONE
                 binding.style4LyricsEmptyGroup.visibility = View.GONE
+                binding.tvStyle4InlineLyric.visibility = View.GONE
             }
             LyricsLoadState.Loading -> {
                 binding.style4LyricsLoader.visibility = View.VISIBLE
@@ -899,6 +1008,7 @@ class PlayerStyle4Controller(
                 binding.rvStyle4Lyrics.visibility = View.GONE
                 binding.scrollStyle4LyricsPlain.visibility = View.GONE
                 binding.style4LyricsEmptyGroup.visibility = View.GONE
+                binding.tvStyle4InlineLyric.visibility = View.GONE
             }
             is LyricsLoadState.Loaded -> {
                 binding.style4LyricsLoader.visibility = View.GONE
@@ -909,12 +1019,13 @@ class PlayerStyle4Controller(
                     binding.rvStyle4Lyrics.visibility = View.VISIBLE
                     binding.scrollStyle4LyricsPlain.visibility = View.GONE
                     lyricsAdapter.submitList(synced)
-                    syncLiveLyricsWithPosition()
+                    syncLiveLyricsWithPosition(computeInterpolatedPositionMs())
                 } else {
                     binding.rvStyle4Lyrics.visibility = View.GONE
                     binding.scrollStyle4LyricsPlain.visibility = View.VISIBLE
                     binding.tvStyle4LyricsPlain.text = lyricsState.lyrics.plainLyrics.orEmpty()
                     binding.scrollStyle4LyricsPlain.scrollTo(0, 0)
+                    binding.tvStyle4InlineLyric.visibility = View.GONE
                 }
             }
             is LyricsLoadState.Empty -> {
@@ -923,26 +1034,135 @@ class PlayerStyle4Controller(
                 binding.rvStyle4Lyrics.visibility = View.GONE
                 binding.scrollStyle4LyricsPlain.visibility = View.GONE
                 binding.style4LyricsEmptyGroup.visibility = View.VISIBLE
+                binding.tvStyle4InlineLyric.visibility = View.GONE
+            }
+        }
+        syncSweepLoopState()
+    }
+
+    private fun syncLiveLyricsWithPosition(positionMs: Long = latestState?.playback?.positionMs ?: 0L) {
+        val loaded = latestLyricsState as? LyricsLoadState.Loaded
+        val lines = loaded?.lyrics?.syncedLines.orEmpty()
+        if (lines.isEmpty() || latestState?.theme?.syncLyricsEnabled != true) {
+            if (binding.tvStyle4InlineLyric.visibility != View.GONE) {
+                binding.tvStyle4InlineLyric.visibility = View.GONE
+            }
+            lyricsAdapter.resetActiveState()
+            return
+        }
+
+        val safePosMs = positionMs.coerceAtLeast(0L)
+        val activeIdx = PlayerStyle2Controller.findActiveLyricIndex(lines, safePosMs)
+        val sweepFrac = computeLineSweepFraction(lines, activeIdx, safePosMs)
+
+        // Single-line live preview directly below artist on main screen
+        val previewLine = if (activeIdx in lines.indices) lines[activeIdx].text else lines.first().text
+        if (previewLine.isNotBlank()) {
+            if (binding.tvStyle4InlineLyric.visibility != View.VISIBLE) {
+                binding.tvStyle4InlineLyric.visibility = View.VISIBLE
+            }
+            if (binding.tvStyle4InlineLyric.text?.toString() != previewLine) {
+                binding.tvStyle4InlineLyric.text = previewLine
+            }
+            binding.tvStyle4InlineLyric.setSweepState(
+                enabled = activeIdx in lines.indices,
+                fraction = if (activeIdx in lines.indices) sweepFrac else 0f
+            )
+        } else if (binding.tvStyle4InlineLyric.visibility != View.GONE) {
+            binding.tvStyle4InlineLyric.visibility = View.GONE
+        }
+
+        // Expanded progressive lyrics stage
+        lyricsAdapter.updateActiveSweep(activeIdx, sweepFrac)
+        if (activeIdx >= 0 && activeIdx != lastActiveLyricIndex) {
+            lastActiveLyricIndex = activeIdx
+            if (isLyricsOpen && binding.rvStyle4Lyrics.scrollState == RecyclerView.SCROLL_STATE_IDLE) {
+                val targetOffset = (binding.rvStyle4Lyrics.height * 0.24f).toInt().coerceAtLeast(0)
+                val firstVisible = lyricsLayoutManager.findFirstVisibleItemPosition()
+                if (!reduceAnimations() && firstVisible >= 0 && abs(activeIdx - firstVisible) <= 5) {
+                    val smoothScroller = object : LinearSmoothScroller(context) {
+                        override fun calculateDtToFit(
+                            viewStart: Int,
+                            viewEnd: Int,
+                            boxStart: Int,
+                            boxEnd: Int,
+                            snapPreference: Int
+                        ): Int = (boxStart + targetOffset) - viewStart
+
+                        override fun calculateSpeedPerPixel(displayMetrics: android.util.DisplayMetrics): Float =
+                            115f / displayMetrics.densityDpi
+                    }
+                    smoothScroller.targetPosition = activeIdx
+                    lyricsLayoutManager.startSmoothScroll(smoothScroller)
+                } else {
+                    lyricsLayoutManager.scrollToPositionWithOffset(activeIdx, targetOffset)
+                }
             }
         }
     }
 
-    private fun syncLiveLyricsWithPosition() {
-        val loaded = latestLyricsState as? LyricsLoadState.Loaded ?: return
-        val lines = loaded.lyrics.syncedLines
-        if (lines.isEmpty()) return
-
-        val posMs = latestState?.playback?.positionMs ?: 0L
-        val activeIdx = PlayerStyle2Controller.findActiveLyricIndex(lines, posMs.coerceAtLeast(0L))
-        lyricsAdapter.setActiveLine(activeIdx, Color.WHITE)
-
-        if (activeIdx >= 0 && activeIdx != lastActiveLyricIndex) {
-            lastActiveLyricIndex = activeIdx
-            if (isLyricsOpen && binding.rvStyle4Lyrics.scrollState == RecyclerView.SCROLL_STATE_IDLE) {
-                val targetOffset = (binding.rvStyle4Lyrics.height / 3).coerceAtLeast(0)
-                lyricsLayoutManager.scrollToPositionWithOffset(activeIdx, targetOffset)
-            }
+    private fun computeInterpolatedPositionMs(): Long {
+        val state = latestState ?: return 0L
+        if (!state.playback.isPlaying || isScrubbingLocally) {
+            return state.playback.positionMs.coerceAtLeast(0L)
         }
+        val elapsed = (SystemClock.elapsedRealtime() - anchorRealtimeMs).coerceIn(0L, 1_000L)
+        val estimated = anchorPosMs + (elapsed * anchorSpeed).toLong()
+        val cap = currentDurationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
+        return estimated.coerceIn(0L, cap)
+    }
+
+    private fun syncSweepLoopState() {
+        val state = latestState
+        val syncedAvailable = (latestLyricsState as? LyricsLoadState.Loaded)?.lyrics?.syncedLines?.isNotEmpty() == true
+        val shouldRun = state != null &&
+            state.playback.isPlaying &&
+            state.theme.syncLyricsEnabled &&
+            state.theme.playerStyle == PlayerVisualStyle.STYLE_FOUR_TECHNICAL &&
+            syncedAvailable &&
+            binding.playerStyleFourContainer.isAttachedToWindow &&
+            binding.playerStyleFourContainer.visibility == View.VISIBLE
+        if (shouldRun && !isSweepLoopRunning) {
+            isSweepLoopRunning = true
+            binding.playerStyleFourContainer.postOnAnimation(sweepFrameRunnable)
+        } else if (!shouldRun && isSweepLoopRunning) {
+            isSweepLoopRunning = false
+            binding.playerStyleFourContainer.removeCallbacks(sweepFrameRunnable)
+        }
+    }
+
+    private fun syncPlayButtonShape(isPlaying: Boolean) {
+        val targetRadiusPx = (if (isPlaying) 16f else 30f) * density
+        val prev = lastPlayBtnIsPlaying
+        lastPlayBtnIsPlaying = isPlaying
+        if (prev == null || reduceAnimations()) {
+            playShapeAnimator?.cancel()
+            currentPlayCornerRadiusPx = targetRadiusPx
+            playButtonDrawable.cornerRadius = targetRadiusPx
+            return
+        }
+        if (prev == isPlaying) return
+        playShapeAnimator?.cancel()
+        val startRadius = currentPlayCornerRadiusPx
+        playShapeAnimator = ValueAnimator.ofFloat(startRadius, targetRadiusPx).apply {
+            duration = 190L
+            interpolator = fluidInterpolator
+            addUpdateListener { anim ->
+                val radius = anim.animatedValue as Float
+                currentPlayCornerRadiusPx = radius
+                playButtonDrawable.cornerRadius = radius
+            }
+            start()
+        }
+    }
+
+    private fun lerpColor(start: Int, end: Int, fraction: Float): Int {
+        val t = fraction.coerceIn(0f, 1f)
+        val a = (Color.alpha(start) + (Color.alpha(end) - Color.alpha(start)) * t).toInt()
+        val r = (Color.red(start) + (Color.red(end) - Color.red(start)) * t).toInt()
+        val g = (Color.green(start) + (Color.green(end) - Color.green(start)) * t).toInt()
+        val b = (Color.blue(start) + (Color.blue(end) - Color.blue(start)) * t).toInt()
+        return Color.argb(a, r, g, b)
     }
 
     private fun handleSleepTimerButtonClick() {
@@ -1279,6 +1499,22 @@ class PlayerStyle4Controller(
             }
             val kbps = track.bitrateKbps?.takeIf { it > 0 }
             return if (kbps != null) "$codecLabel · $kbps kbps" else codecLabel
+        }
+
+        internal fun computeLineSweepFraction(
+            lines: List<SyncedLyricLine>,
+            activeIdx: Int,
+            positionMs: Long
+        ): Float {
+            if (activeIdx !in lines.indices) return 0f
+            val line = lines[activeIdx]
+            val currentStart = line.timeMs
+            val nextGap = (lines.getOrNull(activeIdx + 1)?.timeMs?.minus(currentStart) ?: 4_000L)
+                .coerceAtLeast(500L)
+            val textCap = (line.text.length * 105L).coerceIn(1_800L, 6_500L)
+            val effectiveSpan = minOf(nextGap, textCap) * 0.94f
+            return ((positionMs - currentStart).toFloat() / effectiveSpan.coerceAtLeast(350f))
+                .coerceIn(0f, 1f)
         }
 
         internal fun computeStyle4ControlsFadeAlpha(progress: Float): Float {

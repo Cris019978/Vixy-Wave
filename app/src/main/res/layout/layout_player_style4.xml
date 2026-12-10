@@ -102,21 +102,27 @@
                 android:layout_width="0dp"
                 android:layout_height="0dp"
                 android:clipToPadding="false"
-                android:paddingHorizontal="6dp"
-                android:paddingTop="18dp"
-                android:paddingBottom="18dp"
+                android:fadingEdge="vertical"
+                android:fadingEdgeLength="38dp"
+                android:paddingHorizontal="2dp"
+                android:paddingTop="24dp"
+                android:paddingBottom="24dp"
+                android:requiresFadingEdge="vertical"
                 app:layout_constraintBottom_toTopOf="@id/style4LyricsMiniBar"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
                 app:layout_constraintTop_toTopOf="parent"
-                tools:listitem="@layout/item_style2_lyric_line" />
+                tools:listitem="@layout/item_style4_lyric_line" />
 
             <ScrollView
                 android:id="@+id/scrollStyle4LyricsPlain"
                 android:layout_width="0dp"
                 android:layout_height="0dp"
                 android:clipToPadding="false"
+                android:fadingEdge="vertical"
+                android:fadingEdgeLength="34dp"
                 android:paddingBottom="18dp"
+                android:requiresFadingEdge="vertical"
                 android:scrollbars="none"
                 android:visibility="gone"
                 app:layout_constraintBottom_toTopOf="@id/style4LyricsMiniBar"
@@ -129,12 +135,12 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:fontFamily="@font/space_grotesk"
-                    android:gravity="center"
+                    android:gravity="start"
                     android:lineSpacingMultiplier="1.32"
-                    android:paddingHorizontal="10dp"
+                    android:paddingHorizontal="4dp"
                     android:paddingTop="20dp"
                     android:textColor="@color/vixy_text_primary"
-                    android:textSize="21sp"
+                    android:textSize="22sp"
                     android:textStyle="bold" />
             </ScrollView>
 
@@ -196,17 +202,19 @@
             <LinearLayout
                 android:id="@+id/style4LyricsMiniBar"
                 android:layout_width="0dp"
-                android:layout_height="56dp"
+                android:layout_height="wrap_content"
                 android:gravity="center_vertical"
+                android:minHeight="62dp"
                 android:orientation="horizontal"
+                android:paddingVertical="4dp"
                 app:layout_constraintBottom_toBottomOf="parent"
                 app:layout_constraintEnd_toEndOf="parent"
                 app:layout_constraintStart_toStartOf="parent">
 
                 <com.google.android.material.imageview.ShapeableImageView
                     android:id="@+id/ivStyle4LyricsArt"
-                    android:layout_width="44dp"
-                    android:layout_height="44dp"
+                    android:layout_width="46dp"
+                    android:layout_height="46dp"
                     android:contentDescription="@string/cd_album_art"
                     android:scaleType="centerCrop"
                     android:src="@drawable/artwork_vixy_placeholder_1796229770135"
@@ -220,6 +228,19 @@
                     android:orientation="vertical">
 
                     <TextView
+                        android:id="@+id/tvStyle4LyricsAlbum"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:fontFamily="@font/space_grotesk"
+                        android:maxLines="1"
+                        android:textColor="#9EFFFFFF"
+                        android:textSize="11.5sp"
+                        android:visibility="gone"
+                        tools:text="Famouz"
+                        tools:visibility="visible" />
+
+                    <TextView
                         android:id="@+id/tvStyle4LyricsTitle"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -231,7 +252,7 @@
                         android:textColor="@color/vixy_text_primary"
                         android:textSize="15sp"
                         android:textStyle="bold"
-                        tools:text="blud (Slowed)" />
+                        tools:text="No Me Conoce (Remix)" />
 
                     <TextView
                         android:id="@+id/tvStyle4LyricsArtist"
@@ -245,7 +266,7 @@
                         android:maxLines="1"
                         android:textColor="#A8FFFFFF"
                         android:textSize="13sp"
-                        tools:text="raen" />
+                        tools:text="JHAYCO, J Balvin, Bad Bunny" />
                 </LinearLayout>
 
                 <ImageButton
@@ -272,7 +293,7 @@
             </LinearLayout>
         </androidx.constraintlayout.widget.ConstraintLayout>
 
-        <!-- TRACK METADATA + HEART & MORE VERT ROW -->
+        <!-- TRACK METADATA + INLINE LYRIC PREVIEW + HEART & MORE VERT ROW -->
         <LinearLayout
             android:id="@+id/style4MetaRow"
             android:layout_width="0dp"
@@ -290,6 +311,19 @@
                 android:layout_marginEnd="8dp"
                 android:layout_weight="1"
                 android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tvStyle4Album"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:fontFamily="@font/space_grotesk"
+                    android:maxLines="1"
+                    android:textColor="#9EFFFFFF"
+                    android:textSize="12sp"
+                    android:visibility="gone"
+                    tools:text="Famouz"
+                    tools:visibility="visible" />
 
                 <TextView
                     android:id="@+id/tvStyle4Title"
@@ -315,12 +349,31 @@
                     android:focusable="true"
                     android:fontFamily="@font/space_grotesk"
                     android:maxLines="1"
-                    android:minHeight="32dp"
-                    android:paddingTop="2dp"
+                    android:paddingTop="1dp"
                     android:paddingEnd="8dp"
+                    android:paddingBottom="2dp"
                     android:text="@string/empty_track_artist"
                     android:textColor="#AEFFFFFF"
                     android:textSize="15sp" />
+
+                <com.example.ui.views.SweepLyricTextView
+                    android:id="@+id/tvStyle4InlineLyric"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="?attr/selectableItemBackground"
+                    android:clickable="true"
+                    android:ellipsize="end"
+                    android:focusable="true"
+                    android:fontFamily="@font/space_grotesk"
+                    android:maxLines="1"
+                    android:paddingTop="5dp"
+                    android:paddingBottom="2dp"
+                    android:textColor="#66FFFFFF"
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    android:visibility="gone"
+                    tools:text="Tiene lo suyo y le va bien"
+                    tools:visibility="visible" />
             </LinearLayout>
 
             <ImageButton
@@ -346,7 +399,7 @@
                 app:tint="@color/vixy_text_primary" />
         </LinearLayout>
 
-        <!-- THIN SCRUBBER + [0:00] [Opus · 132 kbps] [-2:12] -->
+        <!-- [0:00] [Opus · 132 kbps] [-2:12] ABOVE PILL SCRUBBER -->
         <LinearLayout
             android:id="@+id/style4ScrubberSection"
             android:layout_width="0dp"
@@ -357,22 +410,10 @@
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent">
 
-            <SeekBar
-                android:id="@+id/seekStyle4Progress"
-                android:layout_width="match_parent"
-                android:layout_height="24dp"
-                android:max="1000"
-                android:paddingStart="4dp"
-                android:paddingEnd="4dp"
-                android:progressDrawable="@drawable/bg_style4_seekbar"
-                android:splitTrack="false"
-                android:thumb="@drawable/bg_style4_seek_thumb"
-                android:thumbOffset="3dp" />
-
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginBottom="4dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
@@ -420,6 +461,18 @@
                     android:textColor="#BAFFFFFF"
                     android:textSize="11.5sp" />
             </LinearLayout>
+
+            <SeekBar
+                android:id="@+id/seekStyle4Progress"
+                android:layout_width="match_parent"
+                android:layout_height="24dp"
+                android:max="1000"
+                android:paddingStart="6dp"
+                android:paddingEnd="6dp"
+                android:progressDrawable="@drawable/bg_style4_seekbar"
+                android:splitTrack="false"
+                android:thumb="@drawable/bg_style4_seek_thumb"
+                android:thumbOffset="6dp" />
         </LinearLayout>
 
         <!-- 5-BUTTON TRANSPORT ROW: [Shuffle] [Prev] [Rounded-Square Play] [Next] [Repeat] -->

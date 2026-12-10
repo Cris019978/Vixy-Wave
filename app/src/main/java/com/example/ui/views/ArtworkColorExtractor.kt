@@ -31,11 +31,28 @@ data class MiniPlayerDynamicPalette(
 
 object ArtworkColorExtractor {
 
+    const val DEFAULT_STYLE4_PLAY_BUTTON_COLOR = 0xFFF2F4F3.toInt()
+
     val DEFAULT_PALETTE = ArtworkAmbientPalette(
         ambientBase = 0xFF28192E.toInt(),
         ambientMid = 0xFF1A1120.toInt(),
         ambientBottom = 0xFF0E0912.toInt()
     )
+
+    @ColorInt
+    fun extractStyle4PlayButtonColor(palette: ArtworkAmbientPalette?): Int {
+        if (palette == null || palette == DEFAULT_PALETTE) {
+            return DEFAULT_STYLE4_PLAY_BUTTON_COLOR
+        }
+        val hsv = FloatArray(3)
+        Color.colorToHSV(palette.ambientBase, hsv)
+        if (hsv[1] < 0.08f) {
+            return DEFAULT_STYLE4_PLAY_BUTTON_COLOR
+        }
+        hsv[1] = (hsv[1] * 0.56f).coerceIn(0.22f, 0.44f)
+        hsv[2] = 0.94f
+        return Color.HSVToColor(hsv)
+    }
 
     val DEFAULT_MINI_PALETTE_DARK = MiniPlayerDynamicPalette(
         containerStart = 0xFF2E3431.toInt(),

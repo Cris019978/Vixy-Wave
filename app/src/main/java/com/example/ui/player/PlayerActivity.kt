@@ -204,6 +204,7 @@ class PlayerActivity : AppCompatActivity() {
     private var lastAppliedSettingsAccent: Int? = null
     private var lastAppliedSettingsState: VeyraThemeState? = null
     private var currentAmbientPalette: ArtworkAmbientPalette = ArtworkColorExtractor.DEFAULT_PALETTE
+    private var currentCoverArtworkPalette: ArtworkAmbientPalette? = null
     private var ambientColorAnimator: ValueAnimator? = null
     private val blurTransformation = SoftBlurTransformation()
 
@@ -1170,6 +1171,7 @@ class PlayerActivity : AppCompatActivity() {
             onOpenSongInfo = { showSongInfoSheet() },
             onOpenArtistProfile = { track -> openArtistProfileFromPlayer(track) }
         )
+        style4Controller.applyArtworkPalette(currentCoverArtworkPalette)
 
         binding.carouselStyle1Artwork.setCornerRadiusDp(28f)
         binding.carouselStyle1Artwork.onSwipeTrackListener = { toNext ->
@@ -1931,6 +1933,10 @@ class PlayerActivity : AppCompatActivity() {
                     .target(
                         onSuccess = { drawable ->
                             val extracted = ArtworkColorExtractor.extractAmbientPalette(drawable)
+                            currentCoverArtworkPalette = extracted
+                            if (::style4Controller.isInitialized) {
+                                style4Controller.applyArtworkPalette(extracted)
+                            }
                             applyDynamicAmbientPalette(extracted)
                             val (miniDark, miniLight) = ArtworkColorExtractor.extractMiniPlayerPalettes(drawable)
                             if (::miniPlayerController.isInitialized) {
@@ -1938,6 +1944,10 @@ class PlayerActivity : AppCompatActivity() {
                             }
                         },
                         onError = { _ ->
+                            currentCoverArtworkPalette = null
+                            if (::style4Controller.isInitialized) {
+                                style4Controller.applyArtworkPalette(null)
+                            }
                             applyDynamicAmbientPalette(ArtworkColorExtractor.DEFAULT_PALETTE)
                             if (::miniPlayerController.isInitialized) {
                                 miniPlayerController.updateArtworkPalettes(
@@ -1983,6 +1993,10 @@ class PlayerActivity : AppCompatActivity() {
                     transformations(blurTransformation)
                 }
                 applyDynamicAmbientPalette(ArtworkColorExtractor.DEFAULT_PALETTE)
+                currentCoverArtworkPalette = null
+                if (::style4Controller.isInitialized) {
+                    style4Controller.applyArtworkPalette(null)
+                }
                 if (::miniPlayerController.isInitialized) {
                     miniPlayerController.updateArtworkPalettes(
                         ArtworkColorExtractor.DEFAULT_MINI_PALETTE_DARK,
@@ -1993,6 +2007,7 @@ class PlayerActivity : AppCompatActivity() {
         }
 
         // Play / Pause animated buttons
+        binding.carouselStyle1Artwork.allowPreviousSwipe = !state.playback.isPlaying
         binding.btnPlayPause.setPlaying(state.playback.isPlaying, animate = !state.theme.reduceAnimations)
         homeUi.btnMiniPlayPause.setPlaying(state.playback.isPlaying, animate = !state.theme.reduceAnimations)
 

@@ -331,11 +331,18 @@ class PlaybackController(
 
     fun skipPrevious() {
         val mediaController = controller ?: return
+        if (!shouldAllowRewindOrPrevious(mediaController.isPlaying)) {
+            return
+        }
         if (mediaController.currentPosition > 3_500L || !mediaController.hasPreviousMediaItem()) {
             mediaController.seekTo(0L)
         } else {
             mediaController.seekToPreviousMediaItem()
         }
+    }
+
+    companion object {
+        internal fun shouldAllowRewindOrPrevious(isPlaying: Boolean): Boolean = !isPlaying
     }
 
     fun toggleShuffle() {

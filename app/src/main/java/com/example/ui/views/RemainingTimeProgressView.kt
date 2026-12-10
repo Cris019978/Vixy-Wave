@@ -112,6 +112,7 @@ class RemainingTimeProgressView @JvmOverloads constructor(
             visualStyle = when (styleIdx) {
                 0 -> ProgressVisualStyle.MINIMAL_LINE
                 1 -> ProgressVisualStyle.DOT_MATRIX
+                3 -> ProgressVisualStyle.PILL_CAPSULE
                 else -> ProgressVisualStyle.ORGANIC_WAVE
             }
         }
@@ -295,9 +296,19 @@ class RemainingTimeProgressView @JvmOverloads constructor(
                 drawSymmetricWaveformBars(canvas, startX, endX, activeX)
                 drawMinimalLine(canvas, startX, endX, scrubberCy, activeX, bufferX)
             }
+            ProgressVisualStyle.PILL_CAPSULE -> {
+                val isLightTrack = Color.alpha(inactiveTrackColor) > 0 &&
+                    Color.red(inactiveTrackColor) < 40 &&
+                    Color.green(inactiveTrackColor) < 40
+                val capsuleActiveColor = if (isLightTrack) 0xFF141816.toInt() else 0xFFFFFFFF.toInt()
+                activePaint.color = capsuleActiveColor
+                thumbPaint.color = capsuleActiveColor
+                drawPillCapsule(canvas, startX, endX, scrubberCy, activeX, bufferX)
+            }
         }
 
-        val thumbRadius = (4.8f * density) * thumbScale
+        val baseThumbRadius = if (visualStyle == ProgressVisualStyle.PILL_CAPSULE) 6.2f * density else 4.8f * density
+        val thumbRadius = baseThumbRadius * thumbScale
         canvas.drawCircle(activeX, scrubberCy, thumbRadius, thumbPaint)
     }
 
@@ -337,6 +348,28 @@ class RemainingTimeProgressView @JvmOverloads constructor(
                 unplayedDim
             }
             canvas.drawLine(bx, waveCenterY - barHalfH, bx, waveCenterY + barHalfH, waveBarPaint)
+        }
+    }
+
+    private fun drawPillCapsule(
+        canvas: Canvas,
+        startX: Float,
+        endX: Float,
+        cy: Float,
+        activeX: Float,
+        bufferX: Float
+    ) {
+        val pillThickness = 5.2f * density
+        inactivePaint.strokeWidth = pillThickness
+        bufferPaint.strokeWidth = pillThickness
+        activePaint.strokeWidth = pillThickness
+
+        canvas.drawLine(startX, cy, endX, cy, inactivePaint)
+        if (bufferX > activeX) {
+            canvas.drawLine(activeX, cy, bufferX, cy, bufferPaint)
+        }
+        if (activeX > startX) {
+            canvas.drawLine(startX, cy, activeX, cy, activePaint)
         }
     }
 

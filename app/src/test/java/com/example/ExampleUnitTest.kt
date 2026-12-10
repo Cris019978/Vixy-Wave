@@ -2221,4 +2221,38 @@ class ExampleUnitTest {
             0.001f
         )
     }
+
+    @Test
+    fun `pill progress style, pause-gated rewind, sweep lyric fraction, and style4 button fallback work cleanly`() {
+        assertEquals(ProgressVisualStyle.PILL_CAPSULE, ProgressVisualStyle.fromId("pill_capsule"))
+        assertEquals("Pastilla", ProgressVisualStyle.PILL_CAPSULE.labelEs)
+
+        assertFalse(com.example.playback.PlaybackController.shouldAllowRewindOrPrevious(isPlaying = true))
+        assertTrue(com.example.playback.PlaybackController.shouldAllowRewindOrPrevious(isPlaying = false))
+
+        assertEquals(
+            com.example.ui.views.ArtworkColorExtractor.DEFAULT_STYLE4_PLAY_BUTTON_COLOR,
+            com.example.ui.views.ArtworkColorExtractor.extractStyle4PlayButtonColor(null)
+        )
+        assertEquals(
+            com.example.ui.views.ArtworkColorExtractor.DEFAULT_STYLE4_PLAY_BUTTON_COLOR,
+            com.example.ui.views.ArtworkColorExtractor.extractStyle4PlayButtonColor(
+                com.example.ui.views.ArtworkColorExtractor.DEFAULT_PALETTE
+            )
+        )
+
+        val lines = listOf(
+            SyncedLyricLine(10_000L, "Tiene lo suyo y le va bien"),
+            SyncedLyricLine(12_000L, "Pero de noche conmigo")
+        )
+        assertEquals(
+            0f,
+            com.example.ui.player.PlayerStyle4Controller.computeLineSweepFraction(lines, -1, 5_000L),
+            0.001f
+        )
+        val midFrac = com.example.ui.player.PlayerStyle4Controller.computeLineSweepFraction(lines, 0, 10_940L)
+        assertEquals(0.5f, midFrac, 0.02f)
+        val endFrac = com.example.ui.player.PlayerStyle4Controller.computeLineSweepFraction(lines, 0, 11_950L)
+        assertEquals(1f, endFrac, 0.001f)
+    }
 }

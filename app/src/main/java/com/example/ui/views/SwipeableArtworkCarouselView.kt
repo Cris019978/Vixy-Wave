@@ -40,6 +40,7 @@ class SwipeableArtworkCarouselView @JvmOverloads constructor(
     var onSwipeTrackListener: ((toNext: Boolean) -> Unit)? = null
     var reduceAnimations: Boolean = false
     var isSwipeEnabled: Boolean = true
+    var allowPreviousSwipe: Boolean = true
 
     private val density = resources.displayMetrics.density
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
@@ -276,8 +277,9 @@ class SwipeableArtworkCarouselView @JvmOverloads constructor(
                 }
                 if (isHorizontalDragging) {
                     val candidate = startOffsetOnDown + rawDx
+                    val canSwipePrev = hasPrevious && allowPreviousSwipe
                     val damped = when {
-                        candidate > 0f && !hasPrevious -> candidate * 0.28f
+                        candidate > 0f && !canSwipePrev -> candidate * 0.28f
                         candidate < 0f && !hasNext -> candidate * 0.28f
                         else -> candidate
                     }
@@ -296,8 +298,9 @@ class SwipeableArtworkCarouselView @JvmOverloads constructor(
 
                     val containerWidth = width.coerceAtLeast(1).toFloat()
                     val threshold = containerWidth * 0.22f
+                    val canSwipePrev = hasPrevious && allowPreviousSwipe
                     val commitNext = hasNext && (dragOffsetPx <= -threshold || (vx <= -minFlingVelocityPx && totalDx < -touchSlop))
-                    val commitPrev = hasPrevious && (dragOffsetPx >= threshold || (vx >= minFlingVelocityPx && totalDx > touchSlop))
+                    val commitPrev = canSwipePrev && (dragOffsetPx >= threshold || (vx >= minFlingVelocityPx && totalDx > touchSlop))
 
                     when {
                         commitNext -> commitSwipeTransition(toNext = true)
@@ -399,7 +402,7 @@ class SwipeableArtworkCarouselView @JvmOverloads constructor(
         currentCard.scaleX = curScale
         currentCard.scaleY = curScale
 
-        if (offsetPx > 1f && hasPrevious) {
+        if (offsetPx > 1f && hasPrevious && allowPreviousSwipe) {
             prevCard.visibility = View.VISIBLE
             prevCard.translationX = offsetPx - step
             val prevScale = 0.96f + 0.04f * fraction
