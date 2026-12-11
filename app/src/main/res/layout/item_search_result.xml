@@ -55,6 +55,15 @@
             tools:text="Artist · 04:18" />
     </LinearLayout>
 
+    <ImageView
+        android:id="@+id/ivSearchSourceLogo"
+        android:layout_width="16dp"
+        android:layout_height="16dp"
+        android:layout_marginStart="8dp"
+        android:visibility="gone"
+        tools:src="@drawable/ic_source_spotify"
+        tools:visibility="visible" />
+
     <ImageButton
         android:id="@+id/btnSearchAddQueue"
         android:layout_width="48dp"

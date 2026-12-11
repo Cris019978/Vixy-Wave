@@ -11,6 +11,7 @@ import com.example.data.model.RemoteLoadState
 import com.example.data.model.RemoteMusicCollection
 import com.example.data.model.RemoteSearchFilter
 import com.example.data.model.SearchResultPage
+import com.example.data.model.SearchSourceMode
 import com.example.data.model.Track
 import com.example.data.model.UserPlaylist
 import com.example.data.preferences.VixySoundPreferencesState
@@ -192,6 +193,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val isPlayerExpanded = MutableStateFlow(false)
     private val selectedTopic = MutableStateFlow(RecommendationTopic.FOR_YOU)
     private val searchFilter = MutableStateFlow(RemoteSearchFilter.ALL)
+
+    private val _searchSourceMode = MutableStateFlow(SearchSourceMode.YOUTUBE)
+    val searchSourceMode: StateFlow<SearchSourceMode> = _searchSourceMode.asStateFlow()
 
     private val _searchState = MutableStateFlow<RemoteLoadState<SearchResultPage>>(RemoteLoadState.Idle)
     val searchState: StateFlow<RemoteLoadState<SearchResultPage>> = _searchState.asStateFlow()
@@ -379,10 +383,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private fun observeAudioEffectsSync() {
         viewModelScope.launch {
             audioPrefs.state.collect { sound ->
-                playbackController.setAudioEffects(
-                    smartNormalizationEnabled = sound.smartNormalizationEnabled,
-                    bassBoostEnabled = sound.bassBoostEnabled
-                )
+                playbackController.setDspConfig(sound.toAudioDspConfig())
             }
         }
     }
@@ -583,10 +584,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         val activeFilter = searchFilter.value
+        val activeSource = _searchSourceMode.value
         searchJob = viewModelScope.launch {
             delay(350L)
             _searchState.value = RemoteLoadState.Loading(isPagination = false)
-            _searchState.value = trackRepository.searchOnline(trimmed, activeFilter, pageToken = null)
+            _searchState.value = trackRepository.searchOnline(
+                query = trimmed,
+                filter = activeFilter,
+                pageToken = null,
+                sourceMode = activeSource
+            )
         }
     }
 
@@ -601,10 +608,37 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         val activeFilter = searchFilter.value
+        val activeSource = _searchSourceMode.value
         searchJob = viewModelScope.launch {
             themePrefs.addRecentSearch(trimmed)
             _searchState.value = RemoteLoadState.Loading(isPagination = false)
-            _searchState.value = trackRepository.searchOnline(trimmed, activeFilter, pageToken = null)
+            _searchState.value = trackRepository.searchOnline(
+                query = trimmed,
+                filter = activeFilter,
+                pageToken = null,
+                sourceMode = activeSource
+            )
+        }
+    }
+
+    fun setSearchSourceMode(mode: SearchSourceMode) {
+        if (_searchSourceMode.value == mode) return
+        _searchSourceMode.value = mode
+        searchJob?.cancel()
+        val activeQuery = lastSearchQuery.trim()
+        if (activeQuery.isEmpty()) {
+            _searchState.value = RemoteLoadState.Idle
+            return
+        }
+        val activeFilter = searchFilter.value
+        searchJob = viewModelScope.launch {
+            _searchState.value = RemoteLoadState.Loading(isPagination = false)
+            _searchState.value = trackRepository.searchOnline(
+                query = activeQuery,
+                filter = activeFilter,
+                pageToken = null,
+                sourceMode = mode
+            )
         }
     }
 
@@ -620,13 +654,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         val current = _searchState.value as? RemoteLoadState.Success ?: return
         val nextToken = current.data.nextPageToken ?: return
         val activeFilter = searchFilter.value
+        val activeSource = _searchSourceMode.value
 
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             val result = trackRepository.searchOnline(
                 query = current.data.query,
                 filter = activeFilter,
-                pageToken = nextToken
+                pageToken = nextToken,
+                sourceMode = activeSource
             )
             _searchState.value = when (result) {
                 is RemoteLoadState.Success -> {
@@ -1780,18 +1816,22 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setSmartNormalizationEnabled(enabled: Boolean) {
         val confirmed = audioPrefs.setSmartNormalizationEnabled(enabled)
-        playbackController.setAudioEffects(
-            smartNormalizationEnabled = confirmed.smartNormalizationEnabled,
-            bassBoostEnabled = confirmed.bassBoostEnabled
-        )
+        playbackController.setDspConfig(confirmed.toAudioDspConfig())
     }
 
     fun setBassBoostEnabled(enabled: Boolean) {
         val confirmed = audioPrefs.setBassBoostEnabled(enabled)
-        playbackController.setAudioEffects(
-            smartNormalizationEnabled = confirmed.smartNormalizationEnabled,
-            bassBoostEnabled = confirmed.bassBoostEnabled
-        )
+        playbackController.setDspConfig(confirmed.toAudioDspConfig())
+    }
+
+    fun setDspPreset(preset: com.vixy.audio.dsp.VixyDspPreset) {
+        val confirmed = audioPrefs.setDspPreset(preset)
+        playbackController.setDspConfig(confirmed.toAudioDspConfig())
+    }
+
+    fun setDspEnhancerEnabled(enabled: Boolean) {
+        val confirmed = audioPrefs.setDspEnhancerEnabled(enabled)
+        playbackController.setDspConfig(confirmed.toAudioDspConfig())
     }
 
     fun setStreamingQuality(tier: com.example.data.preferences.AudioQualityTier) {

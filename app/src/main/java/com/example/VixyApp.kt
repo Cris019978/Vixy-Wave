@@ -101,6 +101,12 @@ class VixyApp : Application() {
             }
         }
 
+        val spotifyMetadataProvider = com.vixy.metadata.spotify.SpotifyMetadataProvider(
+            apiService = com.vixy.metadata.spotify.OkHttpSpotifyApiService(
+                httpClient = CacheManager.sharedHttpClient
+            )
+        )
+
         trackRepository = TrackRepository(
             trackDao = database.trackDao(),
             userPlaylistDao = database.userPlaylistDao(),
@@ -117,7 +123,11 @@ class VixyApp : Application() {
             },
             removeTrackFromCache = { cacheKey ->
                 CacheManager.removeTrackFromCache(this, cacheKey)
-            }
+            },
+            spotifyMetadataProvider = spotifyMetadataProvider,
+            virtualTrackRegistrar = { vixyTrack -> modularBridge.trackRegistry.put(vixyTrack) },
+            virtualStreamResolver = { track -> modularBridge.resolvePlayableStream(track) },
+            virtualStreamInvalidator = { trackId -> modularBridge.resolutionCache.invalidate(trackId) }
         )
     }
 }

@@ -25,7 +25,8 @@ data class AudioStreamCandidate(
     val durationMs: Long,
     val streamUrl: String,
     val bitrateKbps: Int,
-    val codec: String, // e.g., "opus", "aac", "flac"
+    val codec: String, // e.g., "Opus", "AAC", "FLAC"
+    val mimeType: String? = null,
     val isLossless: Boolean = false
 )
 

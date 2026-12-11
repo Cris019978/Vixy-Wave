@@ -167,7 +167,7 @@
             android:progress="50" />
     </LinearLayout>
 
-    <!-- EQUALIZER PANEL -->
+    <!-- DSP PRESETS PANEL (Normalizador -> Realce) -->
     <LinearLayout
         android:id="@+id/panelEqualizer"
         android:layout_width="match_parent"
@@ -177,59 +177,87 @@
         android:visibility="gone">
 
         <TextView
+            android:id="@+id/tvDspChainSubtitle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:fontFamily="@font/space_grotesk"
-            android:text="@string/audio_eq_subtitle"
+            android:text="@string/dsp_chain_subtitle"
             android:textColor="@color/vixy_text_secondary"
             android:textSize="13sp" />
 
         <com.google.android.material.chip.ChipGroup
-            android:id="@+id/chipGroupEqPresets"
+            android:id="@+id/chipGroupDspPresets"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="14dp"
+            android:layout_marginTop="12dp"
             app:chipSpacingHorizontal="8dp"
             app:chipSpacingVertical="8dp"
             app:selectionRequired="true"
             app:singleSelection="true">
 
             <com.google.android.material.chip.Chip
-                android:id="@+id/chipEqFlat"
+                android:id="@+id/chipDspNeutro"
                 style="@style/Widget.Vixy.SoftFilterChip"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:checked="true"
-                android:text="@string/eq_preset_normal" />
+                android:text="@string/dsp_preset_neutro" />
 
             <com.google.android.material.chip.Chip
-                android:id="@+id/chipEqBass"
+                android:id="@+id/chipDspEquilibrado"
                 style="@style/Widget.Vixy.SoftFilterChip"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/eq_preset_bass" />
+                android:text="@string/dsp_preset_equilibrado" />
 
             <com.google.android.material.chip.Chip
-                android:id="@+id/chipEqVocal"
+                android:id="@+id/chipDspActitud"
                 style="@style/Widget.Vixy.SoftFilterChip"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/eq_preset_vocal" />
+                android:text="@string/dsp_preset_actitud" />
 
             <com.google.android.material.chip.Chip
-                android:id="@+id/chipEqElectronic"
+                android:id="@+id/chipDspClaridad"
                 style="@style/Widget.Vixy.SoftFilterChip"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/eq_preset_electronic" />
-
-            <com.google.android.material.chip.Chip
-                android:id="@+id/chipEqRock"
-                style="@style/Widget.Vixy.SoftFilterChip"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/eq_preset_rock" />
+                android:text="@string/dsp_preset_claridad" />
         </com.google.android.material.chip.ChipGroup>
+
+        <TextView
+            android:id="@+id/tvDspPresetSummary"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:fontFamily="@font/space_grotesk"
+            android:textColor="@color/vixy_text_muted"
+            android:textSize="12sp"
+            tools:text="Sin coloración tonal; conserva la dinámica original" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:fontFamily="@font/space_grotesk"
+                android:text="@string/dsp_normalizer_toggle_label"
+                android:textColor="@color/vixy_text_primary"
+                android:textSize="13.5sp"
+                android:textStyle="bold" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/switchSheetNormalizer"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp" />
+        </LinearLayout>
     </LinearLayout>
 
     <View

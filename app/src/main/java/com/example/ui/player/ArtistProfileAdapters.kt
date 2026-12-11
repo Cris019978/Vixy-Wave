@@ -149,6 +149,7 @@ class ArtistTopTracksAdapter(
             binding.tvArtistTrackSubtitle.text = track.artist
             binding.tvArtistTrackSubtitle.setTextColor(secondaryTextColor)
             binding.btnArtistTrackMore.imageTintList = ColorStateList.valueOf(secondaryTextColor)
+            TrackSourceIconHelper.bindLogo(binding.ivArtistTrackSourceLogo, track)
 
             binding.ivArtistTrackArt.load(track.parsedArtworkUri()) {
                 size(160, 160)

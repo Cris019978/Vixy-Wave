@@ -2,6 +2,8 @@ package com.example.data.preferences
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.vixy.audio.dsp.AudioDspConfig
+import com.vixy.audio.dsp.VixyDspPreset
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,13 +26,21 @@ enum class AudioQualityTier(
 data class VixySoundPreferencesState(
     val smartNormalizationEnabled: Boolean = false,
     val bassBoostEnabled: Boolean = false,
-    val streamingQuality: AudioQualityTier = AudioQualityTier.HIGH
-)
+    val streamingQuality: AudioQualityTier = AudioQualityTier.HIGH,
+    val dspPreset: VixyDspPreset = VixyDspPreset.NEUTRO,
+    val dspEnhancerEnabled: Boolean = false
+) {
+    fun toAudioDspConfig(): AudioDspConfig = AudioDspConfig(
+        preset = dspPreset,
+        normalizerEnabled = smartNormalizationEnabled,
+        enhancerEnabled = dspEnhancerEnabled,
+        bassBoostEnabled = bassBoostEnabled
+    )
+}
 
 /**
- * Lightweight SharedPreferences store for Vixy's independent sound toggles and streaming quality.
- * Keeps normalization, bass boost, and quality tier persisted locally and confirmed synchronously
- * before applying audio effects or resolving streams.
+ * Lightweight SharedPreferences store for Vixy's sound toggles, DSP presets (Normalizer -> Enhancer),
+ * and streaming quality.
  */
 class VixyAudioPreferences(context: Context) {
 
@@ -45,28 +55,37 @@ class VixyAudioPreferences(context: Context) {
     fun currentState(): VixySoundPreferencesState = readSnapshot()
 
     fun setSmartNormalizationEnabled(enabled: Boolean): VixySoundPreferencesState {
-        val committed = prefs.edit()
-            .putBoolean(KEY_SMART_NORMALIZATION, enabled)
-            .commit()
-        val confirmed = if (committed) {
-            readSnapshot()
-        } else {
-            prefs.edit().putBoolean(KEY_SMART_NORMALIZATION, enabled).apply()
-            readSnapshot().copy(smartNormalizationEnabled = enabled)
+        return updateBoolean(KEY_SMART_NORMALIZATION, enabled) {
+            it.copy(smartNormalizationEnabled = enabled)
         }
-        _state.value = confirmed
-        return confirmed
     }
 
     fun setBassBoostEnabled(enabled: Boolean): VixySoundPreferencesState {
+        return updateBoolean(KEY_BASS_BOOST, enabled) {
+            it.copy(bassBoostEnabled = enabled)
+        }
+    }
+
+    fun setDspEnhancerEnabled(enabled: Boolean): VixySoundPreferencesState {
+        return updateBoolean(KEY_DSP_ENHANCER_ENABLED, enabled) {
+            it.copy(dspEnhancerEnabled = enabled)
+        }
+    }
+
+    fun setDspPreset(preset: VixyDspPreset): VixySoundPreferencesState {
+        val enhancerActive = preset != VixyDspPreset.NEUTRO
         val committed = prefs.edit()
-            .putBoolean(KEY_BASS_BOOST, enabled)
+            .putString(KEY_DSP_PRESET, preset.key)
+            .putBoolean(KEY_DSP_ENHANCER_ENABLED, enhancerActive)
             .commit()
         val confirmed = if (committed) {
             readSnapshot()
         } else {
-            prefs.edit().putBoolean(KEY_BASS_BOOST, enabled).apply()
-            readSnapshot().copy(bassBoostEnabled = enabled)
+            prefs.edit()
+                .putString(KEY_DSP_PRESET, preset.key)
+                .putBoolean(KEY_DSP_ENHANCER_ENABLED, enhancerActive)
+                .apply()
+            readSnapshot().copy(dspPreset = preset, dspEnhancerEnabled = enhancerActive)
         }
         _state.value = confirmed
         return confirmed
@@ -86,13 +105,35 @@ class VixyAudioPreferences(context: Context) {
         return confirmed
     }
 
+    private inline fun updateBoolean(
+        key: String,
+        value: Boolean,
+        fallbackCopy: (VixySoundPreferencesState) -> VixySoundPreferencesState
+    ): VixySoundPreferencesState {
+        val committed = prefs.edit()
+            .putBoolean(key, value)
+            .commit()
+        val confirmed = if (committed) {
+            readSnapshot()
+        } else {
+            prefs.edit().putBoolean(key, value).apply()
+            fallbackCopy(readSnapshot())
+        }
+        _state.value = confirmed
+        return confirmed
+    }
+
     private fun readSnapshot(): VixySoundPreferencesState {
         return VixySoundPreferencesState(
             smartNormalizationEnabled = prefs.getBoolean(KEY_SMART_NORMALIZATION, false),
             bassBoostEnabled = prefs.getBoolean(KEY_BASS_BOOST, false),
             streamingQuality = AudioQualityTier.fromKey(
                 prefs.getString(KEY_STREAMING_QUALITY, AudioQualityTier.HIGH.key)
-            )
+            ),
+            dspPreset = VixyDspPreset.fromKey(
+                prefs.getString(KEY_DSP_PRESET, VixyDspPreset.NEUTRO.key)
+            ),
+            dspEnhancerEnabled = prefs.getBoolean(KEY_DSP_ENHANCER_ENABLED, false)
         )
     }
 
@@ -101,5 +142,7 @@ class VixyAudioPreferences(context: Context) {
         const val KEY_SMART_NORMALIZATION = "sound_smart_normalization_enabled"
         const val KEY_BASS_BOOST = "sound_bass_boost_enabled"
         const val KEY_STREAMING_QUALITY = "sound_streaming_quality"
+        const val KEY_DSP_PRESET = "sound_dsp_preset"
+        const val KEY_DSP_ENHANCER_ENABLED = "sound_dsp_enhancer_enabled"
     }
 }

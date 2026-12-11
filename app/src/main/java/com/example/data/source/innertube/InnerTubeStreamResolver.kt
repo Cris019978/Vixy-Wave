@@ -4,6 +4,7 @@ import com.example.data.model.RemoteSourceError
 import com.example.data.model.ResolvedAudioStream
 import com.example.data.preferences.AudioQualityTier
 import com.example.data.source.AudioQualitySelector
+import com.vixy.audio.codec.CodecDetector
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -163,7 +164,7 @@ class InnerTubeStreamResolver(
                     ResolvedAudioStream(
                         trackId = trackId,
                         streamUrl = "$baseUrl/latest_version?id=$videoId&itag=140&local=true",
-                        codec = "M4A",
+                        codec = CodecDetector.detect(mimeType = "audio/mp4; codecs=\"mp4a.40.2\"").canonicalName,
                         bitrateKbps = 128,
                         sampleRateHz = 44100,
                         requiredUserAgent = null
@@ -569,9 +570,8 @@ class InnerTubeStreamResolver(
             .sortedByDescending { fmt ->
                 val mime = fmt.mimeType.orEmpty()
                 val bps = fmt.bitrate?.takeIf { it > 0L } ?: fmt.averageBitrate ?: 128_000L
-                scoreAudioCandidate(mimeType = mime, bitrateKbps = (bps / 1000L).toInt())
+                scoreAudioCandidate(mimeType = mime, bitrateKbps = (bps / 1000L).toInt(), url = fmt.url)
             }
-            .take(10)
 
         return ordered.mapNotNull { fmt ->
             val url = fmt.url ?: return@mapNotNull null
@@ -582,7 +582,7 @@ class InnerTubeStreamResolver(
             ResolvedAudioStream(
                 trackId = trackId,
                 streamUrl = url,
-                codec = codecFromMime(mime),
+                codec = codecFromMime(mime, url = url),
                 bitrateKbps = (bps / 1000L).toInt().coerceAtLeast(48),
                 sampleRateHz = sampleRate,
                 expiresAtMs = expiresMs,
@@ -609,17 +609,17 @@ class InnerTubeStreamResolver(
             val mime = stream.mimeType.orEmpty().ifBlank { stream.format.orEmpty() }
             val raw = stream.bitrate ?: 128_000L
             val kbps = if (raw > 1000L) (raw / 1000L).toInt() else raw.toInt()
-            scoreAudioCandidate(mimeType = mime, bitrateKbps = kbps)
-        }.take(3).mapNotNull { best ->
+            scoreAudioCandidate(mimeType = mime, bitrateKbps = kbps, explicitCodec = stream.codec, url = stream.url)
+        }.mapNotNull { best ->
             val url = best.url ?: return@mapNotNull null
-            val mime = best.mimeType.orEmpty().ifBlank { best.codec.orEmpty() }
+            val mime = best.mimeType.orEmpty().ifBlank { best.format.orEmpty() }
             val raw = best.bitrate ?: 128_000L
             val kbps = if (raw > 1000L) (raw / 1000L).toInt() else raw.toInt()
 
             ResolvedAudioStream(
                 trackId = trackId,
                 streamUrl = url,
-                codec = codecFromMime(mime),
+                codec = codecFromMime(mimeType = mime, explicitCodec = best.codec, url = url),
                 bitrateKbps = kbps.coerceAtLeast(48),
                 sampleRateHz = 44100,
                 requiredUserAgent = null
@@ -651,9 +651,8 @@ class InnerTubeStreamResolver(
             .sortedByDescending { fmt ->
                 val raw = fmt.bitrate?.toLongOrNull() ?: 128_000L
                 val kbps = if (raw > 1000L) (raw / 1000L).toInt() else raw.toInt()
-                scoreAudioCandidate(mimeType = fmt.type.orEmpty(), bitrateKbps = kbps)
+                scoreAudioCandidate(mimeType = fmt.type.orEmpty(), bitrateKbps = kbps, url = fmt.url)
             }
-            .take(3)
             .mapNotNull { best ->
                 val url = best.url ?: return@mapNotNull null
                 val type = best.type.orEmpty()
@@ -663,7 +662,7 @@ class InnerTubeStreamResolver(
                 ResolvedAudioStream(
                     trackId = trackId,
                     streamUrl = url,
-                    codec = codecFromMime(type),
+                    codec = codecFromMime(mimeType = type, url = url),
                     bitrateKbps = kbps.coerceAtLeast(48),
                     sampleRateHz = 44100,
                     requiredUserAgent = null
@@ -677,12 +676,22 @@ class InnerTubeStreamResolver(
         return !lower.contains(".m3u8") && !lower.contains("/manifest/hls")
     }
 
-    private fun scoreAudioCandidate(mimeType: String, bitrateKbps: Int): Int {
+    private fun scoreAudioCandidate(
+        mimeType: String,
+        bitrateKbps: Int,
+        explicitCodec: String? = null,
+        url: String? = null
+    ): Int {
+        val detected = CodecDetector.detect(
+            explicitCodec = explicitCodec,
+            mimeType = mimeType,
+            urlOrExtension = url
+        )
         var score = when {
-            mimeType.contains("opus", ignoreCase = true) ||
-                mimeType.contains("audio/webm", ignoreCase = true) -> 2_100
-            mimeType.contains("audio/mp4", ignoreCase = true) ||
-                mimeType.contains("m4a", ignoreCase = true) -> 2_000
+            detected.isLossless || detected.canonicalName.equals("FLAC", ignoreCase = true) -> 2_500
+            detected.canonicalName.equals("Opus", ignoreCase = true) -> 2_100
+            detected.canonicalName.equals("AAC", ignoreCase = true) -> 2_000
+            detected.canonicalName.equals("MP3", ignoreCase = true) -> 1_600
             mimeType.startsWith("audio/", ignoreCase = true) -> 1_200
             else -> 200
         }
@@ -696,14 +705,16 @@ class InnerTubeStreamResolver(
         return score
     }
 
-    private fun codecFromMime(mimeType: String): String {
-        return when {
-            mimeType.contains("opus", ignoreCase = true) -> "OPUS"
-            mimeType.contains("mp4", ignoreCase = true) ||
-                mimeType.contains("m4a", ignoreCase = true) -> "M4A"
-            mimeType.contains("webm", ignoreCase = true) -> "WEBM"
-            else -> "AAC"
-        }
+    private fun codecFromMime(
+        mimeType: String,
+        explicitCodec: String? = null,
+        url: String? = null
+    ): String {
+        return CodecDetector.detect(
+            explicitCodec = explicitCodec,
+            mimeType = mimeType,
+            urlOrExtension = url
+        ).canonicalName
     }
 
     companion object {

@@ -527,4 +527,21 @@
     <string name="ambient_mode_prompt">Modo ambiental</string>
     <string name="ambient_mode_exit_cd">Salir del modo ambiental</string>
     <string name="ambient_mode_enter_cd">Cambiar a modo ambiental horizontal</string>
+
+    <!-- DSP Normalizer -> Enhancer Presets -->
+    <string name="dsp_chain_subtitle">Normalizador → Realce tonal sin saturación</string>
+    <string name="dsp_preset_neutro">Neutro</string>
+    <string name="dsp_preset_equilibrado">Equilibrado</string>
+    <string name="dsp_preset_actitud">Actitud</string>
+    <string name="dsp_preset_claridad">Claridad</string>
+    <string name="dsp_normalizer_toggle_label">Normalizador previo</string>
+
+    <!-- Search Source Mode & Origin Logos -->
+    <string name="search_source_youtube">YouTube</string>
+    <string name="search_source_spotify">Spotify</string>
+    <string name="cd_search_source_toggle">Cambiar origen de búsqueda entre Spotify y YouTube</string>
+    <string name="search_hint_youtube">Buscar en YouTube...</string>
+    <string name="search_hint_spotify">Buscar en Spotify...</string>
+    <string name="cd_source_spotify">Origen Spotify</string>
+    <string name="cd_source_youtube">Origen YouTube</string>
 </resources>

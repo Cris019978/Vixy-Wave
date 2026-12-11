@@ -855,6 +855,12 @@ class PlayerActivity : AppCompatActivity() {
             }
             viewModel.setSearchFilter(filter)
         }
+        searchUi.btnSourceSpotify.setOnClickListener {
+            viewModel.setSearchSourceMode(com.example.data.model.SearchSourceMode.SPOTIFY)
+        }
+        searchUi.btnSourceYoutube.setOnClickListener {
+            viewModel.setSearchSourceMode(com.example.data.model.SearchSourceMode.YOUTUBE)
+        }
 
         // Sub-Screen: Perfil de Artista controls
         artistProfileUi.btnArtistProfileBack.setOnClickListener { closeSubScreen() }
@@ -1763,6 +1769,12 @@ class PlayerActivity : AppCompatActivity() {
                     }
                 }
                 launch {
+                    viewModel.searchSourceMode.collect { mode ->
+                        val palette = VeyraThemeResolver.resolve(this@PlayerActivity, viewModel.uiState.value.theme)
+                        renderSearchSourceSelector(mode, palette)
+                    }
+                }
+                launch {
                     viewModel.events.collect { message ->
                         Snackbar.make(binding.root, message, Snackbar.LENGTH_SHORT).show()
                     }
@@ -1959,7 +1971,11 @@ class PlayerActivity : AppCompatActivity() {
         binding.btnLyricsToggle.imageTintList = ColorStateList.valueOf(
             if (isLyricsVisible) palette.accent else Color.WHITE
         )
-        val hasAudioFxBoost = state.playback.playbackSpeed != 1.0f || state.playback.eqPresetIndex != 0
+        val currentSound = viewModel.soundPreferences.value
+        val hasAudioFxBoost = state.playback.playbackSpeed != 1.0f ||
+            state.playback.eqPresetIndex != 0 ||
+            currentSound.smartNormalizationEnabled ||
+            currentSound.dspPreset != com.vixy.audio.dsp.VixyDspPreset.NEUTRO
         binding.btnAudioEffects.imageTintList = ColorStateList.valueOf(
             if (hasAudioFxBoost) palette.accent else Color.WHITE
         )
@@ -2273,6 +2289,8 @@ class PlayerActivity : AppCompatActivity() {
 
         homeUi.homeSearchPill.background = makeRoundedRectDrawable(palette.elevatedSurface, palette.hairline, 24f)
         searchUi.searchBarBox.background = makeRoundedRectDrawable(palette.elevatedSurface, palette.hairline, 24f)
+        searchUi.searchSourceSelectorGroup.background = makeRoundedRectDrawable(palette.elevatedSurface, palette.hairline, 24f)
+        renderSearchSourceSelector(viewModel.searchSourceMode.value, palette)
         homeUi.btnHomeNotifications.background = makeOvalDrawable(palette.elevatedSurface, palette.hairline)
         homeUi.avatarCircleSettings.background = makeOvalDrawable(palette.cardElevated, palette.hairline)
         if (!::miniPlayerController.isInitialized) {
@@ -4657,23 +4675,33 @@ class PlayerActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
         })
 
-        val eqChipId = when (state.playback.eqPresetIndex) {
-            1 -> R.id.chipEqBass
-            2 -> R.id.chipEqVocal
-            3 -> R.id.chipEqElectronic
-            4 -> R.id.chipEqRock
-            else -> R.id.chipEqFlat
+        val currentDsp = viewModel.soundPreferences.value
+        val dspChipId = when (currentDsp.dspPreset) {
+            com.vixy.audio.dsp.VixyDspPreset.EQUILIBRADO -> R.id.chipDspEquilibrado
+            com.vixy.audio.dsp.VixyDspPreset.ACTITUD -> R.id.chipDspActitud
+            com.vixy.audio.dsp.VixyDspPreset.CLARIDAD -> R.id.chipDspClaridad
+            com.vixy.audio.dsp.VixyDspPreset.NEUTRO -> R.id.chipDspNeutro
         }
-        sheet.chipGroupEqPresets.check(eqChipId)
-        sheet.chipGroupEqPresets.setOnCheckedStateChangeListener { _, checkedIds ->
-            val presetIdx = when (checkedIds.firstOrNull()) {
-                R.id.chipEqBass -> 1
-                R.id.chipEqVocal -> 2
-                R.id.chipEqElectronic -> 3
-                R.id.chipEqRock -> 4
-                else -> 0
+        var isSyncingDsp = true
+        sheet.chipGroupDspPresets.check(dspChipId)
+        sheet.tvDspPresetSummary.text = currentDsp.dspPreset.summaryEs
+        sheet.switchSheetNormalizer.isChecked = currentDsp.smartNormalizationEnabled
+        isSyncingDsp = false
+
+        sheet.chipGroupDspPresets.setOnCheckedStateChangeListener { _, checkedIds ->
+            if (isSyncingDsp) return@setOnCheckedStateChangeListener
+            val preset = when (checkedIds.firstOrNull()) {
+                R.id.chipDspEquilibrado -> com.vixy.audio.dsp.VixyDspPreset.EQUILIBRADO
+                R.id.chipDspActitud -> com.vixy.audio.dsp.VixyDspPreset.ACTITUD
+                R.id.chipDspClaridad -> com.vixy.audio.dsp.VixyDspPreset.CLARIDAD
+                else -> com.vixy.audio.dsp.VixyDspPreset.NEUTRO
             }
-            viewModel.setEqualizerPreset(presetIdx)
+            sheet.tvDspPresetSummary.text = preset.summaryEs
+            viewModel.setDspPreset(preset)
+        }
+        sheet.switchSheetNormalizer.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingDsp) return@setOnCheckedChangeListener
+            viewModel.setSmartNormalizationEnabled(isChecked)
         }
 
         val currentTier = viewModel.soundPreferences.value.streamingQuality
@@ -4699,6 +4727,30 @@ class PlayerActivity : AppCompatActivity() {
         }
 
         dialog.show()
+    }
+
+    private fun renderSearchSourceSelector(
+        mode: com.example.data.model.SearchSourceMode,
+        palette: VeyraResolvedColors
+    ) {
+        val isSpotify = mode == com.example.data.model.SearchSourceMode.SPOTIFY
+        searchUi.etInlineSearchQuery.setHint(
+            if (isSpotify) R.string.search_hint_spotify else R.string.search_hint_youtube
+        )
+        val activeBg = makeRoundedRectDrawable(palette.textPrimary, Color.TRANSPARENT, 20f)
+        val activeTextColor = if (palette.isLightTheme) Color.WHITE else Color.BLACK
+
+        if (isSpotify) {
+            searchUi.btnSourceSpotify.background = activeBg
+            searchUi.tvSourceSpotifyLabel.setTextColor(activeTextColor)
+            searchUi.btnSourceYoutube.background = null
+            searchUi.tvSourceYoutubeLabel.setTextColor(palette.textSecondary)
+        } else {
+            searchUi.btnSourceYoutube.background = activeBg
+            searchUi.tvSourceYoutubeLabel.setTextColor(activeTextColor)
+            searchUi.btnSourceSpotify.background = null
+            searchUi.tvSourceSpotifyLabel.setTextColor(palette.textSecondary)
+        }
     }
 
     private fun qualitySubtitleFor(tier: AudioQualityTier): String = when (tier) {

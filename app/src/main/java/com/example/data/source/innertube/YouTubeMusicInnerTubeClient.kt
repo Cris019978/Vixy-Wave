@@ -862,9 +862,9 @@ class YouTubeMusicInnerTubeClient(
                 uri = "$VIXY_YT_SCHEME://$videoId",
                 artworkUri = thumb,
                 sourceType = AudioSourceType.REMOTE_FREE,
-                codec = "OPUS/M4A",
-                bitrateKbps = 128,
-                sampleRateHz = 44100,
+                codec = "AUDIO",
+                bitrateKbps = null,
+                sampleRateHz = null,
                 providerId = providerId,
                 isCachedOffline = false
             )
@@ -901,9 +901,9 @@ class YouTubeMusicInnerTubeClient(
                     uri = "$VIXY_YT_SCHEME://$watchVideoId",
                     artworkUri = resolvedArtwork,
                     sourceType = AudioSourceType.REMOTE_FREE,
-                    codec = "OPUS/M4A",
-                    bitrateKbps = 128,
-                    sampleRateHz = 44100,
+                    codec = "AUDIO",
+                    bitrateKbps = null,
+                    sampleRateHz = null,
                     providerId = providerId,
                     isCachedOffline = false
                 )
@@ -986,9 +986,9 @@ class YouTubeMusicInnerTubeClient(
                     uri = "$VIXY_YT_SCHEME://$videoId",
                     artworkUri = resolvedArtwork,
                     sourceType = AudioSourceType.REMOTE_FREE,
-                    codec = "OPUS/M4A",
-                    bitrateKbps = 128,
-                    sampleRateHz = 44100,
+                    codec = "AUDIO",
+                    bitrateKbps = null,
+                    sampleRateHz = null,
                     providerId = providerId,
                     isCachedOffline = false
                 )

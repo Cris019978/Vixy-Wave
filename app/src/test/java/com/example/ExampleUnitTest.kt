@@ -314,7 +314,7 @@ class ExampleUnitTest {
         )
         assertNotNull(innerResolved)
         assertEquals("https://rr1.example.com/audio.webm", innerResolved?.streamUrl)
-        assertEquals("OPUS", innerResolved?.codec)
+        assertEquals("Opus", innerResolved?.codec)
         assertEquals(135, innerResolved?.bitrateKbps)
         assertEquals(48000, innerResolved?.sampleRateHz)
         assertEquals("TestAgent/1.0", innerResolved?.requiredUserAgent)
@@ -334,7 +334,7 @@ class ExampleUnitTest {
         val pipedResolved = provider.parsePipedAudioStream(pipedJson, "yt_demo1")
         assertNotNull(pipedResolved)
         assertEquals("https://piped.example.com/audio.webm", pipedResolved?.streamUrl)
-        assertEquals("OPUS", pipedResolved?.codec)
+        assertEquals("Opus", pipedResolved?.codec)
 
         val invidiousJson = """
             {
@@ -350,7 +350,7 @@ class ExampleUnitTest {
         val invResolved = provider.parseInvidiousAudioStream(invidiousJson, "yt_demo1")
         assertNotNull(invResolved)
         assertEquals("https://inv.example.com/audio.m4a", invResolved?.streamUrl)
-        assertEquals("M4A", invResolved?.codec)
+        assertEquals("AAC", invResolved?.codec)
 
         val pipedSearchJson = """
             {
@@ -621,10 +621,10 @@ class ExampleUnitTest {
 
         assertEquals(2, ranked.size)
         assertEquals("https://rr1.example.com/audio251.webm", ranked[0].streamUrl)
-        assertEquals("OPUS", ranked[0].codec)
+        assertEquals("Opus", ranked[0].codec)
         assertEquals(160, ranked[0].bitrateKbps)
         assertEquals("https://rr1.example.com/audio140.m4a", ranked[1].streamUrl)
-        assertEquals("M4A", ranked[1].codec)
+        assertEquals("AAC", ranked[1].codec)
 
         var resolvedId: String? = null
         val catalog = NewPipeCatalogClient(streamResolver = object : AudioStreamResolver {
@@ -639,7 +639,7 @@ class ExampleUnitTest {
         })
         val picked = catalog.resolveAudioStream("npVid99", "yt_npVid99")
         assertEquals("npVid99", resolvedId)
-        assertEquals("OPUS", picked.codec)
+        assertEquals("Opus", picked.codec)
         assertEquals(30_000L, FloatingNavBarView.IDLE_COLLAPSE_TIMEOUT_MS)
     }
 
@@ -2412,7 +2412,7 @@ class ExampleUnitTest {
                 opusFallbackResolver = { error("Should not call opus fallback when local exists") }
             ).resolveForTrack(track)
             assertTrue(localWins is com.vixy.core.model.ResolvedAudio.Ready)
-            assertEquals("Local Lossless", (localWins as com.vixy.core.model.ResolvedAudio.Ready).qualityLabel)
+            assertEquals("Local FLAC", (localWins as com.vixy.core.model.ResolvedAudio.Ready).qualityLabel)
             assertTrue(localWins.isLossless)
 
             // 2) Falls back to Opus when high-quality resolver fails/returns null
@@ -2423,7 +2423,7 @@ class ExampleUnitTest {
             ).resolveForTrack(track)
             assertTrue(fallbackWins is com.vixy.core.model.ResolvedAudio.Ready)
             assertEquals("https://cdn/good.opus", (fallbackWins as com.vixy.core.model.ResolvedAudio.Ready).uriOrUrl)
-            assertEquals("OPUS 160k (Opus)", fallbackWins.qualityLabel)
+            assertEquals("Opus 160k (Opus)", fallbackWins.qualityLabel)
 
             // 3) Returns Unavailable when all tiers fail
             val unavailable = com.vixy.audio.resolver.CascadingAudioResolver(
@@ -2490,5 +2490,182 @@ class ExampleUnitTest {
                 IllegalArgumentException("bad arg")
             )
         )
+    }
+
+    @Test
+    fun `codec detector evaluates explicit tokens, mimeTypes, urls, unknown debug raw hint, and all candidates`() {
+        // Explicit codecs & MIME codec parameters
+        assertEquals("AAC", com.vixy.audio.codec.CodecDetector.detect(explicitCodec = "mp4a.40.2").canonicalName)
+        assertEquals("Opus", com.vixy.audio.codec.CodecDetector.detect(mimeType = "audio/webm; codecs=\"opus\"").canonicalName)
+        assertEquals("AAC", com.vixy.audio.codec.CodecDetector.detect(mimeType = "audio/mp4").canonicalName)
+        assertEquals("FLAC", com.vixy.audio.codec.CodecDetector.detect(mimeType = "audio/flac").canonicalName)
+        assertTrue(com.vixy.audio.codec.CodecDetector.detect(mimeType = "audio/flac").isLossless)
+        assertEquals("MP3", com.vixy.audio.codec.CodecDetector.detect(mimeType = "audio/mpeg").canonicalName)
+
+        // URL extension and query mime inspection
+        assertEquals(
+            "Opus",
+            com.vixy.audio.codec.CodecDetector.detect(urlOrExtension = "https://rr1.example.com/videoplayback?mime=audio%2Fwebm").canonicalName
+        )
+        assertEquals(
+            "AAC",
+            com.vixy.audio.codec.CodecDetector.detect(urlOrExtension = "https://cdn.example.com/track/song.m4a").canonicalName
+        )
+
+        // Unknown codec must NEVER lie as AAC: expose raw value in debug mode, UNKNOWN otherwise
+        val unknownDebug = com.vixy.audio.codec.CodecDetector.detect(
+            explicitCodec = "atrac9",
+            mimeType = "audio/x-sony-atrac9",
+            isDebug = true
+        )
+        assertFalse(unknownDebug.isKnown)
+        assertEquals("atrac9", unknownDebug.canonicalName)
+        assertEquals("atrac9", unknownDebug.rawHint)
+
+        val unknownRelease = com.vixy.audio.codec.CodecDetector.detect(
+            explicitCodec = "atrac9",
+            isDebug = false
+        )
+        assertFalse(unknownRelease.isKnown)
+        assertEquals("UNKNOWN", unknownRelease.canonicalName)
+        assertEquals("atrac9", unknownRelease.rawHint)
+
+        // evaluateCandidates inspects ALL candidates instead of blindly taking first()
+        val rawCandidates = listOf(
+            com.vixy.core.model.AudioStreamCandidate(
+                title = "Track",
+                uploader = "Topic",
+                durationMs = 200_000L,
+                streamUrl = "https://cdn.example.com/a.m4a",
+                bitrateKbps = 128,
+                codec = "audio",
+                mimeType = "audio/mp4"
+            ),
+            com.vixy.core.model.AudioStreamCandidate(
+                title = "Track",
+                uploader = "Topic",
+                durationMs = 200_000L,
+                streamUrl = "https://cdn.example.com/b.flac",
+                bitrateKbps = 960,
+                codec = "",
+                mimeType = "audio/flac"
+            )
+        )
+        val evaluated = com.vixy.audio.codec.CodecDetector.evaluateCandidates(rawCandidates, isDebug = true)
+        assertEquals(2, evaluated.size)
+        assertEquals("AAC", evaluated[0].codec)
+        assertFalse(evaluated[0].isLossless)
+        assertEquals("FLAC", evaluated[1].codec)
+        assertTrue(evaluated[1].isLossless)
+    }
+
+    @Test
+    fun `dsp config enforces normalizer before enhancer and safe headroom across all presets`() {
+        assertEquals(4, com.vixy.audio.dsp.VixyDspPreset.entries.size)
+        assertEquals(com.vixy.audio.dsp.VixyDspPreset.NEUTRO, com.vixy.audio.dsp.VixyDspPreset.fromKey(null))
+        assertEquals(com.vixy.audio.dsp.VixyDspPreset.CLARIDAD, com.vixy.audio.dsp.VixyDspPreset.fromKey("claridad"))
+
+        com.vixy.audio.dsp.VixyDspPreset.entries.forEach { preset ->
+            val config = com.vixy.audio.dsp.AudioDspConfig(
+                preset = preset,
+                normalizerEnabled = true,
+                enhancerEnabled = true,
+                bassBoostEnabled = false
+            )
+            assertEquals(
+                listOf(com.vixy.audio.dsp.DspStage.NORMALIZER, com.vixy.audio.dsp.DspStage.ENHANCER),
+                config.stageOrder
+            )
+            val chain = config.resolveChain()
+            assertEquals(
+                listOf(com.vixy.audio.dsp.DspStage.NORMALIZER, com.vixy.audio.dsp.DspStage.ENHANCER),
+                chain.orderedStages
+            )
+            assertTrue("Normalizer must stay active before Enhancer", chain.normalizer.enabled)
+            assertTrue("Limiter ceiling must protect against clipping", chain.peakCeilingDb <= -1.2f)
+            assertTrue(
+                "Band gains must stay bounded to avoid saturation",
+                chain.enhancer.bandGainsDb.all { it in -4.5f..4.5f }
+            )
+        }
+
+        // Neutral preset disables tonal coloration even if enhancer toggle is true
+        val neutralChain = com.vixy.audio.dsp.AudioDspConfig(
+            preset = com.vixy.audio.dsp.VixyDspPreset.NEUTRO,
+            normalizerEnabled = true,
+            enhancerEnabled = true
+        ).resolveChain()
+        assertFalse(neutralChain.enhancer.enabled)
+        assertTrue(neutralChain.enhancer.bandGainsDb.all { it == 0f })
+    }
+
+    @Test
+    fun `spotify response parser and track source origin helpers classify spotify vs youtube accurately`() {
+        val spotifyJson = """
+            {
+              "tracks": {
+                "items": [
+                  {
+                    "id": "spTrack77",
+                    "name": "Starlight (Remastered 2021)",
+                    "duration_ms": 240000,
+                    "artists": [{ "name": "Muse" }],
+                    "album": {
+                      "name": "Black Holes and Revelations",
+                      "images": [
+                        { "url": "https://i.scdn.co/small.jpg", "width": 64, "height": 64 },
+                        { "url": "https://i.scdn.co/large.jpg", "width": 640, "height": 640 }
+                      ]
+                    },
+                    "external_ids": { "isrc": "GBAHT0600014" }
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val service = com.vixy.metadata.spotify.OkHttpSpotifyApiService(okhttp3.OkHttpClient())
+        val parsed = service.parseTracksResponse(spotifyJson)
+        assertEquals(1, parsed.size)
+        assertEquals("spTrack77", parsed[0].id)
+        assertEquals("GBAHT0600014", parsed[0].external_ids?.isrc)
+        assertEquals(2, parsed[0].album.images.size)
+
+        val spotifyTrack = Track(
+            id = "sp_spTrack77",
+            title = "Starlight",
+            artist = "Muse",
+            album = "Black Holes and Revelations",
+            durationMs = 240_000L,
+            uri = "vixy-track://sp_spTrack77",
+            sourceType = AudioSourceType.REMOTE_FREE,
+            providerId = Track.PROVIDER_SPOTIFY
+        )
+        assertTrue(spotifyTrack.isLazyResolvable())
+        assertTrue(spotifyTrack.isSpotifyOrigin())
+        assertFalse(spotifyTrack.isYoutubeOrigin())
+
+        val youtubeTrack = Track(
+            id = "yt_abc123",
+            title = "Starlight",
+            artist = "Muse",
+            album = "YouTube Music",
+            durationMs = 240_000L,
+            uri = "vixy-yt://abc123",
+            sourceType = AudioSourceType.REMOTE_FREE,
+            providerId = Track.PROVIDER_YOUTUBE
+        )
+        assertTrue(youtubeTrack.isLazyResolvable())
+        assertTrue(youtubeTrack.isYoutubeOrigin())
+        assertFalse(youtubeTrack.isSpotifyOrigin())
+
+        val localTrack = spotifyTrack.copy(
+            id = "local_1",
+            uri = "content://media/external/audio/media/1",
+            sourceType = AudioSourceType.LOCAL,
+            providerId = Track.PROVIDER_LOCAL
+        )
+        assertFalse(localTrack.isLazyResolvable())
+        assertFalse(localTrack.isSpotifyOrigin())
+        assertFalse(localTrack.isYoutubeOrigin())
     }
 }

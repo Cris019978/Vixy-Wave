@@ -8,6 +8,10 @@ import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.media3.common.C
 import androidx.media3.common.Player
+import com.vixy.audio.dsp.AudioDspConfig
+import com.vixy.audio.dsp.DspStage
+import com.vixy.audio.dsp.VixyDspPreset
+import com.vixy.audio.dsp.VixyResolvedDspChain
 
 enum class NormalizationEngineMode {
     NONE,
@@ -17,10 +21,10 @@ enum class NormalizationEngineMode {
 
 /**
  * Fixed conservative audio parameters for Vixy's audio philosophy:
- * - Balances perceived loudness between tracks without squashing musical transients.
- * - Controls excessive digital peaks via a gentle broadband compressor + real-time limiter (API 28+).
- * - Falls back cleanly to a conservative LoudnessEnhancer gain when DynamicsProcessing is unavailable.
- * - Keeps Bass Boost moderate and completely independent from normalization.
+ * - Stage 1 (Normalizer): Balances perceived loudness via broadband MBC + real-time limiter (API 28+).
+ * - Stage 2 (Enhancer): Applies Post-EQ tonal preset contour AFTER normalization so clarity/attitude
+ *   never saturates or clips the output.
+ * - Falls back cleanly to a conservative LoudnessEnhancer + BassBoost when DynamicsProcessing is unavailable.
  */
 object VixyAudioDefaults {
     // DynamicsProcessing MBC (1 broadband band, API 28+)
@@ -43,7 +47,6 @@ object VixyAudioDefaults {
     const val LIMITER_POST_GAIN_DB = 0.0f
 
     // Conservative fallback gain when DynamicsProcessing is unsupported (< API 28 or OEM HAL missing)
-    // Note: LoudnessEnhancer does not provide real-time peak limiting, so gain is kept modest.
     const val FALLBACK_LOUDNESS_GAIN_MB = 350 // +3.5 dB
 
     // Moderate fixed BassBoost strength (out of 1000)
@@ -52,6 +55,7 @@ object VixyAudioDefaults {
 
 interface DynamicsNormalizationHandle {
     fun setEnabled(enabled: Boolean)
+    fun updateChain(chain: VixyResolvedDspChain) {}
     fun release()
 }
 
@@ -82,7 +86,6 @@ object AndroidVixyAudioEffectBackend : VixyAudioEffectBackend {
     private fun hasDescriptorOrUnknown(typeUuid: java.util.UUID): Boolean {
         val descriptors = runCatching { AudioEffect.queryEffects() }.getOrNull()
         if (descriptors == null || descriptors.isEmpty()) {
-            // Some OEMs/emulators return null or empty from queryEffects(); let constructor attempt safely.
             return true
         }
         return descriptors.any { it.type == typeUuid }
@@ -110,39 +113,8 @@ object AndroidVixyAudioEffectBackend : VixyAudioEffectBackend {
     @RequiresApi(Build.VERSION_CODES.P)
     private fun createApi28DynamicsProcessing(audioSessionId: Int): DynamicsNormalizationHandle? {
         return runCatching {
-            val mbc = DynamicsProcessing.Mbc(
-                /* inUse = */ true,
-                /* enabled = */ true,
-                /* bandCount = */ 1
-            ).apply {
-                setBand(
-                    0,
-                    DynamicsProcessing.MbcBand(
-                        /* enabled = */ true,
-                        /* cutoffFrequency = */ VixyAudioDefaults.MBC_CUTOFF_HZ,
-                        /* attackTime = */ VixyAudioDefaults.MBC_ATTACK_MS,
-                        /* releaseTime = */ VixyAudioDefaults.MBC_RELEASE_MS,
-                        /* ratio = */ VixyAudioDefaults.MBC_RATIO,
-                        /* threshold = */ VixyAudioDefaults.MBC_THRESHOLD_DB,
-                        /* kneeWidth = */ VixyAudioDefaults.MBC_KNEE_WIDTH_DB,
-                        /* noiseGateThreshold = */ VixyAudioDefaults.MBC_NOISE_GATE_THRESHOLD_DB,
-                        /* expanderRatio = */ VixyAudioDefaults.MBC_EXPANDER_RATIO,
-                        /* preGain = */ VixyAudioDefaults.MBC_PRE_GAIN_DB,
-                        /* postGain = */ VixyAudioDefaults.MBC_POST_GAIN_DB
-                    )
-                )
-            }
-
-            val limiter = DynamicsProcessing.Limiter(
-                /* inUse = */ true,
-                /* enabled = */ true,
-                /* linkGroup = */ 0,
-                /* attackTime = */ VixyAudioDefaults.LIMITER_ATTACK_MS,
-                /* releaseTime = */ VixyAudioDefaults.LIMITER_RELEASE_MS,
-                /* ratio = */ VixyAudioDefaults.LIMITER_RATIO,
-                /* threshold = */ VixyAudioDefaults.LIMITER_THRESHOLD_DB,
-                /* postGain = */ VixyAudioDefaults.LIMITER_POST_GAIN_DB
-            )
+            val initialChain = AudioDspConfig(normalizerEnabled = true).resolveChain()
+            val bandCount = AudioDspConfig.DEFAULT_BAND_CUTOFFS_HZ.size
 
             val config = DynamicsProcessing.Config.Builder(
                 DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
@@ -151,23 +123,23 @@ object AndroidVixyAudioEffectBackend : VixyAudioEffectBackend {
                 /* preEqBandCount = */ 0,
                 /* mbcInUse = */ true,
                 /* mbcBandCount = */ 1,
-                /* postEqInUse = */ false,
-                /* postEqBandCount = */ 0,
+                /* postEqInUse = */ true,
+                /* postEqBandCount = */ bandCount,
                 /* limiterInUse = */ true
             )
                 .setInputGainAllChannelsTo(0.0f)
-                .setMbcAllChannelsTo(mbc)
-                .setLimiterAllChannelsTo(limiter)
                 .build()
 
             val dp = DynamicsProcessing(/* priority = */ 0, audioSessionId, config)
-            dp.setInputGainAllChannelsTo(0.0f)
-            dp.setMbcAllChannelsTo(mbc)
-            dp.setLimiterAllChannelsTo(limiter)
+            applyChainToDynamicsProcessing(dp, initialChain)
 
             object : DynamicsNormalizationHandle {
                 override fun setEnabled(enabled: Boolean) {
                     dp.enabled = enabled
+                }
+
+                override fun updateChain(chain: VixyResolvedDspChain) {
+                    applyChainToDynamicsProcessing(dp, chain)
                 }
 
                 override fun release() {
@@ -175,6 +147,78 @@ object AndroidVixyAudioEffectBackend : VixyAudioEffectBackend {
                 }
             }
         }.getOrNull()
+    }
+
+    @RequiresApi(Build.VERSION_CODES.P)
+    private fun applyChainToDynamicsProcessing(
+        dp: DynamicsProcessing,
+        chain: VixyResolvedDspChain
+    ) {
+        dp.setInputGainAllChannelsTo(0.0f)
+        // Enforce Stage 1: Normalizer (MBC) -> Stage 2: Enhancer (Post-EQ) -> Protective Limiter
+        chain.orderedStages.forEach { stage ->
+            when (stage) {
+                DspStage.NORMALIZER -> {
+                    val norm = chain.normalizer
+                    val mbc = DynamicsProcessing.Mbc(
+                        /* inUse = */ true,
+                        /* enabled = */ norm.enabled,
+                        /* bandCount = */ 1
+                    ).apply {
+                        setBand(
+                            0,
+                            DynamicsProcessing.MbcBand(
+                                /* enabled = */ norm.enabled,
+                                /* cutoffFrequency = */ VixyAudioDefaults.MBC_CUTOFF_HZ,
+                                /* attackTime = */ VixyAudioDefaults.MBC_ATTACK_MS,
+                                /* releaseTime = */ VixyAudioDefaults.MBC_RELEASE_MS,
+                                /* ratio = */ norm.mbcRatio,
+                                /* threshold = */ norm.mbcThresholdDb,
+                                /* kneeWidth = */ VixyAudioDefaults.MBC_KNEE_WIDTH_DB,
+                                /* noiseGateThreshold = */ VixyAudioDefaults.MBC_NOISE_GATE_THRESHOLD_DB,
+                                /* expanderRatio = */ VixyAudioDefaults.MBC_EXPANDER_RATIO,
+                                /* preGain = */ VixyAudioDefaults.MBC_PRE_GAIN_DB,
+                                /* postGain = */ norm.mbcPostGainDb
+                            )
+                        )
+                    }
+                    dp.setMbcAllChannelsTo(mbc)
+                }
+                DspStage.ENHANCER -> {
+                    val enh = chain.enhancer
+                    val bandCount = enh.bandCutoffsHz.size
+                    val postEq = DynamicsProcessing.Eq(
+                        /* inUse = */ true,
+                        /* enabled = */ enh.enabled,
+                        /* bandCount = */ bandCount
+                    ).apply {
+                        for (i in 0 until bandCount) {
+                            setBand(
+                                i,
+                                DynamicsProcessing.EqBand(
+                                    /* enabled = */ enh.enabled,
+                                    /* cutoffFrequency = */ enh.bandCutoffsHz[i],
+                                    /* gain = */ enh.bandGainsDb.getOrElse(i) { 0f }
+                                )
+                            )
+                        }
+                    }
+                    dp.setPostEqAllChannelsTo(postEq)
+                }
+            }
+        }
+
+        val limiter = DynamicsProcessing.Limiter(
+            /* inUse = */ true,
+            /* enabled = */ chain.normalizer.enabled || chain.enhancer.enabled,
+            /* linkGroup = */ 0,
+            /* attackTime = */ VixyAudioDefaults.LIMITER_ATTACK_MS,
+            /* releaseTime = */ VixyAudioDefaults.LIMITER_RELEASE_MS,
+            /* ratio = */ chain.normalizer.limiterRatio,
+            /* threshold = */ chain.peakCeilingDb,
+            /* postGain = */ VixyAudioDefaults.LIMITER_POST_GAIN_DB
+        )
+        dp.setLimiterAllChannelsTo(limiter)
     }
 
     override fun createFallbackLoudness(audioSessionId: Int): FallbackLoudnessHandle? {
@@ -223,16 +267,14 @@ object AndroidVixyAudioEffectBackend : VixyAudioEffectBackend {
 
 /**
  * Independent audio effects lifecycle manager for Vixy.
- * Manages two decoupled audio features on the active ExoPlayer audioSessionId:
- * 1. Smart Audio Normalization: real DynamicsProcessing (MBC + Limiter) on API 28+,
- *    or conservative LoudnessEnhancer fallback when DynamicsProcessing is unavailable.
- * 2. Bass Boost: moderate fixed BassBoost strength running independently and simultaneously.
+ * Enforces Stage 1 (Normalizer) -> Stage 2 (Enhancer) ordering on the active audioSessionId:
+ * 1. API 28+ DynamicsProcessing (MBC Normalizer -> Post-EQ Enhancer -> Limiter)
+ * 2. Conservative LoudnessEnhancer + BassBoost fallback when DynamicsProcessing is unavailable.
  */
 class VixyAudioEffectsManager(
     private val backend: VixyAudioEffectBackend = AndroidVixyAudioEffectBackend
 ) {
-    private var normalizationEnabled: Boolean = false
-    private var bassBoostEnabled: Boolean = false
+    private var dspConfig: AudioDspConfig = AudioDspConfig()
     private var attachedSessionId: Int = C.AUDIO_SESSION_ID_UNSET
     private var isPlaybackPreparedOrActive: Boolean = false
 
@@ -241,10 +283,13 @@ class VixyAudioEffectsManager(
     private var bassBoostHandle: BassBoostHandle? = null
 
     val isNormalizationRequested: Boolean
-        get() = normalizationEnabled
+        get() = dspConfig.normalizerEnabled
 
     val isBassBoostRequested: Boolean
-        get() = bassBoostEnabled
+        get() = dspConfig.bassBoostEnabled
+
+    val currentDspConfig: AudioDspConfig
+        get() = dspConfig
 
     val currentSessionId: Int
         get() = attachedSessionId
@@ -260,29 +305,41 @@ class VixyAudioEffectsManager(
         get() = bassBoostHandle != null
 
     fun setAudioEffects(smartNormalizationEnabled: Boolean, bassBoostEnabled: Boolean) {
-        val normChanged = this.normalizationEnabled != smartNormalizationEnabled
-        val bassChanged = this.bassBoostEnabled != bassBoostEnabled
-        this.normalizationEnabled = smartNormalizationEnabled
-        this.bassBoostEnabled = bassBoostEnabled
+        setDspConfig(
+            dspConfig.copy(
+                normalizerEnabled = smartNormalizationEnabled,
+                bassBoostEnabled = bassBoostEnabled
+            )
+        )
+    }
+
+    fun setDspConfig(config: AudioDspConfig) {
+        val prev = this.dspConfig
+        this.dspConfig = config
+        val chain = config.resolveChain()
+        val requiresDynamicsOrNorm = chain.normalizer.enabled
+        val requiresBass = config.bassBoostEnabled ||
+            (config.enhancerEnabled && config.preset != VixyDspPreset.NEUTRO && chain.enhancer.bassBoostStrength > 0)
 
         if (!isValidSessionId(attachedSessionId)) {
-            if (!smartNormalizationEnabled && !bassBoostEnabled) {
+            if (!requiresDynamicsOrNorm && !requiresBass) {
                 releaseAllEffects()
             }
             return
         }
 
         if (!isPlaybackPreparedOrActive) {
-            if (!smartNormalizationEnabled) releaseNormalizationEffects()
-            if (!bassBoostEnabled) releaseBassBoostEffect()
+            if (!requiresDynamicsOrNorm) releaseNormalizationEffects()
+            if (!requiresBass) releaseBassBoostEffect()
             return
         }
 
-        if (normChanged || (smartNormalizationEnabled && activeNormalizationMode == NormalizationEngineMode.NONE)) {
-            applyNormalizationForSession(attachedSessionId)
+        val normOrPresetChanged = prev != config
+        if (normOrPresetChanged || (requiresDynamicsOrNorm && activeNormalizationMode == NormalizationEngineMode.NONE)) {
+            applyDspChainForSession(attachedSessionId, chain)
         }
-        if (bassChanged || (bassBoostEnabled && bassBoostHandle == null)) {
-            applyBassBoostForSession(attachedSessionId)
+        if (normOrPresetChanged || (requiresBass && bassBoostHandle == null)) {
+            applyBassBoostForSession(attachedSessionId, chain)
         }
     }
 
@@ -321,10 +378,6 @@ class VixyAudioEffectsManager(
         }
     }
 
-    /**
-     * Called on media item transitions: verifies the current audioSessionId without interrupting
-     * playback, reassociating only if the session ID changed or handles were previously released.
-     */
     fun onTrackChanged(audioSessionId: Int, playbackState: Int) {
         if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) return
         if (!isValidSessionId(audioSessionId)) return
@@ -344,18 +397,20 @@ class VixyAudioEffectsManager(
 
     private fun syncActiveEffectsToSession(sessionId: Int) {
         if (!isValidSessionId(sessionId)) return
-        applyNormalizationForSession(sessionId)
-        applyBassBoostForSession(sessionId)
+        val chain = dspConfig.resolveChain()
+        applyDspChainForSession(sessionId, chain)
+        applyBassBoostForSession(sessionId, chain)
     }
 
-    private fun applyNormalizationForSession(sessionId: Int) {
-        if (!normalizationEnabled) {
-            // Safely disable and release when turned off so no stale processing remains attached
+    private fun applyDspChainForSession(sessionId: Int, chain: VixyResolvedDspChain) {
+        val activeProcessing = chain.normalizer.enabled ||
+            (dspConfig.enhancerEnabled && dspConfig.preset != VixyDspPreset.NEUTRO)
+        if (!activeProcessing) {
             releaseNormalizationEffects()
             return
         }
 
-        // 1. Prefer API 28+ DynamicsProcessing (MBC + Limiter)
+        // Stage 1 (Normalizer) -> Stage 2 (Enhancer) via DynamicsProcessing on API 28+
         if (dynamicsHandle == null && fallbackLoudnessHandle == null && backend.isDynamicsProcessingSupported()) {
             dynamicsHandle = runCatching {
                 backend.createDynamicsNormalization(sessionId)
@@ -364,17 +419,21 @@ class VixyAudioEffectsManager(
 
         dynamicsHandle?.let { dp ->
             val applied = runCatching {
+                dp.updateChain(chain)
                 dp.setEnabled(true)
             }.isSuccess
             if (applied) {
                 return
             }
-            // Device refused enabling DynamicsProcessing -> release and fall back to LoudnessEnhancer
             runCatching { dp.release() }
             dynamicsHandle = null
         }
 
-        // 2. Conservative LoudnessEnhancer fallback (< API 28 or incompatible hardware HAL)
+        // Conservative LoudnessEnhancer fallback when DynamicsProcessing is unavailable
+        if (!dspConfig.normalizerEnabled || chain.normalizer.fallbackGainMb <= 0) {
+            releaseNormalizationEffects()
+            return
+        }
         if (fallbackLoudnessHandle == null && backend.isLoudnessEnhancerSupported()) {
             fallbackLoudnessHandle = runCatching {
                 backend.createFallbackLoudness(sessionId)
@@ -383,7 +442,7 @@ class VixyAudioEffectsManager(
 
         fallbackLoudnessHandle?.let { enhancer ->
             val applied = runCatching {
-                enhancer.setTargetGain(VixyAudioDefaults.FALLBACK_LOUDNESS_GAIN_MB)
+                enhancer.setTargetGain(chain.normalizer.fallbackGainMb)
                 enhancer.setEnabled(true)
             }.isSuccess
             if (!applied) {
@@ -393,8 +452,14 @@ class VixyAudioEffectsManager(
         }
     }
 
-    private fun applyBassBoostForSession(sessionId: Int) {
-        if (!bassBoostEnabled) {
+    private fun applyBassBoostForSession(sessionId: Int, chain: VixyResolvedDspChain) {
+        // When DynamicsProcessing is active with an Enhancer preset (no manual bassBoost switch),
+        // Post-EQ handles the contour; manual bassBoostEnabled or fallback mode attaches BassBoost.
+        val shouldAttachBass = dspConfig.bassBoostEnabled ||
+            (dynamicsHandle == null && dspConfig.enhancerEnabled &&
+                dspConfig.preset != VixyDspPreset.NEUTRO && chain.enhancer.bassBoostStrength > 0)
+
+        if (!shouldAttachBass) {
             releaseBassBoostEffect()
             return
         }
@@ -405,10 +470,16 @@ class VixyAudioEffectsManager(
             }.getOrNull()
         }
 
+        val targetStrength = if (dspConfig.bassBoostEnabled) {
+            chain.enhancer.bassBoostStrength.coerceAtLeast(VixyAudioDefaults.BASS_BOOST_STRENGTH)
+        } else {
+            chain.enhancer.bassBoostStrength
+        }
+
         bassBoostHandle?.let { bass ->
             val applied = runCatching {
                 if (bass.strengthSupported) {
-                    bass.setStrength(VixyAudioDefaults.BASS_BOOST_STRENGTH)
+                    bass.setStrength(targetStrength)
                 }
                 bass.setEnabled(true)
             }.isSuccess

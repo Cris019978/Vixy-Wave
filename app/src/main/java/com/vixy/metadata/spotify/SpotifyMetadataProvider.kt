@@ -1,8 +1,16 @@
 package com.vixy.metadata.spotify
 
+import com.example.BuildConfig
 import com.vixy.core.model.AudioSourceType
 import com.vixy.core.model.MetadataProvider
 import com.vixy.core.model.VixyTrack
+import okhttp3.FormBody
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONObject
+import java.io.IOException
+import java.net.URLEncoder
+import java.util.Base64
 
 // DTOs representativos de la respuesta de Spotify Web API
 data class SpotifyImageDto(val url: String, val width: Int?, val height: Int?)
@@ -20,6 +28,175 @@ data class SpotifyTrackDto(
 
 interface SpotifyApiService {
     suspend fun search(query: String, type: String = "track", limit: Int = 20): List<SpotifyTrackDto>
+}
+
+class SpotifyCredentialsMissingException : IOException(
+    "Configura SPOTIFY_CLIENT_ID y SPOTIFY_CLIENT_SECRET en Secrets para buscar en Spotify."
+)
+
+/**
+ * Decoupled OkHttp implementation of [SpotifyApiService] using Spotify Web API Client Credentials.
+ * Reads credentials safely from [BuildConfig] (populated via AI Studio Secrets / .env).
+ */
+class OkHttpSpotifyApiService(
+    private val httpClient: OkHttpClient,
+    private val clientIdProvider: () -> String = { BuildConfig.SPOTIFY_CLIENT_ID },
+    private val clientSecretProvider: () -> String = { BuildConfig.SPOTIFY_CLIENT_SECRET }
+) : SpotifyApiService {
+
+    @Volatile
+    private var cachedToken: String? = null
+
+    @Volatile
+    private var tokenExpiresAtMs: Long = 0L
+
+    override suspend fun search(query: String, type: String, limit: Int): List<SpotifyTrackDto> {
+        val token = getOrFetchAccessToken()
+        val encodedQuery = URLEncoder.encode(query, "UTF-8")
+        val safeLimit = limit.coerceIn(1, 50)
+        val url = "https://api.spotify.com/v1/search?q=$encodedQuery&type=$type&limit=$safeLimit"
+
+        val request = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer $token")
+            .get()
+            .build()
+
+        httpClient.newCall(request).execute().use { response ->
+            if (response.code == 401) {
+                cachedToken = null
+                tokenExpiresAtMs = 0L
+                val freshToken = getOrFetchAccessToken()
+                val retryReq = Request.Builder()
+                    .url(url)
+                    .header("Authorization", "Bearer $freshToken")
+                    .get()
+                    .build()
+                httpClient.newCall(retryReq).execute().use { retryResp ->
+                    if (!retryResp.isSuccessful) {
+                        throw IOException("Spotify search failed (${retryResp.code})")
+                    }
+                    return parseTracksResponse(retryResp.body?.string().orEmpty())
+                }
+            }
+            if (!response.isSuccessful) {
+                throw IOException("Spotify search failed (${response.code})")
+            }
+            return parseTracksResponse(response.body?.string().orEmpty())
+        }
+    }
+
+    @Synchronized
+    private fun getOrFetchAccessToken(): String {
+        val now = System.currentTimeMillis()
+        val current = cachedToken
+        if (!current.isNullOrBlank() && now < tokenExpiresAtMs) {
+            return current
+        }
+
+        val clientId = clientIdProvider().trim()
+        val clientSecret = clientSecretProvider().trim()
+        if (clientId.isEmpty() ||
+            clientSecret.isEmpty() ||
+            clientId == "SPOTIFY_CLIENT_ID_PLACEHOLDER" ||
+            clientSecret == "SPOTIFY_CLIENT_SECRET_PLACEHOLDER"
+        ) {
+            throw SpotifyCredentialsMissingException()
+        }
+
+        val credentials = "$clientId:$clientSecret".toByteArray(Charsets.UTF_8)
+        val encodedAuth = Base64.getEncoder().encodeToString(credentials)
+
+        val body = FormBody.Builder()
+            .add("grant_type", "client_credentials")
+            .build()
+
+        val request = Request.Builder()
+            .url("https://accounts.spotify.com/api/token")
+            .header("Authorization", "Basic $encodedAuth")
+            .post(body)
+            .build()
+
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) {
+                throw IOException("Spotify token request failed (${response.code})")
+            }
+            val raw = response.body?.string().orEmpty()
+            val json = JSONObject(raw)
+            val accessToken = json.optString("access_token")
+            if (accessToken.isBlank()) {
+                throw IOException("Spotify access token missing in response")
+            }
+            val expiresInSec = json.optLong("expires_in", 3600L).coerceAtLeast(60L)
+            cachedToken = accessToken
+            tokenExpiresAtMs = System.currentTimeMillis() + (expiresInSec - 30L) * 1000L
+            return accessToken
+        }
+    }
+
+    internal fun parseTracksResponse(rawJson: String): List<SpotifyTrackDto> {
+        if (rawJson.isBlank()) return emptyList()
+        val root = JSONObject(rawJson)
+        val tracksObj = root.optJSONObject("tracks") ?: return emptyList()
+        val items = tracksObj.optJSONArray("items") ?: return emptyList()
+        val result = ArrayList<SpotifyTrackDto>(items.length())
+
+        for (i in 0 until items.length()) {
+            val item = items.optJSONObject(i) ?: continue
+            val id = item.optString("id").trim()
+            val name = item.optString("name").trim()
+            if (id.isBlank() || name.isBlank()) continue
+            val durationMs = item.optLong("duration_ms", 0L).coerceAtLeast(0L)
+
+            val artistsArr = item.optJSONArray("artists")
+            val artists = buildList {
+                if (artistsArr != null) {
+                    for (a in 0 until artistsArr.length()) {
+                        val artistName = artistsArr.optJSONObject(a)?.optString("name")?.trim()
+                        if (!artistName.isNullOrBlank()) {
+                            add(SpotifyArtistDto(artistName))
+                        }
+                    }
+                }
+            }
+
+            val albumObj = item.optJSONObject("album")
+            val albumName = albumObj?.optString("name")?.trim().orEmpty()
+            val imagesArr = albumObj?.optJSONArray("images")
+            val images = buildList {
+                if (imagesArr != null) {
+                    for (im in 0 until imagesArr.length()) {
+                        val imgObj = imagesArr.optJSONObject(im) ?: continue
+                        val imgUrl = imgObj.optString("url").trim()
+                        if (imgUrl.isNotBlank()) {
+                            add(
+                                SpotifyImageDto(
+                                    url = imgUrl,
+                                    width = imgObj.optInt("width", 0).takeIf { it > 0 },
+                                    height = imgObj.optInt("height", 0).takeIf { it > 0 }
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            val isrc = item.optJSONObject("external_ids")
+                ?.optString("isrc")
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+
+            result += SpotifyTrackDto(
+                id = id,
+                name = name,
+                duration_ms = durationMs,
+                artists = artists,
+                album = SpotifyAlbumDto(name = albumName, images = images),
+                external_ids = isrc?.let { SpotifyExternalIdsDto(it) }
+            )
+        }
+        return result
+    }
 }
 
 class SpotifyMetadataProvider(

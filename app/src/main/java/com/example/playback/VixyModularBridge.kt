@@ -117,6 +117,42 @@ class VixyModularBridge(
         }
     }
 
+    suspend fun resolvePlayableStream(track: Track): com.example.data.model.ResolvedAudioStream {
+        val vixyTrack = track.toVixyTrack()
+        trackRegistry.put(vixyTrack)
+        val resolved = resolutionCache.getValid(vixyTrack.id)
+            ?: cascadingResolver.resolveForTrack(vixyTrack).also { result ->
+                if (result is ResolvedAudio.Ready) {
+                    resolutionCache.put(vixyTrack.id, result)
+                }
+            }
+        return when (resolved) {
+            is ResolvedAudio.Ready -> {
+                val detected = com.vixy.audio.codec.CodecDetector.detect(
+                    explicitCodec = resolved.qualityLabel,
+                    urlOrExtension = resolved.uriOrUrl
+                )
+                val parsedBitrate = Regex("""(\d+)\s*k""", RegexOption.IGNORE_CASE)
+                    .find(resolved.qualityLabel)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    ?: track.bitrateKbps
+                    ?: 128
+                com.example.data.model.ResolvedAudioStream(
+                    trackId = track.id,
+                    streamUrl = resolved.uriOrUrl,
+                    codec = if (detected.isKnown) detected.canonicalName else track.codec,
+                    bitrateKbps = parsedBitrate,
+                    sampleRateHz = track.sampleRateHz ?: 44100,
+                    requiredUserAgent = resolved.headers["User-Agent"]
+                )
+            }
+            is ResolvedAudio.Unavailable -> {
+                throw com.example.data.model.RemoteSourceError.NoPlayableStream(
+                    VixyAudioUnavailableExceptionCompat(resolved.reason)
+                )
+            }
+        }
+    }
+
     private suspend fun fetchNewPipeCandidates(
         track: VixyTrack,
         qualityTier: AudioQualityTier
@@ -140,14 +176,18 @@ class VixyModularBridge(
             }.getOrNull() ?: continue
 
             resolution.allCandidates.forEach { stream ->
+                val detected = com.vixy.audio.codec.CodecDetector.detect(
+                    explicitCodec = stream.codec,
+                    urlOrExtension = stream.streamUrl
+                )
                 mapped += AudioStreamCandidate(
                     title = item.title,
                     uploader = item.artist,
                     durationMs = item.durationMs,
                     streamUrl = stream.streamUrl,
                     bitrateKbps = stream.bitrateKbps,
-                    codec = stream.codec,
-                    isLossless = stream.codec.equals("flac", ignoreCase = true)
+                    codec = detected.canonicalName,
+                    isLossless = detected.isLossless
                 )
             }
         }
@@ -159,11 +199,12 @@ class VixyModularBridge(
     companion object {
         fun Track.toVixyTrack(): VixyTrack = VixyTrack(
             id = id,
+            spotifyId = if (id.startsWith("sp_")) id.removePrefix("sp_") else null,
             title = title,
             artist = artist,
             album = album,
             durationMs = durationMs,
-            artworkUrl = artworkUri,
+            artworkUrl = artworkUrlOrNull(),
             sourceType = when {
                 sourceType == com.example.data.model.AudioSourceType.LOCAL -> AudioSourceType.LOCAL
                 isCachedOffline -> AudioSourceType.DOWNLOADED
@@ -171,5 +212,7 @@ class VixyModularBridge(
             },
             localUri = if (sourceType == com.example.data.model.AudioSourceType.LOCAL) uri else null
         )
+
+        private fun Track.artworkUrlOrNull(): String? = artworkUri
     }
 }

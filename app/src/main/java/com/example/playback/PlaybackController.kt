@@ -10,6 +10,8 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import com.example.data.model.Track
 import com.google.common.util.concurrent.ListenableFuture
+import com.vixy.audio.dsp.AudioDspConfig
+import com.vixy.audio.dsp.VixyDspPreset
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -55,7 +57,7 @@ class PlaybackController(
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var tickerJob: Job? = null
-    private var pendingAudioEffects: Pair<Boolean, Boolean>? = null
+    private var pendingDspConfig: AudioDspConfig? = null
 
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
@@ -127,8 +129,8 @@ class PlaybackController(
                     controller = mediaController
                     mediaController.addListener(playerListener)
                     syncFromPlayer(mediaController)
-                    pendingAudioEffects?.let { (loudness, bass) ->
-                        sendAudioEffectsCommand(mediaController, loudness, bass)
+                    pendingDspConfig?.let { config ->
+                        sendDspConfigCommand(mediaController, config)
                     }
                 }
                 .onFailure { throwable ->
@@ -381,19 +383,30 @@ class PlaybackController(
     }
 
     fun setAudioEffects(smartNormalizationEnabled: Boolean, bassBoostEnabled: Boolean) {
-        pendingAudioEffects = smartNormalizationEnabled to bassBoostEnabled
-        val mediaController = controller ?: return
-        sendAudioEffectsCommand(mediaController, smartNormalizationEnabled, bassBoostEnabled)
+        val current = pendingDspConfig ?: AudioDspConfig()
+        setDspConfig(
+            current.copy(
+                normalizerEnabled = smartNormalizationEnabled,
+                bassBoostEnabled = bassBoostEnabled
+            )
+        )
     }
 
-    private fun sendAudioEffectsCommand(
+    fun setDspConfig(config: AudioDspConfig) {
+        pendingDspConfig = config
+        val mediaController = controller ?: return
+        sendDspConfigCommand(mediaController, config)
+    }
+
+    private fun sendDspConfigCommand(
         mediaController: MediaController,
-        smartNormalizationEnabled: Boolean,
-        bassBoostEnabled: Boolean
+        config: AudioDspConfig
     ) {
         val args = Bundle().apply {
-            putBoolean(VixyPlaybackService.ARG_NORMALIZATION_ENABLED, smartNormalizationEnabled)
-            putBoolean(VixyPlaybackService.ARG_BASS_ENABLED, bassBoostEnabled)
+            putBoolean(VixyPlaybackService.ARG_NORMALIZATION_ENABLED, config.normalizerEnabled)
+            putBoolean(VixyPlaybackService.ARG_BASS_ENABLED, config.bassBoostEnabled)
+            putString(VixyPlaybackService.ARG_DSP_PRESET_KEY, config.preset.key)
+            putBoolean(VixyPlaybackService.ARG_DSP_ENHANCER_ENABLED, config.enhancerEnabled)
         }
         mediaController.sendCustomCommand(
             SessionCommand(VixyPlaybackService.CMD_SET_AUDIO_EFFECTS, Bundle.EMPTY),

@@ -112,13 +112,16 @@ class SearchResultsAdapter(
                     val track = item.track
                     binding.ivSearchThumb.shapeAppearanceModel = smallThumbShape
                     binding.tvSearchTitle.text = track.title
-                    val badge = when {
+                    val statusBadge = when {
                         track.sourceType == com.example.data.model.AudioSourceType.LOCAL -> "LOCAL"
                         track.isCachedOffline -> "CACHED"
-                        else -> "YTM"
+                        else -> null
                     }
-                    binding.tvSearchSubtitle.text =
-                        "${track.artist} · ${VeyraTimeFormatter.formatElapsed(track.durationMs)} · $badge"
+                    binding.tvSearchSubtitle.text = listOfNotNull(
+                        "${track.artist} · ${VeyraTimeFormatter.formatElapsed(track.durationMs)}",
+                        statusBadge
+                    ).joinToString(" · ")
+                    TrackSourceIconHelper.bindLogo(binding.ivSearchSourceLogo, track)
                     binding.ivSearchThumb.load(track.parsedArtworkUri()) {
                         crossfade(180)
                         placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
@@ -137,6 +140,7 @@ class SearchResultsAdapter(
                     binding.tvSearchTitle.text = collection.title
                     binding.tvSearchSubtitle.text =
                         "${collection.kind.labelEs} · ${collection.subtitle}"
+                    TrackSourceIconHelper.bindLogo(binding.ivSearchSourceLogo, null)
                     binding.ivSearchThumb.load(collection.artworkUri?.toUri()) {
                         crossfade(180)
                         placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)
@@ -158,6 +162,7 @@ class SearchResultsAdapter(
                     binding.tvSearchSubtitle.text = artist.subtitle.ifBlank {
                         binding.root.context.getString(R.string.search_artist_card_subtitle)
                     }
+                    TrackSourceIconHelper.bindLogo(binding.ivSearchSourceLogo, null)
                     binding.ivSearchThumb.load(artist.artworkUri?.toUri()) {
                         crossfade(180)
                         placeholder(R.drawable.artwork_vixy_placeholder_1796229770135)

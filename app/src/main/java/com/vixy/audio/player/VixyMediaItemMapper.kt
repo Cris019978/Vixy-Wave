@@ -34,6 +34,9 @@ object VixyMediaItemMapper {
             .appendPath(trackId)
             .build()
 
+    fun toVirtualUriString(trackId: String): String =
+        buildVirtualUri(trackId).toString()
+
     fun isVirtualTrackUri(uri: Uri?): Boolean =
         uri?.scheme.equals(SCHEME_VIXY_TRACK, ignoreCase = true)
 

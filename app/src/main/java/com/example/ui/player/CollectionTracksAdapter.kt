@@ -112,6 +112,7 @@ class CollectionTracksAdapter(
                 binding.tvCollectionTrackArtist.text = track.artist
                 binding.tvCollectionTrackDuration.text =
                     if (track.durationMs > 0L) VeyraTimeFormatter.formatElapsed(track.durationMs) else "--:--"
+                TrackSourceIconHelper.bindLogo(binding.ivCollectionSourceLogo, track)
 
                 binding.ivCollectionTrackArt.load(track.parsedArtworkUri()) {
                     size(128, 128)

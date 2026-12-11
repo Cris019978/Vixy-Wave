@@ -25,6 +25,8 @@ import com.example.VixyApp
 import com.example.ui.player.PlayerActivity
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.vixy.audio.dsp.AudioDspConfig
+import com.vixy.audio.dsp.VixyDspPreset
 
 /**
  * Core background audio engine for Vixy (Veyra Team).
@@ -105,10 +107,7 @@ class VixyPlaybackService : MediaSessionService() {
         // audioSessionId and active/prepared playback state exist.
         val savedAudioPrefs = (application as? VixyApp)?.audioPreferences?.currentState()
         if (savedAudioPrefs != null) {
-            audioEffectsManager.setAudioEffects(
-                smartNormalizationEnabled = savedAudioPrefs.smartNormalizationEnabled,
-                bassBoostEnabled = savedAudioPrefs.bassBoostEnabled
-            )
+            audioEffectsManager.setDspConfig(savedAudioPrefs.toAudioDspConfig())
         }
 
         player.addListener(object : Player.Listener {
@@ -288,15 +287,20 @@ class VixyPlaybackService : MediaSessionService() {
                 CMD_SET_AUDIO_EFFECTS -> {
                     val normalizationEnabled = args.getBoolean(ARG_NORMALIZATION_ENABLED, false)
                     val bassBoostEnabled = args.getBoolean(ARG_BASS_ENABLED, false)
+                    val presetKey = args.getString(ARG_DSP_PRESET_KEY, VixyDspPreset.NEUTRO.key)
+                    val enhancerEnabled = args.getBoolean(ARG_DSP_ENHANCER_ENABLED, false)
                     val player = session.player
                     if (player is ExoPlayer) {
                         audioEffectsManager.onAudioSessionIdChanged(player.audioSessionId)
                         audioEffectsManager.onPlaybackStateChanged(player.playbackState, player.audioSessionId)
                     }
-                    audioEffectsManager.setAudioEffects(
-                        smartNormalizationEnabled = normalizationEnabled,
+                    val dspConfig = AudioDspConfig(
+                        preset = VixyDspPreset.fromKey(presetKey),
+                        normalizerEnabled = normalizationEnabled,
+                        enhancerEnabled = enhancerEnabled,
                         bassBoostEnabled = bassBoostEnabled
                     )
+                    audioEffectsManager.setDspConfig(dspConfig)
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
             }
@@ -310,5 +314,7 @@ class VixyPlaybackService : MediaSessionService() {
         const val CMD_SET_AUDIO_EFFECTS = "com.example.vixy.CMD_SET_AUDIO_EFFECTS"
         const val ARG_NORMALIZATION_ENABLED = "smart_normalization_enabled"
         const val ARG_BASS_ENABLED = "bass_boost_enabled"
+        const val ARG_DSP_PRESET_KEY = "dsp_preset_key"
+        const val ARG_DSP_ENHANCER_ENABLED = "dsp_enhancer_enabled"
     }
 }

@@ -1,5 +1,6 @@
 package com.vixy.audio.resolver
 
+import com.vixy.audio.codec.CodecDetector
 import com.vixy.audio.scoring.AudioScorer
 import com.vixy.core.model.AudioResolver
 import com.vixy.core.model.AudioStreamCandidate
@@ -11,10 +12,13 @@ class LocalLibraryResolver(
 ) : AudioResolver {
     override suspend fun resolve(track: VixyTrack): ResolvedAudio? {
         val uri = findLocalUri(track) ?: return null
-        val isLossless = uri.endsWith(".flac", ignoreCase = true) || uri.endsWith(".wav", ignoreCase = true)
+        val detected = CodecDetector.detect(urlOrExtension = uri)
+        val isLossless = detected.isLossless ||
+            uri.endsWith(".flac", ignoreCase = true) ||
+            uri.endsWith(".wav", ignoreCase = true)
         return ResolvedAudio.Ready(
             uriOrUrl = uri,
-            qualityLabel = if (isLossless) "Local Lossless" else "Local",
+            qualityLabel = if (isLossless) "Local ${detected.canonicalName}" else "Local",
             isLossless = isLossless
         )
     }
@@ -28,17 +32,20 @@ class ScoredStreamResolver(
 
     override suspend fun resolve(track: VixyTrack): ResolvedAudio? {
         val rawCandidates = runCatching { fetchCandidates(track) }.getOrElse { return null }
+        if (rawCandidates.isEmpty()) return null
+
+        val evaluated = CodecDetector.evaluateCandidates(rawCandidates)
         val filtered = if (preferLossless) {
-            rawCandidates.filter { it.isLossless || it.codec.equals("flac", ignoreCase = true) }
+            evaluated.filter { it.isLossless || it.codec.equals("FLAC", ignoreCase = true) }
         } else {
-            rawCandidates
+            evaluated
         }
 
-        val best = AudioScorer.selectBestStream(track, filtered.ifEmpty { rawCandidates }) ?: return null
-        val label = if (best.isLossless || best.codec.equals("flac", ignoreCase = true)) {
-            "FLAC"
+        val best = AudioScorer.selectBestStream(track, filtered.ifEmpty { evaluated }) ?: return null
+        val label = if (best.isLossless || best.codec.equals("FLAC", ignoreCase = true)) {
+            best.codec
         } else {
-            "${best.codec.uppercase()} ${best.bitrateKbps}k"
+            "${best.codec} ${best.bitrateKbps}k"
         }
 
         return ResolvedAudio.Ready(

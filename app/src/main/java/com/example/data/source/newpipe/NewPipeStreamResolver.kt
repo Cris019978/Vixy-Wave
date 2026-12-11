@@ -7,6 +7,7 @@ import com.example.data.source.AudioQualitySelector
 import com.example.data.source.innertube.AudioStreamResolver
 import com.example.data.source.innertube.InnerTubeStreamResolver
 import com.example.data.source.innertube.StreamResolutionResult
+import com.vixy.audio.codec.CodecDetector
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.schabi.newpipe.extractor.MediaFormat
@@ -173,10 +174,15 @@ class NewPipeStreamResolver(
             .map { stream ->
                 val kbps = normalizeKbps(stream.averageBitrate, stream.bitrate)
                 val sampleRate = stream.itagItem?.sampleRate?.takeIf { it > 0 } ?: 44100
+                val detected = CodecDetector.detect(
+                    explicitCodec = stream.codec,
+                    mimeType = stream.format?.mimeType ?: stream.format?.name,
+                    urlOrExtension = stream.content
+                )
                 ResolvedAudioStream(
                     trackId = trackId,
                     streamUrl = stream.content,
-                    codec = codecLabel(stream.format, stream.codec),
+                    codec = detected.canonicalName,
                     bitrateKbps = kbps.coerceAtLeast(48),
                     sampleRateHz = sampleRate,
                     expiresAtMs = expiresAt,
@@ -202,10 +208,15 @@ class NewPipeStreamResolver(
             }
             .sortedBy { stream -> stream.height }
             .map { stream ->
+                val detected = CodecDetector.detect(
+                    explicitCodec = stream.codec,
+                    mimeType = stream.format?.mimeType ?: stream.format?.name,
+                    urlOrExtension = stream.content
+                )
                 ResolvedAudioStream(
                     trackId = trackId,
                     streamUrl = stream.content,
-                    codec = codecLabel(stream.format, stream.codec),
+                    codec = detected.canonicalName,
                     bitrateKbps = 128,
                     sampleRateHz = stream.itagItem?.sampleRate?.takeIf { it > 0 } ?: 44100,
                     expiresAtMs = expiresAt,
@@ -218,10 +229,16 @@ class NewPipeStreamResolver(
     }
 
     private fun scoreAudioStream(stream: AudioStream): Int {
-        var score = when (stream.format) {
-            MediaFormat.WEBMA_OPUS, MediaFormat.OPUS -> 2_200
-            MediaFormat.M4A, MediaFormat.MPEG_4 -> 2_000
-            MediaFormat.WEBMA, MediaFormat.WEBM -> 1_600
+        val detected = CodecDetector.detect(
+            explicitCodec = stream.codec,
+            mimeType = stream.format?.mimeType ?: stream.format?.name,
+            urlOrExtension = stream.content
+        )
+        var score = when {
+            detected.isLossless || detected.canonicalName.equals("FLAC", ignoreCase = true) -> 2_600
+            detected.canonicalName.equals("Opus", ignoreCase = true) -> 2_200
+            detected.canonicalName.equals("AAC", ignoreCase = true) -> 2_000
+            detected.canonicalName.equals("MP3", ignoreCase = true) -> 1_600
             else -> 1_200
         }
         val kbps = normalizeKbps(stream.averageBitrate, stream.bitrate)
@@ -251,18 +268,6 @@ class NewPipeStreamResolver(
             else -> 128
         }
         return raw
-    }
-
-    private fun codecLabel(format: MediaFormat?, rawCodec: String?): String {
-        val codecLower = rawCodec.orEmpty().lowercase(Locale.ROOT)
-        return when {
-            format == MediaFormat.WEBMA_OPUS || format == MediaFormat.OPUS ||
-                codecLower.contains("opus") -> "OPUS"
-            format == MediaFormat.M4A || format == MediaFormat.MPEG_4 ||
-                codecLower.contains("mp4a") -> "M4A"
-            format == MediaFormat.WEBMA || format == MediaFormat.WEBM -> "WEBM"
-            else -> format?.name ?: "AAC"
-        }
     }
 
     private fun isDirectPlayableUrl(url: String?): Boolean {

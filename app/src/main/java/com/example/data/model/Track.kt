@@ -8,6 +8,11 @@ enum class AudioSourceType {
     REMOTE_FREE
 }
 
+enum class SearchSourceMode(val key: String, val label: String) {
+    YOUTUBE("youtube", "YouTube"),
+    SPOTIFY("spotify", "Spotify")
+}
+
 /**
  * Unified track domain model representing both device-local MediaStore files
  * and decoupled free online audio streams cached via Media3 SimpleCache.
@@ -34,13 +39,22 @@ data class Track(
 
     fun parsedArtworkUri(): Uri? = artworkUri?.toUri()
 
-    fun isLazyResolvable(): Boolean = uri.startsWith("vixy-yt://")
+    fun isLazyResolvable(): Boolean =
+        uri.startsWith("vixy-yt://") || uri.startsWith("vixy-track://")
+
+    fun isSpotifyOrigin(): Boolean =
+        sourceType == AudioSourceType.REMOTE_FREE &&
+            (providerId == PROVIDER_SPOTIFY || id.startsWith("sp_") || uri.startsWith("vixy-track://"))
+
+    fun isYoutubeOrigin(): Boolean =
+        sourceType == AudioSourceType.REMOTE_FREE && !isSpotifyOrigin()
 
     fun technicalSummary(): String {
         val origin = when {
             sourceType == AudioSourceType.LOCAL -> "LOCAL"
             isCachedOffline -> "CACHED OFFLINE"
-            providerId == "youtube_opensource" -> "YT OPEN"
+            isSpotifyOrigin() -> "SPOTIFY"
+            providerId == PROVIDER_YOUTUBE -> "YT OPEN"
             else -> "STREAM"
         }
         val parts = buildList {
@@ -64,7 +78,8 @@ data class Track(
         val origin = when {
             sourceType == AudioSourceType.LOCAL -> "LOCAL"
             isCachedOffline -> "CACHED"
-            providerId == "youtube_opensource" -> "YT OPEN"
+            isSpotifyOrigin() -> "SPOTIFY"
+            providerId == PROVIDER_YOUTUBE -> "YT OPEN"
             else -> "STREAM"
         }
         return "$origin // ${codec.uppercase()}"
@@ -78,6 +93,12 @@ data class Track(
         }
         val kbps = bitrateKbps?.takeIf { it > 0 }?.let { "$it kbps" }
         return listOfNotNull(rate, kbps).joinToString(" · ").ifEmpty { "AUDIO" }
+    }
+
+    companion object {
+        const val PROVIDER_LOCAL = "local_mediastore"
+        const val PROVIDER_YOUTUBE = "youtube_opensource"
+        const val PROVIDER_SPOTIFY = "spotify_metadata"
     }
 }
 
@@ -317,6 +338,9 @@ sealed class RemoteSourceError(val userMessage: String, cause: Throwable? = null
             "YouTube bloqueó temporalmente esta pista o requiere verificación. Prueba otra fuente o reintenta.",
             cause
         )
+
+    class ConfigurationRequired(message: String, cause: Throwable? = null) :
+        RemoteSourceError(message, cause)
 }
 
 /**

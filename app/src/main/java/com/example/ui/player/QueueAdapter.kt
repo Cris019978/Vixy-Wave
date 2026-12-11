@@ -113,6 +113,7 @@ class QueueAdapter(
                     .filter { it.isNotBlank() }
                     .joinToString(" · ")
                 binding.tvItemDuration.text = VeyraTimeFormatter.formatElapsed(track.durationMs)
+                TrackSourceIconHelper.bindLogo(binding.ivQueueSourceLogo, track)
                 binding.ivItemArtwork.load(track.parsedArtworkUri()) {
                     size(128, 128)
                     crossfade(140)
@@ -140,12 +141,18 @@ class QueueAdapter(
                 }
             }
 
-            binding.tvItemSourceBadge.text = when {
+            val badgeText = when {
                 isActive -> "SONANDO"
                 track.sourceType == AudioSourceType.LOCAL ->
                     context.getString(R.string.source_badge_local)
                 track.isCachedOffline -> "CACHED"
-                else -> context.getString(R.string.source_badge_remote)
+                else -> null
+            }
+            if (badgeText != null) {
+                binding.tvItemSourceBadge.visibility = View.VISIBLE
+                binding.tvItemSourceBadge.text = badgeText
+            } else {
+                binding.tvItemSourceBadge.visibility = View.GONE
             }
             binding.activeIndicatorBar.visibility = if (isActive) View.VISIBLE else View.INVISIBLE
             binding.activeIndicatorBar.setBackgroundColor(accentColor)

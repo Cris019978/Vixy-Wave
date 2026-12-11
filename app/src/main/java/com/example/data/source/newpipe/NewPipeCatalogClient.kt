@@ -335,9 +335,9 @@ class NewPipeCatalogClient(
             uri = "$VIXY_YT_SCHEME://$videoId",
             artworkUri = art,
             sourceType = AudioSourceType.REMOTE_FREE,
-            codec = "OPUS",
-            bitrateKbps = 128,
-            sampleRateHz = 48000,
+            codec = "AUDIO",
+            bitrateKbps = null,
+            sampleRateHz = null,
             providerId = providerId
         )
     }

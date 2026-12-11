@@ -55,6 +55,15 @@
             tools:text="Imagine Dragons" />
     </LinearLayout>
 
+    <ImageView
+        android:id="@+id/ivArtistTrackSourceLogo"
+        android:layout_width="16dp"
+        android:layout_height="16dp"
+        android:layout_marginStart="8dp"
+        android:visibility="gone"
+        tools:src="@drawable/ic_source_youtube"
+        tools:visibility="visible" />
+
     <ImageButton
         android:id="@+id/btnArtistTrackMore"
         android:layout_width="48dp"

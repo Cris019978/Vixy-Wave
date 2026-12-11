@@ -14,12 +14,18 @@ import com.example.data.model.RemoteLoadState
 import com.example.data.model.RemoteMusicCollection
 import com.example.data.model.RemoteSearchFilter
 import com.example.data.model.RemoteSourceError
+import com.example.data.model.ResolvedAudioStream
 import com.example.data.model.SearchResultPage
+import com.example.data.model.SearchSourceMode
 import com.example.data.model.Track
 import com.example.data.model.UserPlaylist
 import com.example.data.source.ArtistSearchMatcher
 import com.example.data.source.AudioSourceProvider
 import com.example.data.source.LocalMediaStoreProvider
+import com.vixy.audio.player.VixyMediaItemMapper
+import com.vixy.core.model.MetadataProvider
+import com.vixy.core.model.VixyTrack
+import com.vixy.metadata.spotify.SpotifyCredentialsMissingException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -52,7 +58,11 @@ class TrackRepository(
     private val isTrackCached: (cacheKey: String, uri: String) -> Boolean,
     private val downloadTrackToCache: suspend (track: Track, onProgress: (Float) -> Unit) -> Unit = { _, _ -> },
     private val removeTrackFromCache: (cacheKey: String) -> Unit = {},
-    private val userPlaylistDao: UserPlaylistDao? = null
+    private val userPlaylistDao: UserPlaylistDao? = null,
+    private val spotifyMetadataProvider: MetadataProvider? = null,
+    private val virtualTrackRegistrar: (VixyTrack) -> Unit = {},
+    private val virtualStreamResolver: (suspend (Track) -> ResolvedAudioStream)? = null,
+    private val virtualStreamInvalidator: (String) -> Unit = {}
 ) {
 
     fun observeAllTracks(): Flow<List<Track>> =
@@ -585,10 +595,15 @@ class TrackRepository(
     suspend fun searchOnline(
         query: String,
         filter: RemoteSearchFilter = RemoteSearchFilter.ALL,
-        pageToken: String? = null
+        pageToken: String? = null,
+        sourceMode: SearchSourceMode = SearchSourceMode.YOUTUBE
     ): RemoteLoadState<SearchResultPage> = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return@withContext RemoteLoadState.Idle
+
+        if (sourceMode == SearchSourceMode.SPOTIFY) {
+            return@withContext searchSpotifyOnline(query = trimmed, filter = filter)
+        }
 
         val searchProvider = remoteProviders.firstOrNull { it.supportsRemoteSearch }
             ?: return@withContext RemoteLoadState.Error(RemoteSourceError.NoPlayableStream())
@@ -607,6 +622,72 @@ class TrackRepository(
             RemoteLoadState.Error(remoteError)
         } catch (t: Throwable) {
             RemoteLoadState.Error(RemoteSourceError.ExtractionChanged(t))
+        }
+    }
+
+    private suspend fun searchSpotifyOnline(
+        query: String,
+        filter: RemoteSearchFilter
+    ): RemoteLoadState<SearchResultPage> {
+        val provider = spotifyMetadataProvider
+            ?: return RemoteLoadState.Error(
+                RemoteSourceError.ConfigurationRequired(
+                    "El proveedor de metadatos de Spotify no está inicializado."
+                )
+            )
+        return try {
+            val vixyTracks = provider.searchTracks(query = query, limit = 20)
+            val songs = if (filter == RemoteSearchFilter.ALBUMS || filter == RemoteSearchFilter.PLAYLISTS) {
+                emptyList()
+            } else {
+                vixyTracks.map { vixyTrack ->
+                    virtualTrackRegistrar(vixyTrack)
+                    val virtualUri = VixyMediaItemMapper.toVirtualUriString(vixyTrack.id)
+                    Track(
+                        id = vixyTrack.id,
+                        title = vixyTrack.title,
+                        artist = vixyTrack.artist,
+                        album = vixyTrack.album,
+                        durationMs = vixyTrack.durationMs,
+                        uri = virtualUri,
+                        artworkUri = vixyTrack.artworkUrl,
+                        sourceType = AudioSourceType.REMOTE_FREE,
+                        codec = "AUDIO",
+                        bitrateKbps = null,
+                        sampleRateHz = null,
+                        providerId = Track.PROVIDER_SPOTIFY,
+                        isCachedOffline = isTrackCached(vixyTrack.id, virtualUri)
+                    )
+                }
+            }
+            val catalog = CatalogSearchResult(
+                query = query,
+                filter = filter,
+                songs = songs,
+                collections = emptyList(),
+                artists = emptyList(),
+                nextPageToken = null,
+                providerId = Track.PROVIDER_SPOTIFY
+            )
+            buildPureOnlineSearchState(
+                query = query,
+                filter = filter,
+                pageToken = null,
+                catalog = catalog
+            )
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (missing: SpotifyCredentialsMissingException) {
+            RemoteLoadState.Error(
+                RemoteSourceError.ConfigurationRequired(
+                    missing.message ?: "Configura SPOTIFY_CLIENT_ID y SPOTIFY_CLIENT_SECRET en Secrets.",
+                    missing
+                )
+            )
+        } catch (remoteError: RemoteSourceError) {
+            RemoteLoadState.Error(remoteError)
+        } catch (t: Throwable) {
+            RemoteLoadState.Error(RemoteSourceError.NetworkUnavailable(t))
         }
     }
 
@@ -763,10 +844,14 @@ class TrackRepository(
             val existing = trackDao.getTrackById(track.id)
             val cached = isTrackCached(track.id, track.uri)
             val updatedTrack = if (track.isLazyResolvable() && !cached) {
-                val provider = remoteProviders.firstOrNull { it.providerId == track.providerId }
-                    ?: remoteProviders.firstOrNull { it.supportsRemoteSearch }
-                if (provider != null) {
-                    val resolved = provider.resolvePlayableStream(track)
+                val resolved = if (track.uri.startsWith("vixy-track://") && virtualStreamResolver != null) {
+                    virtualStreamResolver.invoke(track)
+                } else {
+                    val provider = remoteProviders.firstOrNull { it.providerId == track.providerId }
+                        ?: remoteProviders.firstOrNull { it.supportsRemoteSearch }
+                    provider?.resolvePlayableStream(track)
+                }
+                if (resolved != null) {
                     track.copy(
                         codec = resolved.codec,
                         bitrateKbps = resolved.bitrateKbps,
@@ -802,6 +887,7 @@ class TrackRepository(
 
     fun invalidateStreamCache(trackId: String) {
         remoteProviders.forEach { it.invalidateCachedStream(trackId) }
+        virtualStreamInvalidator(trackId)
     }
 
     suspend fun saveRemoteTrackToLibrary(track: Track) {
