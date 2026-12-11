@@ -2339,4 +2339,156 @@ class ExampleUnitTest {
             com.example.ui.views.ArtworkColorExtractor.extractSimpleAdaptiveTheme(null, isAmbientMode = true)
         )
     }
+
+    @Test
+    fun `spotify metadata, audio scorer, and cascading resolver select best source with fallback`() =
+        kotlinx.coroutines.runBlocking {
+            val apiService = object : com.vixy.metadata.spotify.SpotifyApiService {
+                override suspend fun search(
+                    query: String,
+                    type: String,
+                    limit: Int
+                ): List<com.vixy.metadata.spotify.SpotifyTrackDto> = listOf(
+                    com.vixy.metadata.spotify.SpotifyTrackDto(
+                        id = "abc123",
+                        name = "Instant Crush (Official Audio)",
+                        duration_ms = 337_000L,
+                        artists = listOf(com.vixy.metadata.spotify.SpotifyArtistDto("Daft Punk")),
+                        album = com.vixy.metadata.spotify.SpotifyAlbumDto(
+                            name = "Random Access Memories",
+                            images = listOf(
+                                com.vixy.metadata.spotify.SpotifyImageDto("https://img/300.jpg", 300, 300),
+                                com.vixy.metadata.spotify.SpotifyImageDto("https://img/640.jpg", 640, 640)
+                            )
+                        ),
+                        external_ids = com.vixy.metadata.spotify.SpotifyExternalIdsDto("USQX91300108")
+                    )
+                )
+            }
+            val spotifyProvider = com.vixy.metadata.spotify.SpotifyMetadataProvider(apiService)
+            val tracks = spotifyProvider.searchTracks("Instant Crush Daft Punk")
+            assertEquals(1, tracks.size)
+            val track = tracks.first()
+            assertEquals("sp_abc123", track.id)
+            assertEquals("Instant Crush", track.title)
+            assertEquals("Daft Punk", track.artist)
+            assertEquals("https://img/640.jpg", track.artworkUrl)
+            assertEquals("USQX91300108", track.isrc)
+
+            val candidates = listOf(
+                com.vixy.core.model.AudioStreamCandidate(
+                    title = "Instant Crush (Slowed + Reverb)",
+                    uploader = "Random Channel",
+                    durationMs = 337_000L,
+                    streamUrl = "https://cdn/slowed.opus",
+                    bitrateKbps = 160,
+                    codec = "opus"
+                ),
+                com.vixy.core.model.AudioStreamCandidate(
+                    title = "Instant Crush",
+                    uploader = "Daft Punk - Topic",
+                    durationMs = 350_000L, // > 5s difference -> excluded
+                    streamUrl = "https://cdn/toolong.flac",
+                    bitrateKbps = 900,
+                    codec = "flac",
+                    isLossless = true
+                ),
+                com.vixy.core.model.AudioStreamCandidate(
+                    title = "Instant Crush",
+                    uploader = "Daft Punk - Topic",
+                    durationMs = 337_200L,
+                    streamUrl = "https://cdn/good.opus",
+                    bitrateKbps = 160,
+                    codec = "opus"
+                )
+            )
+            val chosen = com.vixy.audio.scoring.AudioScorer.selectBestStream(track, candidates)
+            assertEquals("https://cdn/good.opus", chosen?.streamUrl)
+
+            // 1) Local resolver wins when available
+            val localWins = com.vixy.audio.resolver.CascadingAudioResolver(
+                localResolver = com.vixy.audio.resolver.LocalLibraryResolver { "content://media/1.flac" },
+                highQualityResolver = { error("Should not call high quality when local exists") },
+                opusFallbackResolver = { error("Should not call opus fallback when local exists") }
+            ).resolveForTrack(track)
+            assertTrue(localWins is com.vixy.core.model.ResolvedAudio.Ready)
+            assertEquals("Local Lossless", (localWins as com.vixy.core.model.ResolvedAudio.Ready).qualityLabel)
+            assertTrue(localWins.isLossless)
+
+            // 2) Falls back to Opus when high-quality resolver fails/returns null
+            val fallbackWins = com.vixy.audio.resolver.CascadingAudioResolver(
+                localResolver = com.vixy.audio.resolver.LocalLibraryResolver { null },
+                highQualityResolver = { throw IllegalStateException("Lossless upstream timeout") },
+                opusFallbackResolver = com.vixy.audio.resolver.ScoredStreamResolver("Opus", false) { candidates }
+            ).resolveForTrack(track)
+            assertTrue(fallbackWins is com.vixy.core.model.ResolvedAudio.Ready)
+            assertEquals("https://cdn/good.opus", (fallbackWins as com.vixy.core.model.ResolvedAudio.Ready).uriOrUrl)
+            assertEquals("OPUS 160k (Opus)", fallbackWins.qualityLabel)
+
+            // 3) Returns Unavailable when all tiers fail
+            val unavailable = com.vixy.audio.resolver.CascadingAudioResolver(
+                localResolver = { null },
+                highQualityResolver = { null },
+                opusFallbackResolver = { null }
+            ).resolveForTrack(track)
+            assertTrue(unavailable is com.vixy.core.model.ResolvedAudio.Unavailable)
+        }
+
+    @Test
+    fun `vixy media3 connector cache, registry, and bridge helpers preserve state cleanly`() {
+        var nowMs = 1_000L
+        val cache = com.vixy.audio.player.ResolvedAudioMemoryCache(
+            streamTtlMs = 5_000L,
+            clockMs = { nowMs }
+        )
+        val remoteReady = com.vixy.core.model.ResolvedAudio.Ready(
+            uriOrUrl = "https://cdn.vixy.audio/stream.opus",
+            qualityLabel = "OPUS 160k",
+            isLossless = false,
+            headers = mapOf("Authorization" to "Bearer token")
+        )
+        cache.put("t1", remoteReady)
+        assertEquals(remoteReady, cache.getValid("t1"))
+        nowMs = 6_001L
+        assertEquals(null, cache.getValid("t1"))
+
+        val localReady = com.vixy.core.model.ResolvedAudio.Ready(
+            uriOrUrl = "content://media/external/audio/media/99",
+            qualityLabel = "Local",
+            isLossless = false
+        )
+        cache.put("t_local", localReady)
+        nowMs = 999_999_999L
+        assertEquals(localReady, cache.getValid("t_local"))
+
+        val registry = com.vixy.audio.player.VixyTrackRegistry(maxEntries = 32)
+        val legacyTrack = Track(
+            id = "yt_123",
+            title = "Veridis Quo",
+            artist = "Daft Punk",
+            album = "Discovery",
+            durationMs = 345_000L,
+            uri = "vixy-yt://123",
+            artworkUri = "https://img/veridis.jpg",
+            sourceType = AudioSourceType.REMOTE_FREE,
+            isCachedOffline = true
+        )
+        val vixyTrack = with(com.example.playback.VixyModularBridge.Companion) {
+            legacyTrack.toVixyTrack()
+        }
+        assertEquals(com.vixy.core.model.AudioSourceType.DOWNLOADED, vixyTrack.sourceType)
+        registry.put(vixyTrack)
+        assertEquals(vixyTrack, registry.get("yt_123"))
+
+        assertTrue(
+            com.vixy.audio.player.CascadingResolvingDataSource.isRetryableStreamFailure(
+                java.net.SocketTimeoutException("timeout")
+            )
+        )
+        assertFalse(
+            com.vixy.audio.player.CascadingResolvingDataSource.isRetryableStreamFailure(
+                IllegalArgumentException("bad arg")
+            )
+        )
+    }
 }

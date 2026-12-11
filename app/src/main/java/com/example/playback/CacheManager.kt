@@ -66,7 +66,8 @@ object CacheManager {
 
     data class ResolvedUriResult(
         val uri: Uri,
-        val userAgent: String? = null
+        val userAgent: String? = null,
+        val headers: Map<String, String> = emptyMap()
     )
 
     fun registerUriResolver(
@@ -141,7 +142,8 @@ object CacheManager {
     ) {
         if (!uri.scheme.equals("http", ignoreCase = true) &&
             !uri.scheme.equals("https", ignoreCase = true) &&
-            !uri.scheme.equals("vixy-yt", ignoreCase = true)
+            !uri.scheme.equals("vixy-yt", ignoreCase = true) &&
+            !uri.scheme.equals("vixy-track", ignoreCase = true)
         ) {
             onProgress?.invoke(1f)
             return
@@ -208,7 +210,8 @@ object CacheManager {
         @Throws(IOException::class)
         override fun open(dataSpec: DataSpec): Long {
             val originalUri = dataSpec.uri
-            val isResolvable = originalUri.scheme.equals("vixy-yt", ignoreCase = true)
+            val isResolvable = originalUri.scheme.equals("vixy-yt", ignoreCase = true) ||
+                originalUri.scheme.equals("vixy-track", ignoreCase = true)
             if (!isResolvable) {
                 activeUri = originalUri
                 return upstream.open(dataSpec)
@@ -256,9 +259,14 @@ object CacheManager {
                 return originalSpec
             }
             val builder = originalSpec.buildUpon().setUri(resolved.uri)
-            if (!resolved.userAgent.isNullOrBlank()) {
+            if (resolved.headers.isNotEmpty() || !resolved.userAgent.isNullOrBlank()) {
                 val mergedHeaders = originalSpec.httpRequestHeaders.toMutableMap().apply {
-                    put("User-Agent", resolved.userAgent)
+                    resolved.headers.forEach { (key, value) ->
+                        if (key.isNotBlank()) put(key, value)
+                    }
+                    if (!resolved.userAgent.isNullOrBlank()) {
+                        put("User-Agent", resolved.userAgent)
+                    }
                 }
                 builder.setHttpRequestHeaders(mergedHeaders)
             }
@@ -286,7 +294,10 @@ object CacheManager {
     }
 
     fun isTrackCached(context: Context, cacheKey: String, uri: String): Boolean {
-        if (!uri.startsWith("http", ignoreCase = true) && !uri.startsWith("vixy-yt://")) {
+        if (!uri.startsWith("http", ignoreCase = true) &&
+            !uri.startsWith("vixy-yt://") &&
+            !uri.startsWith("vixy-track://")
+        ) {
             return true
         }
         if (indexInitialized) {

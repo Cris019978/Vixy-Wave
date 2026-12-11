@@ -30,6 +30,9 @@ class VixyApp : Application() {
     lateinit var audioPreferences: VixyAudioPreferences
         private set
 
+    lateinit var modularBridge: com.example.playback.VixyModularBridge
+        private set
+
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
@@ -42,10 +45,17 @@ class VixyApp : Application() {
         themePreferencesRepository = ThemePreferencesRepository(this)
         audioPreferences = VixyAudioPreferences(this)
 
+        val newPipeCatalogClient = com.example.data.source.newpipe.NewPipeCatalogClient(
+            httpClient = CacheManager.sharedHttpClient
+        )
+        modularBridge = com.example.playback.VixyModularBridge(
+            context = this,
+            localProvider = localProvider,
+            newPipeClient = newPipeCatalogClient
+        )
+
         val youtubeProvider = YoutubeOpenSourceProvider(
-            newPipeClient = com.example.data.source.newpipe.NewPipeCatalogClient(
-                httpClient = CacheManager.sharedHttpClient
-            ),
+            newPipeClient = newPipeCatalogClient,
             qualityProvider = { audioPreferences.currentState().streamingQuality }
         )
 
@@ -55,28 +65,39 @@ class VixyApp : Application() {
             CacheManager.warmUp(this@VixyApp)
         }
 
-        // Bridge lazy vixy-yt:// URIs into Media3 ResolvingDataSource with stale-URL invalidation
+        // Bridge lazy vixy-yt:// and vixy-track:// URIs into Media3 ResolvingDataSource
         CacheManager.registerUriResolver(
             invalidator = { originalUri, failedUri ->
                 val raw = originalUri.toString()
-                if (YoutubeOpenSourceProvider.isVixyYoutubeUri(raw)) {
-                    val videoId = YoutubeOpenSourceProvider.extractVideoId(raw)
-                    youtubeProvider.invalidateCachedStream(
-                        trackId = "yt_$videoId",
-                        failedStreamUrl = failedUri?.toString()
-                    )
+                when {
+                    YoutubeOpenSourceProvider.isVixyYoutubeUri(raw) -> {
+                        val videoId = YoutubeOpenSourceProvider.extractVideoId(raw)
+                        youtubeProvider.invalidateCachedStream(
+                            trackId = "yt_$videoId",
+                            failedStreamUrl = failedUri?.toString()
+                        )
+                    }
+                    com.vixy.audio.player.VixyMediaItemMapper.isVirtualTrackUri(originalUri) -> {
+                        com.vixy.audio.player.VixyMediaItemMapper.extractTrackId(originalUri)?.let { id ->
+                            modularBridge.resolutionCache.invalidate(id)
+                        }
+                    }
                 }
             }
         ) { uri ->
             val raw = uri.toString()
-            if (YoutubeOpenSourceProvider.isVixyYoutubeUri(raw)) {
-                val resolved = youtubeProvider.resolveStreamBlocking(raw)
-                CacheManager.ResolvedUriResult(
-                    uri = resolved.streamUrl.toUri(),
-                    userAgent = resolved.requiredUserAgent
-                )
-            } else {
-                CacheManager.ResolvedUriResult(uri = uri)
+            when {
+                YoutubeOpenSourceProvider.isVixyYoutubeUri(raw) -> {
+                    val resolved = youtubeProvider.resolveStreamBlocking(raw)
+                    CacheManager.ResolvedUriResult(
+                        uri = resolved.streamUrl.toUri(),
+                        userAgent = resolved.requiredUserAgent
+                    )
+                }
+                com.vixy.audio.player.VixyMediaItemMapper.isVirtualTrackUri(uri) -> {
+                    modularBridge.resolveTrackBlocking(uri)
+                }
+                else -> CacheManager.ResolvedUriResult(uri = uri)
             }
         }
 
