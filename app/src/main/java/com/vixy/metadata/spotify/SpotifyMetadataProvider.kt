@@ -45,8 +45,8 @@ class SpotifyApiAuthException(
  */
 class OkHttpSpotifyApiService(
     private val httpClient: OkHttpClient,
-    private val clientIdProvider: () -> String = { BuildConfig.SPOTIFY_CLIENT_ID },
-    private val clientSecretProvider: () -> String = { BuildConfig.SPOTIFY_CLIENT_SECRET }
+    private val clientIdProvider: () -> String = { readBuildConfigSecret("SPOTIFY_CLIENT_ID") },
+    private val clientSecretProvider: () -> String = { readBuildConfigSecret("SPOTIFY_CLIENT_SECRET") }
 ) : SpotifyApiService {
 
     @Volatile
@@ -105,8 +105,8 @@ class OkHttpSpotifyApiService(
             return current
         }
 
-        val clientId = clientIdProvider().trim()
-        val clientSecret = clientSecretProvider().trim()
+        val clientId = clientIdProvider().trim().trim('"', '\'')
+        val clientSecret = clientSecretProvider().trim().trim('"', '\'')
         if (clientId.isEmpty() ||
             clientSecret.isEmpty() ||
             clientId.equals("SPOTIFY_CLIENT_ID_PLACEHOLDER", ignoreCase = true) ||
@@ -209,6 +209,13 @@ class OkHttpSpotifyApiService(
             )
         }
         return result
+    }
+
+    companion object {
+        internal fun readBuildConfigSecret(fieldName: String): String =
+            runCatching {
+                BuildConfig::class.java.getField(fieldName).get(null) as? String
+            }.getOrNull().orEmpty()
     }
 }
 

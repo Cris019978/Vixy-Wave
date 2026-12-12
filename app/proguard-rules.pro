@@ -1,5 +1,6 @@
 # Keep Vixy entry points and Media3 / Room reflection targets
 -keep class com.example.VixyApp { *; }
+-keep class com.example.BuildConfig { *; }
 -keep class com.example.ui.player.PlayerActivity { *; }
 -keep class com.example.playback.VixyPlaybackService { *; }
 -keep class * extends androidx.room.RoomDatabase { *; }
