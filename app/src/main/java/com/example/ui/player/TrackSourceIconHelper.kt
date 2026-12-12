@@ -9,7 +9,7 @@ import com.example.data.model.AudioSourceType
 import com.example.data.model.Track
 
 /**
- * Resolves the compact origin logo icon for each song row (Spotify vs YouTube)
+ * Resolves the compact origin logo icon for each song row (Open Catalog vs YouTube)
  * displaying ONLY the brand logo without any redundant source-text suffix.
  */
 object TrackSourceIconHelper {
@@ -21,8 +21,8 @@ object TrackSourceIconHelper {
 
     fun resolveOriginLogo(track: Track): SourceLogo? {
         if (track.sourceType == AudioSourceType.LOCAL) return null
-        return if (track.isSpotifyOrigin()) {
-            SourceLogo(R.drawable.ic_source_spotify, R.string.cd_source_spotify)
+        return if (track.isOpenCatalogOrigin()) {
+            SourceLogo(R.drawable.ic_source_open_catalog, R.string.cd_source_open_catalog)
         } else {
             SourceLogo(R.drawable.ic_source_youtube, R.string.cd_source_youtube)
         }

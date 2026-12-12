@@ -855,8 +855,8 @@ class PlayerActivity : AppCompatActivity() {
             }
             viewModel.setSearchFilter(filter)
         }
-        searchUi.btnSourceSpotify.setOnClickListener {
-            viewModel.setSearchSourceMode(com.example.data.model.SearchSourceMode.SPOTIFY)
+        searchUi.btnSourceOpenCatalog.setOnClickListener {
+            viewModel.setSearchSourceMode(com.example.data.model.SearchSourceMode.OPEN_CATALOG)
         }
         searchUi.btnSourceYoutube.setOnClickListener {
             viewModel.setSearchSourceMode(com.example.data.model.SearchSourceMode.YOUTUBE)
@@ -4733,23 +4733,23 @@ class PlayerActivity : AppCompatActivity() {
         mode: com.example.data.model.SearchSourceMode,
         palette: VeyraResolvedColors
     ) {
-        val isSpotify = mode == com.example.data.model.SearchSourceMode.SPOTIFY
+        val isOpenCatalog = mode == com.example.data.model.SearchSourceMode.OPEN_CATALOG
         searchUi.etInlineSearchQuery.setHint(
-            if (isSpotify) R.string.search_hint_spotify else R.string.search_hint_youtube
+            if (isOpenCatalog) R.string.search_hint_open_catalog else R.string.search_hint_youtube
         )
         val activeBg = makeRoundedRectDrawable(palette.textPrimary, Color.TRANSPARENT, 20f)
         val activeTextColor = if (palette.isLightTheme) Color.WHITE else Color.BLACK
 
-        if (isSpotify) {
-            searchUi.btnSourceSpotify.background = activeBg
-            searchUi.tvSourceSpotifyLabel.setTextColor(activeTextColor)
+        if (isOpenCatalog) {
+            searchUi.btnSourceOpenCatalog.background = activeBg
+            searchUi.tvSourceOpenCatalogLabel.setTextColor(activeTextColor)
             searchUi.btnSourceYoutube.background = null
             searchUi.tvSourceYoutubeLabel.setTextColor(palette.textSecondary)
         } else {
             searchUi.btnSourceYoutube.background = activeBg
             searchUi.tvSourceYoutubeLabel.setTextColor(activeTextColor)
-            searchUi.btnSourceSpotify.background = null
-            searchUi.tvSourceSpotifyLabel.setTextColor(palette.textSecondary)
+            searchUi.btnSourceOpenCatalog.background = null
+            searchUi.tvSourceOpenCatalogLabel.setTextColor(palette.textSecondary)
         }
     }
 

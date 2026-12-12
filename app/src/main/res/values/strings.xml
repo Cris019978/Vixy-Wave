@@ -538,10 +538,10 @@
 
     <!-- Search Source Mode & Origin Logos -->
     <string name="search_source_youtube">YouTube</string>
-    <string name="search_source_spotify">Spotify</string>
-    <string name="cd_search_source_toggle">Cambiar origen de búsqueda entre Spotify y YouTube</string>
+    <string name="search_source_open_catalog">Deezer</string>
+    <string name="cd_search_source_toggle">Cambiar origen de búsqueda entre Deezer y YouTube</string>
     <string name="search_hint_youtube">Buscar en YouTube...</string>
-    <string name="search_hint_spotify">Buscar en Spotify...</string>
-    <string name="cd_source_spotify">Origen Spotify</string>
+    <string name="search_hint_open_catalog">Buscar en Deezer / MusicBrainz...</string>
+    <string name="cd_source_open_catalog">Origen Deezer / MusicBrainz</string>
     <string name="cd_source_youtube">Origen YouTube</string>
 </resources>

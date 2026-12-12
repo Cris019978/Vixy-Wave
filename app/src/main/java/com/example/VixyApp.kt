@@ -108,8 +108,8 @@ class VixyApp : Application() {
             }
         }
 
-        val spotifyMetadataProvider = com.vixy.metadata.spotify.SpotifyMetadataProvider(
-            apiService = com.vixy.metadata.spotify.OkHttpSpotifyApiService(
+        val openMetadataProvider = com.vixy.metadata.open.OpenMetadataProvider(
+            apiService = com.vixy.metadata.open.DeezerMusicBrainzApiService(
                 httpClient = CacheManager.sharedHttpClient
             )
         )
@@ -131,8 +131,15 @@ class VixyApp : Application() {
             removeTrackFromCache = { cacheKey ->
                 CacheManager.removeTrackFromCache(this, cacheKey)
             },
-            spotifyMetadataProvider = spotifyMetadataProvider,
+            openMetadataProvider = openMetadataProvider,
             virtualTrackRegistrar = { vixyTrack -> modularBridge.trackRegistry.put(vixyTrack) },
+            virtualTrackEnricher = { trackId ->
+                val existing = modularBridge.trackRegistry.get(trackId)
+                if (existing != null && existing.isrc.isNullOrBlank()) {
+                    val enriched = openMetadataProvider.enrichTrackDetails(existing)
+                    modularBridge.trackRegistry.put(enriched)
+                }
+            },
             virtualStreamResolver = { track -> modularBridge.resolvePlayableStream(track) },
             virtualStreamInvalidator = { trackId -> modularBridge.resolutionCache.invalidate(trackId) }
         )

@@ -109,11 +109,11 @@
             android:padding="3dp">
 
             <LinearLayout
-                android:id="@+id/btnSourceSpotify"
+                android:id="@+id/btnSourceOpenCatalog"
                 android:layout_width="wrap_content"
                 android:layout_height="match_parent"
                 android:clickable="true"
-                android:contentDescription="@string/search_source_spotify"
+                android:contentDescription="@string/search_source_open_catalog"
                 android:focusable="true"
                 android:foreground="?attr/selectableItemBackgroundBorderless"
                 android:gravity="center"
@@ -122,20 +122,20 @@
                 android:paddingHorizontal="8dp">
 
                 <ImageView
-                    android:id="@+id/ivSourceSpotifyLogo"
+                    android:id="@+id/ivSourceOpenCatalogLogo"
                     android:layout_width="14dp"
                     android:layout_height="14dp"
                     android:importantForAccessibility="no"
-                    android:src="@drawable/ic_source_spotify" />
+                    android:src="@drawable/ic_source_open_catalog" />
 
                 <TextView
-                    android:id="@+id/tvSourceSpotifyLabel"
+                    android:id="@+id/tvSourceOpenCatalogLabel"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="4dp"
                     android:fontFamily="@font/space_grotesk"
                     android:maxLines="1"
-                    android:text="@string/search_source_spotify"
+                    android:text="@string/search_source_open_catalog"
                     android:textColor="@color/vixy_text_secondary"
                     android:textSize="11sp"
                     android:textStyle="bold" />

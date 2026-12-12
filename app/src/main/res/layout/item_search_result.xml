@@ -61,7 +61,7 @@
         android:layout_height="16dp"
         android:layout_marginStart="8dp"
         android:visibility="gone"
-        tools:src="@drawable/ic_source_spotify"
+        tools:src="@drawable/ic_source_open_catalog"
         tools:visibility="visible" />
 
     <ImageButton

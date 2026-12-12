@@ -2343,39 +2343,39 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun `spotify metadata, audio scorer, and cascading resolver select best source with fallback`() =
+    fun `open metadata, audio scorer, and cascading resolver select best source with fallback`() =
         kotlinx.coroutines.runBlocking {
-            val apiService = object : com.vixy.metadata.spotify.SpotifyApiService {
+            val apiService = object : com.vixy.metadata.open.OpenCatalogApiService {
                 override suspend fun search(
                     query: String,
-                    type: String,
                     limit: Int
-                ): List<com.vixy.metadata.spotify.SpotifyTrackDto> = listOf(
-                    com.vixy.metadata.spotify.SpotifyTrackDto(
-                        id = "abc123",
-                        name = "Instant Crush (Official Audio)",
-                        duration_ms = 337_000L,
-                        artists = listOf(com.vixy.metadata.spotify.SpotifyArtistDto("Daft Punk")),
-                        album = com.vixy.metadata.spotify.SpotifyAlbumDto(
-                            name = "Random Access Memories",
-                            images = listOf(
-                                com.vixy.metadata.spotify.SpotifyImageDto("https://img/300.jpg", 300, 300),
-                                com.vixy.metadata.spotify.SpotifyImageDto("https://img/640.jpg", 640, 640)
-                            )
-                        ),
-                        external_ids = com.vixy.metadata.spotify.SpotifyExternalIdsDto("USQX91300108")
+                ): List<com.vixy.metadata.open.OpenTrackMetadataDto> = listOf(
+                    com.vixy.metadata.open.OpenTrackMetadataDto(
+                        id = "dz_abc123",
+                        rawId = "abc123",
+                        source = com.vixy.metadata.open.OpenCatalogSource.DEEZER,
+                        title = "Instant Crush (Official Audio)",
+                        artist = "Daft Punk",
+                        album = "Random Access Memories",
+                        durationMs = 337_000L,
+                        artworkUrl = "https://e-cdns-images.dzcdn.net/images/cover/1000x1000.jpg",
+                        isrc = "USQX91300108"
                     )
                 )
             }
-            val spotifyProvider = com.vixy.metadata.spotify.SpotifyMetadataProvider(apiService)
-            val tracks = spotifyProvider.searchTracks("Instant Crush Daft Punk")
+            val openProvider = com.vixy.metadata.open.OpenMetadataProvider(apiService)
+            val tracks = openProvider.searchTracks("Instant Crush Daft Punk")
             assertEquals(1, tracks.size)
             val track = tracks.first()
-            assertEquals("sp_abc123", track.id)
+            assertEquals("dz_abc123", track.id)
             assertEquals("Instant Crush", track.title)
             assertEquals("Daft Punk", track.artist)
-            assertEquals("https://img/640.jpg", track.artworkUrl)
+            assertEquals("https://e-cdns-images.dzcdn.net/images/cover/1000x1000.jpg", track.artworkUrl)
             assertEquals("USQX91300108", track.isrc)
+            val registry = com.vixy.audio.player.VixyTrackRegistry()
+            registry.put(track)
+            assertEquals(track, registry.get("dz_abc123"))
+            assertEquals("vixy-track", com.vixy.audio.player.VixyMediaItemMapper.SCHEME_VIXY_TRACK)
 
             val candidates = listOf(
                 com.vixy.core.model.AudioStreamCandidate(
@@ -2602,49 +2602,68 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun `spotify response parser and track source origin helpers classify spotify vs youtube accurately`() {
-        val spotifyJson = """
+    fun `deezer and musicbrainz parsers and track source origin helpers classify open catalog vs youtube accurately`() {
+        val deezerJson = """
             {
-              "tracks": {
-                "items": [
-                  {
-                    "id": "spTrack77",
-                    "name": "Starlight (Remastered 2021)",
-                    "duration_ms": 240000,
-                    "artists": [{ "name": "Muse" }],
-                    "album": {
-                      "name": "Black Holes and Revelations",
-                      "images": [
-                        { "url": "https://i.scdn.co/small.jpg", "width": 64, "height": 64 },
-                        { "url": "https://i.scdn.co/large.jpg", "width": 640, "height": 640 }
-                      ]
-                    },
-                    "external_ids": { "isrc": "GBAHT0600014" }
+              "data": [
+                {
+                  "id": 3135556,
+                  "title": "Starlight (Remastered 2021)",
+                  "duration": 240,
+                  "artist": { "name": "Muse" },
+                  "album": {
+                    "title": "Black Holes and Revelations",
+                    "cover_medium": "https://cdn/250.jpg",
+                    "cover_big": "https://cdn/500.jpg",
+                    "cover_xl": "https://cdn/1000.jpg"
                   }
-                ]
-              }
+                }
+              ]
             }
         """.trimIndent()
-        val service = com.vixy.metadata.spotify.OkHttpSpotifyApiService(okhttp3.OkHttpClient())
-        val parsed = service.parseTracksResponse(spotifyJson)
-        assertEquals(1, parsed.size)
-        assertEquals("spTrack77", parsed[0].id)
-        assertEquals("GBAHT0600014", parsed[0].external_ids?.isrc)
-        assertEquals(2, parsed[0].album.images.size)
+        val mbJson = """
+            {
+              "recordings": [
+                {
+                  "id": "mbid-rec-99",
+                  "title": "Starlight",
+                  "length": 240000,
+                  "artist-credit": [{ "name": "Muse", "artist": { "name": "Muse" } }],
+                  "isrcs": ["GBAHT0600014"],
+                  "releases": [{ "id": "rel-mbid-42", "title": "Black Holes and Revelations" }]
+                }
+              ]
+            }
+        """.trimIndent()
+        val service = com.vixy.metadata.open.DeezerMusicBrainzApiService(okhttp3.OkHttpClient())
+        val parsedDeezer = service.parseDeezerSearchResponse(deezerJson)
+        assertEquals(1, parsedDeezer.size)
+        assertEquals("dz_3135556", parsedDeezer[0].id)
+        assertEquals(240_000L, parsedDeezer[0].durationMs)
+        assertEquals("https://cdn/1000.jpg", parsedDeezer[0].artworkUrl)
 
-        val spotifyTrack = Track(
-            id = "sp_spTrack77",
+        val parsedMb = service.parseMusicBrainzSearchResponse(mbJson)
+        assertEquals(1, parsedMb.size)
+        assertEquals("mb_mbid-rec-99", parsedMb[0].id)
+        assertEquals("GBAHT0600014", parsedMb[0].isrc)
+        assertEquals(
+            "https://coverartarchive.org/release/rel-mbid-42/front-500",
+            parsedMb[0].artworkUrl
+        )
+
+        val deezerTrack = Track(
+            id = "dz_3135556",
             title = "Starlight",
             artist = "Muse",
             album = "Black Holes and Revelations",
             durationMs = 240_000L,
-            uri = "vixy-track://sp_spTrack77",
+            uri = "vixy-track://track/dz_3135556",
             sourceType = AudioSourceType.REMOTE_FREE,
-            providerId = Track.PROVIDER_SPOTIFY
+            providerId = Track.PROVIDER_OPEN_METADATA
         )
-        assertTrue(spotifyTrack.isLazyResolvable())
-        assertTrue(spotifyTrack.isSpotifyOrigin())
-        assertFalse(spotifyTrack.isYoutubeOrigin())
+        assertTrue(deezerTrack.isLazyResolvable())
+        assertTrue(deezerTrack.isOpenCatalogOrigin())
+        assertFalse(deezerTrack.isYoutubeOrigin())
 
         val youtubeTrack = Track(
             id = "yt_abc123",
@@ -2658,61 +2677,41 @@ class ExampleUnitTest {
         )
         assertTrue(youtubeTrack.isLazyResolvable())
         assertTrue(youtubeTrack.isYoutubeOrigin())
-        assertFalse(youtubeTrack.isSpotifyOrigin())
+        assertFalse(youtubeTrack.isOpenCatalogOrigin())
 
-        val localTrack = spotifyTrack.copy(
+        val localTrack = deezerTrack.copy(
             id = "local_1",
             uri = "content://media/external/audio/media/1",
             sourceType = AudioSourceType.LOCAL,
             providerId = Track.PROVIDER_LOCAL
         )
         assertFalse(localTrack.isLazyResolvable())
-        assertFalse(localTrack.isSpotifyOrigin())
+        assertFalse(localTrack.isOpenCatalogOrigin())
         assertFalse(localTrack.isYoutubeOrigin())
     }
 
     @Test
-    fun `spotify okhttp service exchanges credentials for bearer token, refreshes 401, and classifies auth failures`() =
+    fun `deezer and musicbrainz service queries public endpoints without api keys, enriches isrc, and falls back to musicbrainz`() =
         kotlinx.coroutines.runBlocking {
-            var tokenCalls = 0
-            var searchCalls = 0
+            var failDeezerSearch = false
+            val seenMusicBrainzUserAgents = mutableListOf<String?>()
             val mockClient = okhttp3.OkHttpClient.Builder()
                 .addInterceptor { chain ->
                     val req = chain.request()
+                    val host = req.url.host
                     val path = req.url.encodedPath
                     val mediaType = "application/json".toMediaType()
                     when {
-                        path == "/api/token" -> {
-                            tokenCalls++
-                            val authHeader = req.header("Authorization").orEmpty()
-                            assertTrue(authHeader.startsWith("Basic "))
-                            val issuedToken = "tok_$tokenCalls"
-                            okhttp3.Response.Builder()
-                                .request(req)
-                                .protocol(okhttp3.Protocol.HTTP_1_1)
-                                .code(200)
-                                .message("OK")
-                                .body(
-                                    """{"access_token":"$issuedToken","expires_in":3600}"""
-                                        .toResponseBody(mediaType)
-                                )
-                                .build()
-                        }
-                        path == "/v1/search" -> {
-                            searchCalls++
-                            val auth = req.header("Authorization").orEmpty()
-                            if (searchCalls == 1) {
-                                // Simulate expired token on first search attempt -> triggers refresh
-                                assertEquals("Bearer tok_1", auth)
+                        host == "api.deezer.com" && path == "/search" -> {
+                            if (failDeezerSearch) {
                                 okhttp3.Response.Builder()
                                     .request(req)
                                     .protocol(okhttp3.Protocol.HTTP_1_1)
-                                    .code(401)
-                                    .message("Unauthorized")
-                                    .body("""{"error":{"status":401}}""".toResponseBody(mediaType))
+                                    .code(503)
+                                    .message("Service Unavailable")
+                                    .body("""{"error":{"code":4,"message":"Quota limit"}}""".toResponseBody(mediaType))
                                     .build()
                             } else {
-                                assertEquals("Bearer tok_2", auth)
                                 okhttp3.Response.Builder()
                                     .request(req)
                                     .protocol(okhttp3.Protocol.HTTP_1_1)
@@ -2721,88 +2720,87 @@ class ExampleUnitTest {
                                     .body(
                                         """
                                         {
-                                          "tracks": {
-                                            "items": [
-                                              {
-                                                "id": "liveSp1",
-                                                "name": "Digital Love",
-                                                "duration_ms": 301000,
-                                                "artists": [{ "name": "Daft Punk" }],
-                                                "album": {
-                                                  "name": "Discovery",
-                                                  "images": [{ "url": "https://i.scdn.co/dl.jpg", "width": 640, "height": 640 }]
-                                                },
-                                                "external_ids": { "isrc": "GBDUW0000059" }
+                                          "data": [
+                                            {
+                                              "id": 916424,
+                                              "title": "Digital Love",
+                                              "duration": 301,
+                                              "artist": { "name": "Daft Punk" },
+                                              "album": {
+                                                "title": "Discovery",
+                                                "cover_xl": "https://cdn-images.dzcdn.net/images/cover/dl-1000.jpg"
                                               }
-                                            ]
-                                          }
+                                            }
+                                          ]
                                         }
                                         """.trimIndent().toResponseBody(mediaType)
                                     )
                                     .build()
                             }
                         }
-                        else -> error("Unexpected path: $path")
+                        host == "api.deezer.com" && path == "/track/916424" -> {
+                            okhttp3.Response.Builder()
+                                .request(req)
+                                .protocol(okhttp3.Protocol.HTTP_1_1)
+                                .code(200)
+                                .message("OK")
+                                .body("""{"id":916424,"isrc":"GBDUW0000059"}""".toResponseBody(mediaType))
+                                .build()
+                        }
+                        host == "musicbrainz.org" && path == "/ws/2/recording/" -> {
+                            seenMusicBrainzUserAgents += req.header("User-Agent")
+                            okhttp3.Response.Builder()
+                                .request(req)
+                                .protocol(okhttp3.Protocol.HTTP_1_1)
+                                .code(200)
+                                .message("OK")
+                                .body(
+                                    """
+                                    {
+                                      "recordings": [
+                                        {
+                                          "id": "mb-rec-dl",
+                                          "title": "Digital Love",
+                                          "length": 301000,
+                                          "artist-credit": [{ "name": "Daft Punk", "artist": { "name": "Daft Punk" } }],
+                                          "isrcs": ["GBDUW0000059"],
+                                          "releases": [{ "id": "mb-rel-discovery", "title": "Discovery" }]
+                                        }
+                                      ]
+                                    }
+                                    """.trimIndent().toResponseBody(mediaType)
+                                )
+                                .build()
+                        }
+                        else -> error("Unexpected request: $host$path")
                     }
                 }
                 .build()
 
-            val api = com.vixy.metadata.spotify.OkHttpSpotifyApiService(
-                httpClient = mockClient,
-                clientIdProvider = { "client_id_test" },
-                clientSecretProvider = { "client_secret_test" }
-            )
-            val provider = com.vixy.metadata.spotify.SpotifyMetadataProvider(api)
-            val tracks = provider.searchTracks("Digital Love Daft Punk")
-            assertEquals(1, tracks.size)
-            assertEquals("sp_liveSp1", tracks[0].id)
-            assertEquals("GBDUW0000059", tracks[0].isrc)
-            assertEquals(2, tokenCalls)
-            assertEquals(2, searchCalls)
+            val api = com.vixy.metadata.open.DeezerMusicBrainzApiService(httpClient = mockClient)
+            val provider = com.vixy.metadata.open.OpenMetadataProvider(api)
 
-            // Placeholder credentials must fail fast with SpotifyCredentialsMissingException and debug diagnostics
-            val unconfiguredApi = com.vixy.metadata.spotify.OkHttpSpotifyApiService(
-                httpClient = mockClient,
-                clientIdProvider = { "SPOTIFY_CLIENT_ID_PLACEHOLDER" },
-                clientSecretProvider = { "" },
-                isDebugProvider = { true }
-            )
-            var missingMsg = ""
-            try {
-                unconfiguredApi.search("test")
-            } catch (e: com.vixy.metadata.spotify.SpotifyCredentialsMissingException) {
-                missingMsg = e.message.orEmpty()
-            }
-            assertTrue(missingMsg.contains("SPOTIFY_CLIENT_ID=PLACEHOLDER"))
-            assertTrue(missingMsg.contains("SPOTIFY_CLIENT_SECRET=vacío"))
+            // 1) Primary search hits Deezer without keys and resolves cover_xl + durationMs
+            val deezerTracks = provider.searchTracks("Digital Love Daft Punk")
+            assertEquals(1, deezerTracks.size)
+            assertEquals("dz_916424", deezerTracks[0].id)
+            assertEquals(301_000L, deezerTracks[0].durationMs)
+            assertEquals("https://cdn-images.dzcdn.net/images/cover/dl-1000.jpg", deezerTracks[0].artworkUrl)
 
-            // HTTP 400 on /api/token must fail with SpotifyApiAuthException preserving responseBody
-            val badCredClient = okhttp3.OkHttpClient.Builder()
-                .addInterceptor { chain ->
-                    okhttp3.Response.Builder()
-                        .request(chain.request())
-                        .protocol(okhttp3.Protocol.HTTP_1_1)
-                        .code(400)
-                        .message("Bad Request")
-                        .body(
-                            """{"error":"invalid_client"}"""
-                                .toResponseBody("application/json".toMediaType())
-                        )
-                        .build()
-                }
-                .build()
-            val badApi = com.vixy.metadata.spotify.OkHttpSpotifyApiService(
-                httpClient = badCredClient,
-                clientIdProvider = { "bad_id" },
-                clientSecretProvider = { "bad_secret" }
+            // 2) Enrich ISRC via Deezer /track/{id}
+            val enriched = provider.enrichTrackDetails(deezerTracks[0])
+            assertEquals("GBDUW0000059", enriched.isrc)
+
+            // 3) Deezer failure falls back cleanly to MusicBrainz + Cover Art Archive with valid User-Agent
+            failDeezerSearch = true
+            val mbTracks = provider.searchTracks("Digital Love Daft Punk")
+            assertEquals(1, mbTracks.size)
+            assertEquals("mb_mb-rec-dl", mbTracks[0].id)
+            assertEquals("GBDUW0000059", mbTracks[0].isrc)
+            assertEquals("https://coverartarchive.org/release/mb-rel-discovery/front-500", mbTracks[0].artworkUrl)
+            assertEquals(
+                listOf(com.vixy.metadata.open.DeezerMusicBrainzApiService.CLIENT_USER_AGENT),
+                seenMusicBrainzUserAgents
             )
-            var threwAuth = false
-            try {
-                badApi.search("test")
-            } catch (e: com.vixy.metadata.spotify.SpotifyApiAuthException) {
-                threwAuth = e.statusCode == 400 &&
-                    e.responseBody.orEmpty().contains("invalid_client")
-            }
-            assertTrue(threwAuth)
         }
 }

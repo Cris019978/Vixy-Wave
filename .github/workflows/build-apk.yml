@@ -64,47 +64,11 @@ jobs:
             echo "KEY_PASSWORD=vixyupload" >> "$GITHUB_ENV"
           fi
 
-      - name: Validate & prepare .env Spotify secrets
-        env:
-          SPOTIFY_CLIENT_ID: ${{ secrets.SPOTIFY_CLIENT_ID }}
-          SPOTIFY_CLIENT_SECRET: ${{ secrets.SPOTIFY_CLIENT_SECRET }}
-        run: |
-          CLEAN_ID="$(printf '%s' "$SPOTIFY_CLIENT_ID" | tr -d '[:space:]"'\''')"
-          CLEAN_SECRET="$(printf '%s' "$SPOTIFY_CLIENT_SECRET" | tr -d '[:space:]"'\''')"
-          if [ -z "$CLEAN_ID" ] || printf '%s' "$CLEAN_ID" | grep -iq "PLACEHOLDER"; then
-            echo "::error::SPOTIFY_CLIENT_ID está vacío o sigue siendo PLACEHOLDER en GitHub Secrets."
-            exit 1
-          fi
-          if [ -z "$CLEAN_SECRET" ] || printf '%s' "$CLEAN_SECRET" | grep -iq "PLACEHOLDER"; then
-            echo "::error::SPOTIFY_CLIENT_SECRET está vacío o sigue siendo PLACEHOLDER en GitHub Secrets."
-            exit 1
-          fi
-          printf 'SPOTIFY_CLIENT_ID=%s\nSPOTIFY_CLIENT_SECRET=%s\n' "$CLEAN_ID" "$CLEAN_SECRET" > .env
-
       - name: Run JVM unit tests
-        run: ./gradlew :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" --no-daemon --no-configuration-cache
+        run: ./gradlew :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" --no-daemon
 
       - name: Build Debug & Release APKs
-        run: ./gradlew :app:assembleDebug :app:assembleRelease --no-daemon --no-configuration-cache
-
-      - name: Verify Spotify credentials in generated BuildConfig
-        run: |
-          python3 - <<'PY'
-          import pathlib, re, sys
-          for variant in ("debug", "release"):
-              p = pathlib.Path(f"app/build/generated/source/buildConfig/{variant}/com/example/BuildConfig.java")
-              if not p.exists():
-                  print(f"::error::No se generó {p}", file=sys.stderr)
-                  sys.exit(1)
-              txt = p.read_text()
-              for key in ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET"):
-                  m = re.search(rf'public static final String {key} = "(.*)";', txt)
-                  val = m.group(1) if m else ""
-                  if not val or "PLACEHOLDER" in val.upper():
-                      print(f"::error::{key} está vacío o sigue siendo PLACEHOLDER en BuildConfig ({variant}).", file=sys.stderr)
-                      sys.exit(1)
-          print("BuildConfig Spotify credentials verified (debug & release).")
-          PY
+        run: ./gradlew :app:assembleDebug :app:assembleRelease --no-daemon
 
       - name: Package APK artifacts
         run: |

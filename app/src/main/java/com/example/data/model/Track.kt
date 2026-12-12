@@ -10,7 +10,7 @@ enum class AudioSourceType {
 
 enum class SearchSourceMode(val key: String, val label: String) {
     YOUTUBE("youtube", "YouTube"),
-    SPOTIFY("spotify", "Spotify")
+    OPEN_CATALOG("open_catalog", "Deezer")
 }
 
 /**
@@ -42,18 +42,24 @@ data class Track(
     fun isLazyResolvable(): Boolean =
         uri.startsWith("vixy-yt://") || uri.startsWith("vixy-track://")
 
-    fun isSpotifyOrigin(): Boolean =
+    fun isOpenCatalogOrigin(): Boolean =
         sourceType == AudioSourceType.REMOTE_FREE &&
-            (providerId == PROVIDER_SPOTIFY || id.startsWith("sp_") || uri.startsWith("vixy-track://"))
+            (providerId == PROVIDER_OPEN_METADATA ||
+                providerId == LEGACY_PROVIDER_SPOTIFY ||
+                id.startsWith("dz_") ||
+                id.startsWith("mb_") ||
+                id.startsWith("sp_") ||
+                uri.startsWith("vixy-track://"))
 
     fun isYoutubeOrigin(): Boolean =
-        sourceType == AudioSourceType.REMOTE_FREE && !isSpotifyOrigin()
+        sourceType == AudioSourceType.REMOTE_FREE && !isOpenCatalogOrigin()
 
     fun technicalSummary(): String {
         val origin = when {
             sourceType == AudioSourceType.LOCAL -> "LOCAL"
             isCachedOffline -> "CACHED OFFLINE"
-            isSpotifyOrigin() -> "SPOTIFY"
+            id.startsWith("mb_") -> "MUSICBRAINZ"
+            isOpenCatalogOrigin() -> "DEEZER"
             providerId == PROVIDER_YOUTUBE -> "YT OPEN"
             else -> "STREAM"
         }
@@ -78,7 +84,8 @@ data class Track(
         val origin = when {
             sourceType == AudioSourceType.LOCAL -> "LOCAL"
             isCachedOffline -> "CACHED"
-            isSpotifyOrigin() -> "SPOTIFY"
+            id.startsWith("mb_") -> "MUSICBRAINZ"
+            isOpenCatalogOrigin() -> "DEEZER"
             providerId == PROVIDER_YOUTUBE -> "YT OPEN"
             else -> "STREAM"
         }
@@ -98,7 +105,8 @@ data class Track(
     companion object {
         const val PROVIDER_LOCAL = "local_mediastore"
         const val PROVIDER_YOUTUBE = "youtube_opensource"
-        const val PROVIDER_SPOTIFY = "spotify_metadata"
+        const val PROVIDER_OPEN_METADATA = "open_metadata"
+        private const val LEGACY_PROVIDER_SPOTIFY = "spotify_metadata"
     }
 }
 
