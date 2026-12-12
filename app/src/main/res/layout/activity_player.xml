@@ -990,15 +990,32 @@
                             android:src="@drawable/ic_star_outline"
                             app:tint="@color/vixy_text_primary" />
 
-                        <ImageView
-                            android:id="@+id/ivCachedStatus"
-                            android:layout_width="34dp"
-                            android:layout_height="48dp"
-                            android:contentDescription="@string/cd_track_cached"
-                            android:padding="8dp"
-                            android:scaleType="centerInside"
-                            android:src="@drawable/ic_check"
-                            app:tint="#7AF2F4F3" />
+                        <FrameLayout
+                            android:layout_width="48dp"
+                            android:layout_height="48dp">
+
+                            <ImageButton
+                                android:id="@+id/ivCachedStatus"
+                                android:layout_width="48dp"
+                                android:layout_height="48dp"
+                                android:background="?attr/selectableItemBackgroundBorderless"
+                                android:contentDescription="@string/cd_download_track"
+                                android:paddingHorizontal="12dp"
+                                android:paddingTop="10dp"
+                                android:paddingBottom="14dp"
+                                android:scaleType="centerInside"
+                                android:src="@drawable/ic_download"
+                                app:tint="#7AF2F4F3" />
+
+                            <com.example.ui.views.ThinDownloadLineView
+                                android:id="@+id/thinStyle1DownloadProgress"
+                                android:layout_width="24dp"
+                                android:layout_height="2.5dp"
+                                android:layout_gravity="bottom|center_horizontal"
+                                android:layout_marginBottom="6dp"
+                                android:visibility="gone"
+                                tools:visibility="visible" />
+                        </FrameLayout>
                     </LinearLayout>
 
                     <ImageButton

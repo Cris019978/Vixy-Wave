@@ -110,7 +110,9 @@ class PlayerStyle3Controller(
     private var latestPalette: VeyraResolvedColors? = null
     private var latestLyricsState: LyricsLoadState = LyricsLoadState.Idle
     private var latestDownloadingIds: Set<String> = emptySet()
+    private var latestDownloadProgress: Map<String, Float> = emptyMap()
     private var latestTimerSeconds: Int? = null
+    private var activeOptionsSheetUpdater: (() -> Unit)? = null
     private var currentArtworkStyle: ArtworkDisplayStyle = ArtworkDisplayStyle.PHOTO_AMBIENT
     private var latestAmbientPalette: ArtworkAmbientPalette = ArtworkColorExtractor.DEFAULT_PALETTE
 
@@ -232,6 +234,9 @@ class PlayerStyle3Controller(
         binding.btnStyle3VisualExpand.setOnClickListener { setVisualMode(!isVisualMode) }
         binding.btnStyle3Devices.setOnClickListener { showAudioOutputDevicesSheet() }
 
+        binding.btnStyle3Download.setOnClickListener {
+            currentTrackRef?.let(onToggleDownloadTrack)
+        }
         binding.btnStyle3Share.setOnClickListener {
             currentTrackRef?.let(::shareTrack)
         }
@@ -636,11 +641,13 @@ class PlayerStyle3Controller(
         palette: VeyraResolvedColors,
         downloadingIds: Set<String>,
         sleepTimerSeconds: Int?,
-        deferHeavyWork: Boolean = false
+        deferHeavyWork: Boolean = false,
+        downloadProgress: Map<String, Float> = emptyMap()
     ) {
         latestState = state
         latestPalette = palette
         latestDownloadingIds = downloadingIds
+        latestDownloadProgress = downloadProgress
         latestTimerSeconds = sleepTimerSeconds
 
         val track = state.currentTrack
@@ -765,6 +772,7 @@ class PlayerStyle3Controller(
             binding.btnStyle3Favorite.imageTintList = ColorStateList.valueOf(
                 if (track.isFavorite) palette.accent else Color.WHITE
             )
+            renderInlineDownloadButton(track, palette.accent)
 
             val artKey = track.artworkUri ?: "__placeholder__"
             if (!deferHeavyWork && lastArtworkKey != artKey) {
@@ -805,6 +813,7 @@ class PlayerStyle3Controller(
             binding.btnStyle3Favorite.isEnabled = false
             binding.btnStyle3Favorite.setImageResource(R.drawable.ic_heart_outline)
             binding.btnStyle3Favorite.imageTintList = ColorStateList.valueOf(0x66FFFFFF)
+            renderInlineDownloadButton(null, palette.accent)
             if (!deferHeavyWork && lastArtworkKey != "__empty__") {
                 lastArtworkKey = "__empty__"
                 binding.ivStyle3Artwork75.setImageResource(R.drawable.artwork_vixy_placeholder_1796229770135)
@@ -847,6 +856,45 @@ class PlayerStyle3Controller(
 
         if (isLyricsOpen) {
             syncLiveLyricsWithPosition()
+        }
+        activeOptionsSheetUpdater?.invoke()
+    }
+
+    private fun renderInlineDownloadButton(track: Track?, accent: Int) {
+        if (track == null) {
+            binding.btnStyle3Download.isEnabled = false
+            binding.btnStyle3Download.setImageResource(R.drawable.ic_download)
+            binding.btnStyle3Download.imageTintList = ColorStateList.valueOf(0x66FFFFFF)
+            binding.thinStyle3DownloadProgress.visibility = View.GONE
+            return
+        }
+        binding.btnStyle3Download.isEnabled = true
+        val progress = latestDownloadProgress[track.id]
+        val isDownloading = track.id in latestDownloadingIds || progress != null
+        when {
+            track.sourceType == AudioSourceType.LOCAL -> {
+                binding.btnStyle3Download.setImageResource(R.drawable.ic_check)
+                binding.btnStyle3Download.imageTintList = ColorStateList.valueOf(0xB8FFFFFF.toInt())
+                binding.thinStyle3DownloadProgress.visibility = View.GONE
+            }
+            isDownloading -> {
+                val fraction = (progress ?: 0.02f).coerceIn(0.02f, 0.99f)
+                binding.btnStyle3Download.setImageResource(R.drawable.ic_download)
+                binding.btnStyle3Download.imageTintList = ColorStateList.valueOf(accent)
+                binding.thinStyle3DownloadProgress.visibility = View.VISIBLE
+                binding.thinStyle3DownloadProgress.setColors(trackColor = 0x44FFFFFF, fillColor = accent)
+                binding.thinStyle3DownloadProgress.setProgress(fraction)
+            }
+            track.isCachedOffline -> {
+                binding.btnStyle3Download.setImageResource(R.drawable.ic_check)
+                binding.btnStyle3Download.imageTintList = ColorStateList.valueOf(accent)
+                binding.thinStyle3DownloadProgress.visibility = View.GONE
+            }
+            else -> {
+                binding.btnStyle3Download.setImageResource(R.drawable.ic_download)
+                binding.btnStyle3Download.imageTintList = ColorStateList.valueOf(Color.WHITE)
+                binding.thinStyle3DownloadProgress.visibility = View.GONE
+            }
         }
     }
 
@@ -1103,27 +1151,47 @@ class PlayerStyle3Controller(
         })
 
         // Download state
-        val accent = latestPalette?.accent ?: 0xFFA32D44.toInt()
-        when {
-            track.sourceType == AudioSourceType.LOCAL -> {
-                sheet.tvStyle3OptDownload.text = context.getString(R.string.style2_menu_local_available)
-                sheet.ivStyle3OptDownload.setImageResource(R.drawable.ic_check)
-            }
-            track.id in latestDownloadingIds -> {
-                sheet.tvStyle3OptDownload.text = context.getString(R.string.style2_menu_downloading)
-                sheet.ivStyle3OptDownload.setImageResource(R.drawable.ic_download)
-                sheet.ivStyle3OptDownload.imageTintList = ColorStateList.valueOf(accent)
-            }
-            track.isCachedOffline -> {
-                sheet.tvStyle3OptDownload.text = context.getString(R.string.style2_menu_downloaded_remove)
-                sheet.ivStyle3OptDownload.setImageResource(R.drawable.ic_check)
-                sheet.ivStyle3OptDownload.imageTintList = ColorStateList.valueOf(accent)
-            }
-            else -> {
-                sheet.tvStyle3OptDownload.text = context.getString(R.string.style2_menu_download_track)
-                sheet.ivStyle3OptDownload.setImageResource(R.drawable.ic_download)
+        fun renderSheetDownloadRow() {
+            val activeTrack = currentTrackRef?.takeIf { it.id == track.id } ?: track
+            val accent = latestPalette?.accent ?: 0xFFA32D44.toInt()
+            val progress = latestDownloadProgress[activeTrack.id]
+            val isDownloading = activeTrack.id in latestDownloadingIds || progress != null
+            when {
+                activeTrack.sourceType == AudioSourceType.LOCAL -> {
+                    sheet.tvStyle3OptDownload.text = context.getString(R.string.style2_menu_local_available)
+                    sheet.ivStyle3OptDownload.setImageResource(R.drawable.ic_check)
+                    sheet.ivStyle3OptDownload.imageTintList = ColorStateList.valueOf(0xB8FFFFFF.toInt())
+                    sheet.thinStyle3OptDownloadProgress.visibility = View.GONE
+                }
+                isDownloading -> {
+                    val fraction = (progress ?: 0.02f).coerceIn(0.02f, 0.99f)
+                    val pct = (fraction * 100f).toInt().coerceIn(0, 99)
+                    sheet.tvStyle3OptDownload.text = context.getString(R.string.style5_menu_download_progress_fmt, pct)
+                    sheet.ivStyle3OptDownload.setImageResource(R.drawable.ic_download)
+                    sheet.ivStyle3OptDownload.imageTintList = ColorStateList.valueOf(accent)
+                    sheet.thinStyle3OptDownloadProgress.visibility = View.VISIBLE
+                    sheet.thinStyle3OptDownloadProgress.setColors(trackColor = 0x44FFFFFF, fillColor = accent)
+                    sheet.thinStyle3OptDownloadProgress.setProgress(fraction)
+                }
+                activeTrack.isCachedOffline -> {
+                    sheet.tvStyle3OptDownload.text = context.getString(R.string.style2_menu_downloaded_remove)
+                    sheet.ivStyle3OptDownload.setImageResource(R.drawable.ic_check)
+                    sheet.ivStyle3OptDownload.imageTintList = ColorStateList.valueOf(accent)
+                    sheet.thinStyle3OptDownloadProgress.visibility = View.GONE
+                }
+                else -> {
+                    sheet.tvStyle3OptDownload.text = context.getString(R.string.style2_menu_download_track)
+                    sheet.ivStyle3OptDownload.setImageResource(R.drawable.ic_download)
+                    sheet.ivStyle3OptDownload.imageTintList = ColorStateList.valueOf(Color.WHITE)
+                    sheet.thinStyle3OptDownloadProgress.visibility = View.GONE
+                }
             }
         }
+        renderSheetDownloadRow()
+        activeOptionsSheetUpdater = {
+            if (dialog.isShowing) renderSheetDownloadRow()
+        }
+        dialog.setOnDismissListener { activeOptionsSheetUpdater = null }
 
         val timerSec = latestTimerSeconds
         sheet.tvStyle3OptTimerSub.text = if (timerSec != null && timerSec > 0) {

@@ -220,6 +220,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val _downloadingTrackIds = MutableStateFlow<Set<String>>(emptySet())
     val downloadingTrackIds: StateFlow<Set<String>> = _downloadingTrackIds.asStateFlow()
 
+    private val _downloadingTracks = MutableStateFlow<Map<String, Track>>(emptyMap())
+    val downloadingTracks: StateFlow<Map<String, Track>> = _downloadingTracks.asStateFlow()
+
+    private val _downloadProgress = MutableStateFlow<Map<String, Float>>(emptyMap())
+    val downloadProgress: StateFlow<Map<String, Float>> = _downloadProgress.asStateFlow()
+
     private val _collectionDownloadProgress = MutableStateFlow<Pair<Int, Int>?>(null)
     val collectionDownloadProgress: StateFlow<Pair<Int, Int>?> = _collectionDownloadProgress.asStateFlow()
 
@@ -385,6 +391,26 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             audioPrefs.state.collect { sound ->
                 playbackController.setDspConfig(sound.toAudioDspConfig())
             }
+        }
+        viewModelScope.launch {
+            playbackController.state
+                .map { it.audioEffectsState }
+                .distinctUntilChanged()
+                .collect { fx ->
+                    if (!fx.hasValidSession) return@collect
+                    if (fx.normalizerRequested && !fx.normalizerApplied && !fx.normalizerSupported) {
+                        audioPrefs.setSmartNormalizationEnabled(false)
+                        _events.emit("Normalizador no compatible en este dispositivo")
+                    }
+                    if (fx.enhancerRequested && !fx.enhancerApplied && !fx.enhancerSupported) {
+                        audioPrefs.setDspPreset(com.vixy.audio.dsp.VixyDspPreset.NEUTRO)
+                        _events.emit("Enhancer no compatible en este dispositivo")
+                    }
+                    if (fx.bassBoostRequested && !fx.bassBoostApplied && !fx.bassBoostSupported) {
+                        audioPrefs.setBassBoostEnabled(false)
+                        _events.emit("Refuerzo de graves no compatible en este dispositivo")
+                    }
+                }
         }
     }
 
@@ -762,10 +788,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun playQueueTrackAt(index: Int) {
-        val queue = uiState.value.activeQueueTracks
-        val target = queue.getOrNull(index) ?: return
+        val snapshot = uiState.value
+        val target = snapshot.activeQueueTracks.getOrNull(index) ?: return
+        val timelineIndex = snapshot.playback.resolveTimelineIndex(index)
         if (!target.isLazyResolvable() || target.isCachedOffline) {
-            playbackController.jumpToQueueIndex(index)
+            playbackController.jumpToQueueIndex(timelineIndex)
             if (lastRecordedPlayTrackId == target.id) {
                 lastRecordedPlayTrackId = null
             }
@@ -777,7 +804,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val prepared = trackRepository.prepareTrackForPlayback(target)
                 prepared.onSuccess { readyTrack ->
-                    playbackController.jumpToQueueIndex(index, readyTrack)
+                    playbackController.jumpToQueueIndex(timelineIndex, readyTrack)
                     if (lastRecordedPlayTrackId == readyTrack.id) {
                         lastRecordedPlayTrackId = null
                     }
@@ -1611,9 +1638,20 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         viewModelScope.launch {
             _downloadingTrackIds.value = _downloadingTrackIds.value + track.id
+            _downloadingTracks.value = _downloadingTracks.value + (track.id to track)
+            _downloadProgress.value = _downloadProgress.value + (track.id to 0.02f)
             _events.tryEmit("Descargando en caché: ${track.title}")
-            val result = trackRepository.downloadTrackForOffline(track)
-            _downloadingTrackIds.value = _downloadingTrackIds.value - track.id
+            val lastEmitTimeMs = longArrayOf(0L)
+            val lastProgress = floatArrayOf(0f)
+            val result = try {
+                trackRepository.downloadTrackForOffline(track) { progress ->
+                    emitThrottledDownloadProgress(track.id, progress, lastEmitTimeMs, lastProgress)
+                }
+            } finally {
+                _downloadingTrackIds.value = _downloadingTrackIds.value - track.id
+                _downloadingTracks.value = _downloadingTracks.value - track.id
+                _downloadProgress.value = _downloadProgress.value - track.id
+            }
             result.onSuccess { cached ->
                 _collectionDetail.value = _collectionDetail.value?.let { detail ->
                     detail.copy(tracks = detail.tracks.map { if (it.id == cached.id) cached else it })
@@ -1632,9 +1670,30 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private fun emitThrottledDownloadProgress(
+        trackId: String,
+        rawProgress: Float,
+        lastEmitTimeMs: LongArray,
+        lastProgress: FloatArray
+    ) {
+        val clamped = rawProgress.coerceIn(0.02f, 1f)
+        val now = android.os.SystemClock.elapsedRealtime()
+        val delta = kotlin.math.abs(clamped - lastProgress[0])
+        if (clamped < 0.99f && delta < 0.015f && (now - lastEmitTimeMs[0]) < 60L) {
+            return
+        }
+        lastEmitTimeMs[0] = now
+        lastProgress[0] = clamped
+        _downloadProgress.value = _downloadProgress.value + (trackId to clamped)
+    }
+
     fun toggleDownloadOrRemoveTrack(track: Track) {
         if (track.sourceType == AudioSourceType.LOCAL) {
             _events.tryEmit("Archivo local disponible sin conexión")
+            return
+        }
+        if (track.id in _downloadingTrackIds.value) {
+            _events.tryEmit("Descargando ${track.title}…")
             return
         }
         if (track.isCachedOffline) {
@@ -1671,8 +1730,19 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             _events.tryEmit("Descargando $total pistas en caché…")
             for (track in pending) {
                 _downloadingTrackIds.value = _downloadingTrackIds.value + track.id
-                val res = trackRepository.downloadTrackForOffline(track)
-                _downloadingTrackIds.value = _downloadingTrackIds.value - track.id
+                _downloadingTracks.value = _downloadingTracks.value + (track.id to track)
+                _downloadProgress.value = _downloadProgress.value + (track.id to 0.02f)
+                val lastEmitTimeMs = longArrayOf(0L)
+                val lastProgress = floatArrayOf(0f)
+                val res = try {
+                    trackRepository.downloadTrackForOffline(track) { progress ->
+                        emitThrottledDownloadProgress(track.id, progress, lastEmitTimeMs, lastProgress)
+                    }
+                } finally {
+                    _downloadingTrackIds.value = _downloadingTrackIds.value - track.id
+                    _downloadingTracks.value = _downloadingTracks.value - track.id
+                    _downloadProgress.value = _downloadProgress.value - track.id
+                }
                 res.onSuccess { cached ->
                     completed++
                     _collectionDetail.value = _collectionDetail.value?.let { cur ->
@@ -1708,6 +1778,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         if (pool.isEmpty()) {
             _events.tryEmit("Añade o busca canciones primero para mezclar.")
             return
+        }
+        if (!playbackController.state.value.shuffleEnabled) {
+            playbackController.toggleShuffle()
         }
         val shuffled = pool.shuffled()
         val first = shuffled.first()

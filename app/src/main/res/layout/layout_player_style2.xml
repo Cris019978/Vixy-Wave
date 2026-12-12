@@ -249,6 +249,33 @@
                     android:textSize="15sp" />
             </LinearLayout>
 
+            <FrameLayout
+                android:layout_width="48dp"
+                android:layout_height="48dp">
+
+                <ImageButton
+                    android:id="@+id/btnStyle2Download"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/cd_download_track"
+                    android:paddingHorizontal="12dp"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="14dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_download"
+                    app:tint="@color/vixy_text_primary" />
+
+                <com.example.ui.views.ThinDownloadLineView
+                    android:id="@+id/thinStyle2DownloadProgress"
+                    android:layout_width="24dp"
+                    android:layout_height="2.5dp"
+                    android:layout_gravity="bottom|center_horizontal"
+                    android:layout_marginBottom="6dp"
+                    android:visibility="gone"
+                    tools:visibility="visible" />
+            </FrameLayout>
+
             <ImageButton
                 android:id="@+id/btnStyle2AddQueue"
                 android:layout_width="48dp"
@@ -1192,15 +1219,30 @@
                     android:src="@drawable/ic_download"
                     app:tint="@color/vixy_text_primary" />
 
-                <TextView
-                    android:id="@+id/tvStyle2MenuDownloadLabel"
-                    android:layout_width="wrap_content"
+                <LinearLayout
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="14dp"
-                    android:fontFamily="@font/space_grotesk"
-                    android:text="@string/style2_menu_download_track"
-                    android:textColor="@color/vixy_text_primary"
-                    android:textSize="14sp" />
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/tvStyle2MenuDownloadLabel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:fontFamily="@font/space_grotesk"
+                        android:text="@string/style2_menu_download_track"
+                        android:textColor="@color/vixy_text_primary"
+                        android:textSize="14sp" />
+
+                    <com.example.ui.views.ThinDownloadLineView
+                        android:id="@+id/thinStyle2MenuDownloadProgress"
+                        android:layout_width="match_parent"
+                        android:layout_height="2.5dp"
+                        android:layout_marginTop="4dp"
+                        android:visibility="gone"
+                        tools:visibility="visible" />
+                </LinearLayout>
             </LinearLayout>
         </LinearLayout>
     </FrameLayout>

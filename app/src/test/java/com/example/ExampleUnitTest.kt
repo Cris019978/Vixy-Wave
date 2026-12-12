@@ -2803,4 +2803,271 @@ class ExampleUnitTest {
                 seenMusicBrainzUserAgents
             )
         }
+
+    @Test
+    fun `full list shuffle preserves all 120 tracks and resolves display indices accurately`() {
+        val totalTracks = 120
+        // Simulate a complete 120-item cyclic shuffle order (well beyond the old 60-track cap)
+        val shuffleOrder = (0 until totalTracks).shuffled(java.util.Random(42L))
+        val posByTimeline = IntArray(totalTracks)
+        shuffleOrder.forEachIndexed { pos, timelineIdx -> posByTimeline[timelineIdx] = pos }
+
+        val currentTimelineIdx = shuffleOrder[17]
+        val ordered = com.example.playback.PlaybackController.computeOrderedTimelineIndices(
+            itemCount = totalTracks,
+            currentIndex = currentTimelineIdx,
+            shuffleEnabled = true,
+            nextProvider = { idx ->
+                val pos = posByTimeline[idx]
+                if (pos + 1 < totalTracks) shuffleOrder[pos + 1] else -1
+            },
+            prevProvider = { idx ->
+                val pos = posByTimeline[idx]
+                if (pos - 1 >= 0) shuffleOrder[pos - 1] else -1
+            }
+        )
+
+        assertEquals(totalTracks, ordered.size)
+        assertEquals(shuffleOrder, ordered)
+
+        val shuffledSnapshot = com.example.playback.PlaybackStateSnapshot(
+            shuffleEnabled = true,
+            queueTimelineIndices = ordered
+        )
+        assertEquals(shuffleOrder[0], shuffledSnapshot.resolveTimelineIndex(0))
+        assertEquals(shuffleOrder[99], shuffledSnapshot.resolveTimelineIndex(99))
+        assertEquals(shuffleOrder[119], shuffledSnapshot.resolveTimelineIndex(119))
+
+        val linear = com.example.playback.PlaybackController.computeOrderedTimelineIndices(
+            itemCount = totalTracks,
+            currentIndex = currentTimelineIdx,
+            shuffleEnabled = false,
+            nextProvider = { -1 },
+            prevProvider = { -1 }
+        )
+        assertEquals((0 until totalTracks).toList(), linear)
+    }
+
+    @Test
+    fun `library downloads category includes active downloading tracks and excludes local tracks`() {
+        val localTrack = com.example.data.model.Track(
+            id = "loc_1",
+            title = "Local Song",
+            artist = "Local Artist",
+            album = "Local Album",
+            durationMs = 180_000L,
+            uri = "content://media/external/audio/media/1",
+            sourceType = com.example.data.model.AudioSourceType.LOCAL,
+            isCachedOffline = true
+        )
+        val cachedRemote = com.example.data.model.Track(
+            id = "rem_cached",
+            title = "Cached Remote",
+            artist = "Remote Artist",
+            album = "Remote Album",
+            durationMs = 200_000L,
+            uri = "vixy-yt://watch?v=cached1",
+            sourceType = com.example.data.model.AudioSourceType.REMOTE_FREE,
+            isCachedOffline = true
+        )
+        val activeRemote = com.example.data.model.Track(
+            id = "rem_downloading",
+            title = "Active Download",
+            artist = "Stream Artist",
+            album = "Stream Album",
+            durationMs = 210_000L,
+            uri = "vixy-yt://watch?v=active1",
+            artworkUri = null,
+            sourceType = com.example.data.model.AudioSourceType.REMOTE_FREE,
+            isCachedOffline = false
+        )
+        // Duplicate active entry for already-cached track should be deduplicated
+        val duplicateActiveCached = cachedRemote.copy(isCachedOffline = false)
+
+        val downloads = com.example.ui.player.LibraryCatalog.tracksForCategory(
+            category = com.example.ui.player.LibraryCategoryId.DOWNLOADS,
+            allTracks = listOf(localTrack, cachedRemote),
+            activeDownloadingTracks = listOf(activeRemote, duplicateActiveCached, localTrack)
+        )
+
+        assertEquals(listOf("rem_downloading", "rem_cached"), downloads.map { it.id })
+
+        val summaries = com.example.ui.player.LibraryCatalog.buildCategorySummaries(
+            allTracks = listOf(localTrack, cachedRemote),
+            userPlaylists = emptyList(),
+            activeDownloadingTracks = listOf(activeRemote)
+        )
+        val downloadsSummary = summaries.first {
+            it.id == com.example.ui.player.LibraryCategoryId.DOWNLOADS
+        }
+        assertEquals(2, downloadsSummary.count)
+    }
+
+    @Test
+    fun `dsp enhancer presets and normalizer bind independently to audioSessionId and isolate effect failures`() {
+        // 1. VixyDspConfig keeps NormalizerStageSpec.enabled strictly decoupled from Enhancer preset
+        val enhancerOnlyChain = com.vixy.audio.dsp.AudioDspConfig(
+            preset = com.vixy.audio.dsp.VixyDspPreset.CLARIDAD,
+            normalizerEnabled = false,
+            enhancerEnabled = true,
+            bassBoostEnabled = false
+        ).resolveChain()
+        assertFalse(enhancerOnlyChain.normalizer.enabled)
+        assertTrue(enhancerOnlyChain.enhancer.enabled)
+
+        val bothChain = com.vixy.audio.dsp.AudioDspConfig(
+            preset = com.vixy.audio.dsp.VixyDspPreset.ACTITUD,
+            normalizerEnabled = true,
+            enhancerEnabled = true,
+            bassBoostEnabled = true
+        ).resolveChain()
+        assertTrue(bothChain.normalizer.enabled)
+        assertTrue(bothChain.enhancer.enabled)
+
+        // 2. Fake backend tracking DynamicsProcessing, LoudnessEnhancer, Equalizer fallback, and BassBoost
+        class FakeDp(val sessionId: Int) : com.example.playback.DynamicsNormalizationHandle {
+            var active = false
+            var released = false
+            var lastChain: com.vixy.audio.dsp.VixyResolvedDspChain? = null
+            override fun setEnabled(enabled: Boolean) { this.active = enabled }
+            override fun updateChain(chain: com.vixy.audio.dsp.VixyResolvedDspChain) { this.lastChain = chain }
+            override fun release() { released = true }
+        }
+        class FakeEq(val sessionId: Int, var failApply: Boolean = false) : com.example.playback.FallbackEqualizerHandle {
+            var active = false
+            var released = false
+            var lastGains: FloatArray? = null
+            override fun applyPresetCurve(bandCutoffsHz: FloatArray, bandGainsDb: FloatArray) {
+                if (failApply) throw IllegalStateException("Equalizer HAL failure")
+                lastGains = bandGainsDb.copyOf()
+            }
+            override fun setEnabled(enabled: Boolean) {
+                if (failApply && enabled) throw IllegalStateException("Equalizer HAL failure")
+                this.active = enabled
+            }
+            override fun release() { released = true }
+        }
+        class FakeLoudness(val sessionId: Int) : com.example.playback.FallbackLoudnessHandle {
+            var gain = 0
+            var active = false
+            var released = false
+            override fun setTargetGain(gainMb: Int) { gain = gainMb }
+            override fun setEnabled(enabled: Boolean) { this.active = enabled }
+            override fun release() { released = true }
+        }
+        class FakeBassFx(val sessionId: Int, var failEnable: Boolean = false) : com.example.playback.BassBoostHandle {
+            override val strengthSupported = true
+            var currentStrength: Short = 0
+            var active = false
+            var released = false
+            override fun setStrength(strength: Short) { this.currentStrength = strength }
+            override fun setEnabled(enabled: Boolean) {
+                if (failEnable && enabled) throw RuntimeException("BassBoost unsupported")
+                this.active = enabled
+            }
+            override fun release() { released = true }
+        }
+
+        var dpSupported = true
+        var eqSupported = true
+        var bassSupported = true
+        var failEq = false
+        var failBass = false
+        val dps = mutableListOf<FakeDp>()
+        val eqs = mutableListOf<FakeEq>()
+        val louds = mutableListOf<FakeLoudness>()
+        val basses = mutableListOf<FakeBassFx>()
+
+        val manager = com.example.playback.VixyAudioEffectsManager(
+            backend = object : com.example.playback.VixyAudioEffectBackend {
+                override fun isDynamicsProcessingSupported() = dpSupported
+                override fun isLoudnessEnhancerSupported() = true
+                override fun isEqualizerSupported() = eqSupported
+                override fun isBassBoostSupported() = bassSupported
+                override fun createDynamicsNormalization(audioSessionId: Int) =
+                    if (dpSupported) FakeDp(audioSessionId).also { dps += it } else null
+                override fun createFallbackLoudness(audioSessionId: Int) =
+                    FakeLoudness(audioSessionId).also { louds += it }
+                override fun createFallbackEqualizer(audioSessionId: Int) =
+                    if (eqSupported) FakeEq(audioSessionId, failEq).also { eqs += it } else null
+                override fun createBassBoost(audioSessionId: Int) =
+                    if (bassSupported) FakeBassFx(audioSessionId, failBass).also { basses += it } else null
+            }
+        )
+
+        // Attach session 55 and active playback with only Enhancer CLARIDAD (Normalizer OFF, Bass OFF)
+        manager.onPlaybackStateChanged(androidx.media3.common.Player.STATE_READY, 55)
+        manager.setDspConfig(
+            com.vixy.audio.dsp.AudioDspConfig(
+                preset = com.vixy.audio.dsp.VixyDspPreset.CLARIDAD,
+                normalizerEnabled = false,
+                enhancerEnabled = true,
+                bassBoostEnabled = false
+            )
+        )
+        var applied = manager.appliedState
+        assertEquals(55, applied.audioSessionId)
+        assertTrue(applied.hasValidSession)
+        assertFalse(applied.normalizerApplied)
+        assertTrue(applied.enhancerApplied)
+        assertEquals(com.vixy.audio.dsp.VixyDspPreset.CLARIDAD, applied.enhancerPresetApplied)
+        assertEquals(com.example.playback.EnhancerEngineMode.DYNAMICS_PROCESSING_POST_EQ, applied.enhancerMode)
+        assertFalse(applied.bassBoostApplied)
+        assertFalse(dps.last().lastChain!!.normalizer.enabled)
+        assertTrue(dps.last().lastChain!!.enhancer.enabled)
+
+        // Turn ON Normalizer + BassBoost independently while keeping CLARIDAD -> all 3 active together
+        manager.setDspConfig(
+            com.vixy.audio.dsp.AudioDspConfig(
+                preset = com.vixy.audio.dsp.VixyDspPreset.CLARIDAD,
+                normalizerEnabled = true,
+                enhancerEnabled = true,
+                bassBoostEnabled = true
+            )
+        )
+        applied = manager.appliedState
+        assertTrue(applied.normalizerApplied)
+        assertTrue(applied.enhancerApplied)
+        assertTrue(applied.bassBoostApplied)
+        assertEquals(com.example.playback.NormalizationEngineMode.DYNAMICS_PROCESSING, applied.normalizationMode)
+
+        // Switch track with recreated audioSessionId 77 -> re-attaches all active effects cleanly on 77
+        manager.onAudioSessionIdChanged(77)
+        assertTrue(dps[0].released)
+        assertTrue(basses[0].released)
+        applied = manager.appliedState
+        assertEquals(77, applied.audioSessionId)
+        assertTrue(applied.normalizerApplied)
+        assertTrue(applied.enhancerApplied)
+        assertTrue(applied.bassBoostApplied)
+
+        // Fallback mode (no DynamicsProcessing) + BassBoost exception -> ONLY BassBoost reports unsupported,
+        // while LoudnessEnhancer Normalizer and Equalizer Enhancer stay active without stepping on each other
+        dpSupported = false
+        failBass = true
+        manager.onAudioSessionIdChanged(88)
+        applied = manager.appliedState
+        assertEquals(88, applied.audioSessionId)
+        assertTrue(applied.normalizerApplied)
+        assertEquals(com.example.playback.NormalizationEngineMode.LOUDNESS_ENHANCER_FALLBACK, applied.normalizationMode)
+        assertTrue(applied.enhancerApplied)
+        assertEquals(com.example.playback.EnhancerEngineMode.EQUALIZER_FALLBACK, applied.enhancerMode)
+        assertFalse(applied.bassBoostApplied)
+        assertFalse(applied.bassBoostSupported)
+        assertTrue(louds.last().active)
+        assertTrue(eqs.last().active)
+
+        // Equalizer failure also isolates itself without turning off Normalizer
+        failBass = false
+        failEq = true
+        manager.onAudioSessionIdChanged(99)
+        applied = manager.appliedState
+        assertTrue(applied.normalizerApplied)
+        assertTrue(applied.normalizerSupported)
+        assertFalse(applied.enhancerApplied)
+        assertFalse(applied.enhancerSupported)
+        assertEquals(com.vixy.audio.dsp.VixyDspPreset.NEUTRO, applied.enhancerPresetApplied)
+        assertTrue(applied.bassBoostApplied)
+        assertTrue(applied.bassBoostSupported)
+    }
 }

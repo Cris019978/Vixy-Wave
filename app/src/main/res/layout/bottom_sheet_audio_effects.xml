@@ -258,6 +258,40 @@
                 android:layout_height="wrap_content"
                 android:minHeight="48dp" />
         </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:fontFamily="@font/space_grotesk"
+                android:text="@string/sound_bass_title"
+                android:textColor="@color/vixy_text_primary"
+                android:textSize="13.5sp"
+                android:textStyle="bold" />
+
+            <com.google.android.material.materialswitch.MaterialSwitch
+                android:id="@+id/switchSheetBassBoost"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tvDspSessionStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:fontFamily="@font/jetbrains_mono"
+            android:textColor="@color/vixy_text_secondary"
+            android:textSize="11.5sp"
+            tools:text="Sesión #42 · Realce: Claridad · Norm: Activo · Graves: Off" />
     </LinearLayout>
 
     <View

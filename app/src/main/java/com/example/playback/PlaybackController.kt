@@ -39,8 +39,13 @@ data class PlaybackStateSnapshot(
     val playbackSpeed: Float = 1.0f,
     val eqPresetIndex: Int = 0,
     val queueTracks: List<Track> = emptyList(),
+    val queueTimelineIndices: List<Int> = emptyList(),
+    val audioEffectsState: AudioEffectsAppliedState = AudioEffectsAppliedState(),
     val errorMessage: String? = null
-)
+) {
+    fun resolveTimelineIndex(displayIndex: Int): Int =
+        queueTimelineIndices.getOrNull(displayIndex) ?: displayIndex
+}
 
 /**
  * UI-lifecycle-aware bridge between ViewModel/Activity and VixyPlaybackService.
@@ -63,7 +68,9 @@ class PlaybackController(
         override fun onEvents(player: Player, events: Player.Events) {
             val queueChanged = events.containsAny(
                 Player.EVENT_TIMELINE_CHANGED,
-                Player.EVENT_MEDIA_ITEM_TRANSITION
+                Player.EVENT_MEDIA_ITEM_TRANSITION,
+                Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
+                Player.EVENT_REPEAT_MODE_CHANGED
             )
             syncFromPlayer(player, refreshQueue = queueChanged)
         }
@@ -114,13 +121,22 @@ class PlaybackController(
         }
     }
 
+    private val controllerListener = object : MediaController.Listener {
+        override fun onExtrasChanged(controller: MediaController, extras: Bundle) {
+            val applied = AudioEffectsAppliedState.fromBundle(extras) ?: return
+            _state.update { it.copy(audioEffectsState = applied) }
+        }
+    }
+
     fun connect() {
         if (controllerFuture != null) return
         val token = SessionToken(
             context,
             ComponentName(context, VixyPlaybackService::class.java)
         )
-        val future = MediaController.Builder(context, token).buildAsync()
+        val future = MediaController.Builder(context, token)
+            .setListener(controllerListener)
+            .buildAsync()
         controllerFuture = future
 
         scope.launch(Dispatchers.Main.immediate) {
@@ -129,6 +145,9 @@ class PlaybackController(
                     controller = mediaController
                     mediaController.addListener(playerListener)
                     syncFromPlayer(mediaController)
+                    AudioEffectsAppliedState.fromBundle(mediaController.sessionExtras)?.let { initialFx ->
+                        _state.update { it.copy(audioEffectsState = initialFx) }
+                    }
                     pendingDspConfig?.let { config ->
                         sendDspConfigCommand(mediaController, config)
                     }
@@ -150,17 +169,68 @@ class PlaybackController(
         controller = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
         controllerFuture = null
+        _state.update { it.copy(audioEffectsState = AudioEffectsAppliedState()) }
     }
 
     fun setQueueAndPlay(tracks: List<Track>, startIndex: Int, startPositionMs: Long = 0L, autoPlay: Boolean = true) {
         val mediaController = controller ?: return
         if (tracks.isEmpty()) return
-        val window = PlaybackQueueManager.buildQueueWindow(tracks, startIndex)
-        val items = PlaybackQueueManager.toMediaItems(window.windowTracks)
-        mediaController.setMediaItems(items, window.targetIndexInWindow, startPositionMs.coerceAtLeast(0L))
+        setFullMediaItemsChunked(
+            mediaController = mediaController,
+            tracks = tracks,
+            startIndex = startIndex.coerceIn(0, tracks.lastIndex),
+            startPositionMs = startPositionMs.coerceAtLeast(0L),
+            autoPlay = autoPlay
+        )
+        if (mediaController.shuffleModeEnabled && tracks.size > 1) {
+            mediaController.sendCustomCommand(
+                SessionCommand(VixyPlaybackService.CMD_RESHUFFLE_KEEP_CURRENT, Bundle.EMPTY),
+                Bundle.EMPTY
+            )
+        }
+        syncFromPlayer(mediaController, refreshQueue = true)
+    }
+
+    private fun setFullMediaItemsChunked(
+        mediaController: MediaController,
+        tracks: List<Track>,
+        startIndex: Int,
+        startPositionMs: Long,
+        autoPlay: Boolean
+    ) {
+        if (tracks.size <= MAX_BINDER_BATCH_SIZE) {
+            val items = PlaybackQueueManager.toMediaItems(tracks)
+            mediaController.setMediaItems(items, startIndex, startPositionMs)
+            mediaController.prepare()
+            mediaController.playWhenReady = autoPlay
+            return
+        }
+        val initialWindow = PlaybackQueueManager.buildQueueWindow(
+            tracks = tracks,
+            targetIndex = startIndex,
+            maxItems = MAX_BINDER_BATCH_SIZE
+        )
+        val initialItems = PlaybackQueueManager.toMediaItems(initialWindow.windowTracks)
+        mediaController.setMediaItems(initialItems, initialWindow.targetIndexInWindow, startPositionMs)
         mediaController.prepare()
         mediaController.playWhenReady = autoPlay
-        syncFromPlayer(mediaController, refreshQueue = true)
+
+        val headEnd = initialWindow.windowStartIndex
+        var insertedHead = 0
+        if (headEnd > 0) {
+            val headTracks = tracks.subList(0, headEnd)
+            for (chunk in headTracks.chunked(MAX_BINDER_BATCH_SIZE)) {
+                mediaController.addMediaItems(insertedHead, PlaybackQueueManager.toMediaItems(chunk))
+                insertedHead += chunk.size
+            }
+        }
+        val tailStart = headEnd + initialWindow.windowTracks.size
+        if (tailStart < tracks.size) {
+            val tailTracks = tracks.subList(tailStart, tracks.size)
+            for (chunk in tailTracks.chunked(MAX_BINDER_BATCH_SIZE)) {
+                mediaController.addMediaItems(PlaybackQueueManager.toMediaItems(chunk))
+            }
+        }
     }
 
     /**
@@ -230,10 +300,13 @@ class PlaybackController(
         }
         if (currentQueue.isEmpty()) return
 
-        val items = PlaybackQueueManager.toMediaItems(currentQueue)
-        mediaController.setMediaItems(items, currentIdx, exactPositionMs)
-        mediaController.prepare()
-        mediaController.playWhenReady = wasPlaying
+        setFullMediaItemsChunked(
+            mediaController = mediaController,
+            tracks = currentQueue,
+            startIndex = currentIdx.coerceIn(0, currentQueue.lastIndex),
+            startPositionMs = exactPositionMs,
+            autoPlay = wasPlaying
+        )
         syncFromPlayer(mediaController, refreshQueue = true)
     }
 
@@ -247,15 +320,14 @@ class PlaybackController(
         val existingIds = (0 until mediaController.mediaItemCount)
             .map { mediaController.getMediaItemAt(it).mediaId }
             .toHashSet()
-        val roomRemaining = (PlaybackQueueManager.MAX_PLAYER_QUEUE_WINDOW - existingIds.size).coerceAtLeast(0)
-        if (roomRemaining == 0) return
         val toAdd = tracks.asSequence()
             .filter { existingIds.add(it.id) }
-            .take(roomRemaining)
             .map { PlaybackQueueManager.toMediaItem(it) }
             .toList()
         if (toAdd.isNotEmpty()) {
-            mediaController.addMediaItems(toAdd)
+            for (chunk in toAdd.chunked(MAX_BINDER_BATCH_SIZE)) {
+                mediaController.addMediaItems(chunk)
+            }
             if (mediaController.playbackState == Player.STATE_IDLE) {
                 mediaController.prepare()
             }
@@ -291,21 +363,33 @@ class PlaybackController(
         _state.update { it.copy(positionMs = target) }
     }
 
-    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+    fun moveQueueItem(fromDisplayIndex: Int, toDisplayIndex: Int) {
         val mediaController = controller ?: return
         val count = mediaController.mediaItemCount
-        if (fromIndex !in 0 until count || toIndex !in 0 until count || fromIndex == toIndex) return
-        mediaController.moveMediaItem(fromIndex, toIndex)
-        syncFromPlayer(mediaController)
+        if (fromDisplayIndex !in 0 until count || toDisplayIndex !in 0 until count || fromDisplayIndex == toDisplayIndex) return
+        if (mediaController.shuffleModeEnabled) {
+            val args = Bundle().apply {
+                putInt(VixyPlaybackService.ARG_FROM_ORDER_POS, fromDisplayIndex)
+                putInt(VixyPlaybackService.ARG_TO_ORDER_POS, toDisplayIndex)
+            }
+            mediaController.sendCustomCommand(
+                SessionCommand(VixyPlaybackService.CMD_MOVE_SHUFFLE_ITEM, Bundle.EMPTY),
+                args
+            )
+        } else {
+            mediaController.moveMediaItem(fromDisplayIndex, toDisplayIndex)
+            syncFromPlayer(mediaController, refreshQueue = true)
+        }
     }
 
-    fun removeQueueItemAt(index: Int) {
+    fun removeQueueItemAt(displayIndex: Int) {
         val mediaController = controller ?: return
         val count = mediaController.mediaItemCount
-        if (index !in 0 until count) return
-        if (index == mediaController.currentMediaItemIndex && count == 1) return
-        mediaController.removeMediaItem(index)
-        syncFromPlayer(mediaController)
+        val timelineIdx = _state.value.resolveTimelineIndex(displayIndex)
+        if (timelineIdx !in 0 until count) return
+        if (timelineIdx == mediaController.currentMediaItemIndex && count == 1) return
+        mediaController.removeMediaItem(timelineIdx)
+        syncFromPlayer(mediaController, refreshQueue = true)
     }
 
     fun clearUpcomingQueue() {
@@ -344,7 +428,47 @@ class PlaybackController(
     }
 
     companion object {
+        const val MAX_BINDER_BATCH_SIZE = 80
+
         internal fun shouldAllowRewindOrPrevious(isPlaying: Boolean): Boolean = !isPlaying
+
+        internal fun computeOrderedTimelineIndices(
+            itemCount: Int,
+            currentIndex: Int,
+            shuffleEnabled: Boolean,
+            nextProvider: (Int) -> Int,
+            prevProvider: (Int) -> Int
+        ): List<Int> {
+            if (itemCount <= 0) return emptyList()
+            if (!shuffleEnabled || currentIndex !in 0 until itemCount) {
+                return (0 until itemCount).toList()
+            }
+            val visited = HashSet<Int>(itemCount)
+            val prevChain = ArrayList<Int>()
+            var cursor = prevProvider(currentIndex)
+            while (cursor in 0 until itemCount && cursor != currentIndex && visited.add(cursor)) {
+                prevChain.add(cursor)
+                cursor = prevProvider(cursor)
+            }
+            prevChain.reverse()
+
+            val ordered = ArrayList<Int>(itemCount)
+            ordered.addAll(prevChain)
+            if (visited.add(currentIndex)) {
+                ordered.add(currentIndex)
+            }
+            cursor = nextProvider(currentIndex)
+            while (cursor in 0 until itemCount && visited.add(cursor)) {
+                ordered.add(cursor)
+                cursor = nextProvider(cursor)
+            }
+            for (i in 0 until itemCount) {
+                if (visited.add(i)) {
+                    ordered.add(i)
+                }
+            }
+            return ordered
+        }
     }
 
     fun toggleShuffle() {
@@ -408,10 +532,19 @@ class PlaybackController(
             putString(VixyPlaybackService.ARG_DSP_PRESET_KEY, config.preset.key)
             putBoolean(VixyPlaybackService.ARG_DSP_ENHANCER_ENABLED, config.enhancerEnabled)
         }
-        mediaController.sendCustomCommand(
+        val future = mediaController.sendCustomCommand(
             SessionCommand(VixyPlaybackService.CMD_SET_AUDIO_EFFECTS, Bundle.EMPTY),
             args
         )
+        scope.launch(Dispatchers.Main.immediate) {
+            runCatching { future.await() }
+                .getOrNull()
+                ?.let { result ->
+                    AudioEffectsAppliedState.fromBundle(result.extras)?.let { applied ->
+                        _state.update { it.copy(audioEffectsState = applied) }
+                    }
+                }
+        }
     }
 
     fun currentQueueCount(): Int = controller?.mediaItemCount ?: 0
@@ -423,12 +556,42 @@ class PlaybackController(
         val duration = player.duration.takeIf { it > 0L } ?: 0L
         val position = player.currentPosition.coerceAtLeast(0L)
         val buffered = player.bufferedPosition.coerceAtLeast(0L)
-        val liveQueue = if (refreshQueue || _state.value.queueTracks.size != player.mediaItemCount) {
-            (0 until player.mediaItemCount).mapNotNull { idx ->
+        val count = player.mediaItemCount
+        val rawCurrentIdx = player.currentMediaItemIndex
+        val shuffleEnabled = player.shuffleModeEnabled
+        val needsQueueRefresh = refreshQueue ||
+            _state.value.queueTracks.size != count ||
+            _state.value.queueTimelineIndices.size != count
+
+        val orderedIndices = if (needsQueueRefresh) {
+            val timeline = player.currentTimeline
+            if (shuffleEnabled && !timeline.isEmpty && timeline.windowCount == count && rawCurrentIdx in 0 until count) {
+                computeOrderedTimelineIndices(
+                    itemCount = count,
+                    currentIndex = rawCurrentIdx,
+                    shuffleEnabled = true,
+                    nextProvider = { idx -> timeline.getNextWindowIndex(idx, Player.REPEAT_MODE_OFF, true) },
+                    prevProvider = { idx -> timeline.getPreviousWindowIndex(idx, Player.REPEAT_MODE_OFF, true) }
+                )
+            } else {
+                (0 until count).toList()
+            }
+        } else {
+            _state.value.queueTimelineIndices
+        }
+
+        val liveQueue = if (needsQueueRefresh) {
+            orderedIndices.mapNotNull { idx ->
                 PlaybackQueueManager.toTrack(player.getMediaItemAt(idx))
             }
         } else {
             _state.value.queueTracks
+        }
+
+        val displayCurrentIndex = if (rawCurrentIdx in 0 until count) {
+            orderedIndices.indexOf(rawCurrentIdx).let { if (it >= 0) it else rawCurrentIdx }
+        } else {
+            rawCurrentIdx
         }
 
         _state.update {
@@ -438,14 +601,15 @@ class PlaybackController(
                 isReady = ready,
                 isBuffering = buffering,
                 currentMediaId = player.currentMediaItem?.mediaId,
-                currentIndex = player.currentMediaItemIndex,
+                currentIndex = displayCurrentIndex,
                 positionMs = position,
                 durationMs = duration,
                 bufferedPositionMs = buffered,
-                shuffleEnabled = player.shuffleModeEnabled,
+                shuffleEnabled = shuffleEnabled,
                 repeatMode = player.repeatMode,
                 playbackSpeed = player.playbackParameters.speed,
                 queueTracks = liveQueue,
+                queueTimelineIndices = orderedIndices,
                 errorMessage = null
             )
         }

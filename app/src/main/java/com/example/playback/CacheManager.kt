@@ -160,7 +160,7 @@ object CacheManager {
         val writeDataSource = CacheDataSource.Factory()
             .setCache(cache)
             .setUpstreamDataSourceFactory(upstreamFactory)
-            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            .setFlags(0)
             .createDataSource()
 
         val dataSpec = DataSpec.Builder()
@@ -168,18 +168,27 @@ object CacheManager {
             .setKey(cacheKey)
             .build()
 
+        onProgress?.invoke(0.02f)
+
         try {
             val writer = CacheWriter(
                 writeDataSource,
                 dataSpec,
                 null
             ) { requestLength, bytesCached, _ ->
-                if (requestLength > 0L) {
-                    val progress = (bytesCached.toFloat() / requestLength.toFloat()).coerceIn(0f, 1f)
-                    onProgress?.invoke(progress)
+                val progress = if (requestLength > 0L) {
+                    (bytesCached.toFloat() / requestLength.toFloat()).coerceIn(0.02f, 0.99f)
+                } else {
+                    (1f - 1f / (1f + bytesCached.toFloat() / 2_200_000f)).coerceIn(0.02f, 0.95f)
                 }
+                onProgress?.invoke(progress)
             }
             writer.cache()
+            if (!isKeyFullyCached(cache, cacheKey)) {
+                cachedKeyIndex.remove(cacheKey)
+                runCatching { cache.removeResource(cacheKey) }
+                throw IOException("No se pudo verificar el audio completo en caché.")
+            }
             cachedKeyIndex.add(cacheKey)
             onProgress?.invoke(1f)
         } catch (t: Throwable) {

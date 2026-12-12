@@ -915,9 +915,15 @@ class TrackRepository(
         onProgress: (Float) -> Unit = {}
     ): Result<Track> = withContext(Dispatchers.IO) {
         if (track.sourceType == AudioSourceType.LOCAL) {
+            onProgress(1f)
             return@withContext Result.success(track.copy(isCachedOffline = true))
         }
         try {
+            onProgress(0.02f)
+            val preExisting = trackDao.getTrackById(track.id)
+            if (preExisting == null) {
+                trackDao.upsertTracks(listOf(TrackEntity.fromDomain(track)))
+            }
             val preparedTrack = if (track.isLazyResolvable() && !isTrackCached(track.id, track.uri)) {
                 prepareTrackForPlayback(track).getOrElse { track }
             } else {

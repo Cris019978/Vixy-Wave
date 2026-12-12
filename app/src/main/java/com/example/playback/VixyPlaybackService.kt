@@ -3,7 +3,6 @@ package com.example.playback
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.media.audiofx.Equalizer
 import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -17,6 +16,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
@@ -44,9 +44,6 @@ import com.vixy.audio.dsp.VixyDspPreset
 class VixyPlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
-    private var equalizer: Equalizer? = null
-    private var attachedAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
-    private var currentEqPresetIndex: Int = 0
     private val audioEffectsManager = VixyAudioEffectsManager()
     private var audioFocusController: VixyAudioFocusController? = null
 
@@ -112,12 +109,16 @@ class VixyPlaybackService : MediaSessionService() {
 
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
-                attachEqualizerIfReady(audioSessionId)
                 audioEffectsManager.onAudioSessionIdChanged(audioSessionId)
+                publishAudioEffectsState()
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 VixyAudioSpectrumEngine.onPlaybackStateChanged(isPlaying)
+                if (isPlaying) {
+                    audioEffectsManager.onTrackChanged(player.audioSessionId, player.playbackState)
+                }
+                publishAudioEffectsState()
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -133,6 +134,7 @@ class VixyPlaybackService : MediaSessionService() {
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 audioEffectsManager.onPlaybackStateChanged(playbackState, player.audioSessionId)
+                publishAudioEffectsState()
                 when (playbackState) {
                     Player.STATE_ENDED, Player.STATE_IDLE -> {
                         VixyAudioSpectrumEngine.onPlaybackStateChanged(false)
@@ -150,6 +152,13 @@ class VixyPlaybackService : MediaSessionService() {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 VixyAudioSpectrumEngine.reset()
                 audioEffectsManager.onTrackChanged(player.audioSessionId, player.playbackState)
+                publishAudioEffectsState()
+            }
+
+            override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                if (shuffleModeEnabled) {
+                    applyFullShuffleKeepCurrent(player)
+                }
             }
         })
 
@@ -168,61 +177,13 @@ class VixyPlaybackService : MediaSessionService() {
             .setCallback(VixySessionCallback())
             .build()
 
-        attachEqualizerIfReady(player.audioSessionId)
         audioEffectsManager.onAudioSessionIdChanged(player.audioSessionId)
         audioEffectsManager.onPlaybackStateChanged(player.playbackState, player.audioSessionId)
+        publishAudioEffectsState()
     }
 
-    private fun attachEqualizerIfReady(audioSessionId: Int) {
-        if (audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId <= 0) return
-        if (attachedAudioSessionId == audioSessionId && equalizer != null) {
-            applyEqualizerCurve(currentEqPresetIndex)
-            return
-        }
-        runCatching {
-            equalizer?.release()
-            equalizer = Equalizer(0, audioSessionId).apply {
-                enabled = currentEqPresetIndex != 0
-            }
-            attachedAudioSessionId = audioSessionId
-            applyEqualizerCurve(currentEqPresetIndex)
-        }
-    }
-
-    private fun applyEqualizerCurve(presetIndex: Int) {
-        currentEqPresetIndex = presetIndex.coerceIn(0, 4)
-        val eq = equalizer ?: return
-        runCatching {
-            if (currentEqPresetIndex == 0) {
-                eq.enabled = false
-                return
-            }
-            eq.enabled = true
-            val bands = eq.numberOfBands.toInt().coerceAtLeast(1)
-            val range = eq.bandLevelRange
-            val minLevel = range[0].toInt()
-            val maxLevel = range[1].toInt()
-            // 5 normalized weights (-1f..+1f) across low -> high frequencies
-            val curve = when (currentEqPresetIndex) {
-                1 -> floatArrayOf(0.55f, 0.38f, 0.05f, -0.05f, 0.12f) // Bass Boost
-                2 -> floatArrayOf(-0.18f, 0.12f, 0.48f, 0.42f, 0.10f) // Vocal
-                3 -> floatArrayOf(0.42f, 0.20f, -0.10f, 0.30f, 0.48f) // Electronic
-                4 -> floatArrayOf(0.32f, 0.14f, -0.08f, 0.24f, 0.38f) // Studio / Rock
-                else -> floatArrayOf(0f, 0f, 0f, 0f, 0f)
-            }
-            for (b in 0 until bands) {
-                val mappedIdx = ((b.toFloat() / bands.toFloat()) * curve.size)
-                    .toInt()
-                    .coerceIn(0, curve.lastIndex)
-                val norm = curve[mappedIdx]
-                val targetLevel = if (norm >= 0f) {
-                    (maxLevel * norm * 0.65f).toInt()
-                } else {
-                    (minLevel * (-norm) * 0.55f).toInt()
-                }.coerceIn(minLevel, maxLevel).toShort()
-                eq.setBandLevel(b.toShort(), targetLevel)
-            }
-        }
+    private fun publishAudioEffectsState() {
+        mediaSession?.setSessionExtras(audioEffectsManager.appliedState.toBundle())
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
@@ -242,14 +203,65 @@ class VixyPlaybackService : MediaSessionService() {
         audioFocusController?.release()
         audioFocusController = null
         audioEffectsManager.release()
-        runCatching { equalizer?.release() }
-        equalizer = null
         mediaSession?.run {
             player.release()
             release()
             mediaSession = null
         }
         super.onDestroy()
+    }
+
+    private fun applyFullShuffleKeepCurrent(player: ExoPlayer) {
+        val count = player.mediaItemCount
+        if (count <= 1) return
+        val cur = player.currentMediaItemIndex.takeIf { it in 0 until count } ?: 0
+        val remaining = (0 until count).filter { it != cur }.shuffled()
+        val shuffledIndices = IntArray(count)
+        shuffledIndices[0] = cur
+        for (i in remaining.indices) {
+            shuffledIndices[i + 1] = remaining[i]
+        }
+        player.setShuffleOrder(
+            ShuffleOrder.DefaultShuffleOrder(shuffledIndices, System.nanoTime())
+        )
+    }
+
+    private fun moveInShuffleOrder(player: ExoPlayer, fromOrderPos: Int, toOrderPos: Int) {
+        val count = player.mediaItemCount
+        if (count <= 1 || fromOrderPos !in 0 until count || toOrderPos !in 0 until count || fromOrderPos == toOrderPos) {
+            return
+        }
+        val timeline = player.currentTimeline
+        val ordered = if (!timeline.isEmpty && timeline.windowCount == count) {
+            val cur = player.currentMediaItemIndex.takeIf { it in 0 until count } ?: 0
+            val visited = HashSet<Int>(count)
+            val prevChain = ArrayList<Int>()
+            var cursor = timeline.getPreviousWindowIndex(cur, Player.REPEAT_MODE_OFF, true)
+            while (cursor in 0 until count && cursor != cur && visited.add(cursor)) {
+                prevChain.add(cursor)
+                cursor = timeline.getPreviousWindowIndex(cursor, Player.REPEAT_MODE_OFF, true)
+            }
+            prevChain.reverse()
+            val list = ArrayList<Int>(count)
+            list.addAll(prevChain)
+            if (visited.add(cur)) list.add(cur)
+            cursor = timeline.getNextWindowIndex(cur, Player.REPEAT_MODE_OFF, true)
+            while (cursor in 0 until count && visited.add(cursor)) {
+                list.add(cursor)
+                cursor = timeline.getNextWindowIndex(cursor, Player.REPEAT_MODE_OFF, true)
+            }
+            for (i in 0 until count) {
+                if (visited.add(i)) list.add(i)
+            }
+            list
+        } else {
+            (0 until count).toMutableList()
+        }
+        val moved = ordered.removeAt(fromOrderPos)
+        ordered.add(toOrderPos, moved)
+        player.setShuffleOrder(
+            ShuffleOrder.DefaultShuffleOrder(ordered.toIntArray(), System.nanoTime())
+        )
     }
 
     private inner class VixySessionCallback : MediaSession.Callback {
@@ -261,6 +273,8 @@ class VixyPlaybackService : MediaSessionService() {
             val sessionCommands = baseResult.availableSessionCommands.buildUpon()
                 .add(SessionCommand(CMD_SET_EQ_PRESET, Bundle.EMPTY))
                 .add(SessionCommand(CMD_SET_AUDIO_EFFECTS, Bundle.EMPTY))
+                .add(SessionCommand(CMD_RESHUFFLE_KEEP_CURRENT, Bundle.EMPTY))
+                .add(SessionCommand(CMD_MOVE_SHUFFLE_ITEM, Bundle.EMPTY))
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(sessionCommands)
@@ -277,23 +291,34 @@ class VixyPlaybackService : MediaSessionService() {
             when (customCommand.customAction) {
                 CMD_SET_EQ_PRESET -> {
                     val presetIndex = args.getInt(ARG_PRESET_INDEX, 0)
+                    val mappedPreset = when (presetIndex) {
+                        1 -> VixyDspPreset.ACTITUD
+                        2 -> VixyDspPreset.CLARIDAD
+                        3, 4 -> VixyDspPreset.EQUILIBRADO
+                        else -> VixyDspPreset.NEUTRO
+                    }
                     val player = session.player
                     if (player is ExoPlayer) {
-                        attachEqualizerIfReady(player.audioSessionId)
+                        audioEffectsManager.onAudioSessionIdChanged(player.audioSessionId)
+                        audioEffectsManager.onPlaybackStateChanged(player.playbackState, player.audioSessionId)
                     }
-                    applyEqualizerCurve(presetIndex)
-                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                    val current = audioEffectsManager.currentDspConfig
+                    audioEffectsManager.setDspConfig(
+                        current.copy(
+                            preset = mappedPreset,
+                            enhancerEnabled = mappedPreset != VixyDspPreset.NEUTRO
+                        )
+                    )
+                    publishAudioEffectsState()
+                    return Futures.immediateFuture(
+                        SessionResult(SessionResult.RESULT_SUCCESS, audioEffectsManager.appliedState.toBundle())
+                    )
                 }
                 CMD_SET_AUDIO_EFFECTS -> {
                     val normalizationEnabled = args.getBoolean(ARG_NORMALIZATION_ENABLED, false)
                     val bassBoostEnabled = args.getBoolean(ARG_BASS_ENABLED, false)
                     val presetKey = args.getString(ARG_DSP_PRESET_KEY, VixyDspPreset.NEUTRO.key)
                     val enhancerEnabled = args.getBoolean(ARG_DSP_ENHANCER_ENABLED, false)
-                    val player = session.player
-                    if (player is ExoPlayer) {
-                        audioEffectsManager.onAudioSessionIdChanged(player.audioSessionId)
-                        audioEffectsManager.onPlaybackStateChanged(player.playbackState, player.audioSessionId)
-                    }
                     val dspConfig = AudioDspConfig(
                         preset = VixyDspPreset.fromKey(presetKey),
                         normalizerEnabled = normalizationEnabled,
@@ -301,6 +326,30 @@ class VixyPlaybackService : MediaSessionService() {
                         bassBoostEnabled = bassBoostEnabled
                     )
                     audioEffectsManager.setDspConfig(dspConfig)
+                    val player = session.player
+                    if (player is ExoPlayer) {
+                        audioEffectsManager.onAudioSessionIdChanged(player.audioSessionId)
+                        audioEffectsManager.onPlaybackStateChanged(player.playbackState, player.audioSessionId)
+                    }
+                    publishAudioEffectsState()
+                    return Futures.immediateFuture(
+                        SessionResult(SessionResult.RESULT_SUCCESS, audioEffectsManager.appliedState.toBundle())
+                    )
+                }
+                CMD_RESHUFFLE_KEEP_CURRENT -> {
+                    val player = session.player
+                    if (player is ExoPlayer && player.shuffleModeEnabled) {
+                        applyFullShuffleKeepCurrent(player)
+                    }
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                CMD_MOVE_SHUFFLE_ITEM -> {
+                    val fromPos = args.getInt(ARG_FROM_ORDER_POS, -1)
+                    val toPos = args.getInt(ARG_TO_ORDER_POS, -1)
+                    val player = session.player
+                    if (player is ExoPlayer && player.shuffleModeEnabled) {
+                        moveInShuffleOrder(player, fromPos, toPos)
+                    }
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
             }
@@ -316,5 +365,9 @@ class VixyPlaybackService : MediaSessionService() {
         const val ARG_BASS_ENABLED = "bass_boost_enabled"
         const val ARG_DSP_PRESET_KEY = "dsp_preset_key"
         const val ARG_DSP_ENHANCER_ENABLED = "dsp_enhancer_enabled"
+        const val CMD_RESHUFFLE_KEEP_CURRENT = "com.example.vixy.CMD_RESHUFFLE_KEEP_CURRENT"
+        const val CMD_MOVE_SHUFFLE_ITEM = "com.example.vixy.CMD_MOVE_SHUFFLE_ITEM"
+        const val ARG_FROM_ORDER_POS = "from_order_pos"
+        const val ARG_TO_ORDER_POS = "to_order_pos"
     }
 }

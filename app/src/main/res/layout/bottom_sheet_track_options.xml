@@ -272,6 +272,14 @@
                 android:textColor="@color/vixy_text_secondary"
                 android:textSize="12sp"
                 tools:text="En caché offline · 12 MB" />
+
+            <com.example.ui.views.ThinDownloadLineView
+                android:id="@+id/thinOptCacheProgress"
+                android:layout_width="match_parent"
+                android:layout_height="2.5dp"
+                android:layout_marginTop="5dp"
+                android:visibility="gone"
+                tools:visibility="visible" />
         </LinearLayout>
     </LinearLayout>
 

@@ -544,4 +544,18 @@
     <string name="search_hint_open_catalog">Buscar en Deezer / MusicBrainz...</string>
     <string name="cd_source_open_catalog">Origen Deezer / MusicBrainz</string>
     <string name="cd_source_youtube">Origen YouTube</string>
+
+    <!-- Offline Download Indicators -->
+    <string name="cd_download_track">Descargar canción</string>
+    <string name="cd_download_progress">Progreso de descarga</string>
+    <string name="badge_downloading_fmt">DESC %1$d%%</string>
+    <string name="style5_menu_download_progress_fmt">Descargando (%1$d%%)</string>
+
+    <!-- Live DSP AudioSession Applied Status -->
+    <string name="dsp_status_normalizer_active_fmt">Activo en sesión #%1$d · %2$s</string>
+    <string name="dsp_status_bass_active_fmt">Activo en sesión #%1$d · BassBoost</string>
+    <string name="dsp_status_waiting_session">Listo · se aplicará al iniciar reproducción</string>
+    <string name="dsp_status_unsupported">No compatible en este dispositivo</string>
+    <string name="dsp_sheet_status_waiting">Sin sesión activa · se aplicará al reproducir</string>
+    <string name="dsp_sheet_status_active_fmt">Sesión #%1$d · Realce: %2$s · Norm: %3$s · Graves: %4$s</string>
 </resources>

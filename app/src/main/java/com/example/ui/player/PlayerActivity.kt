@@ -74,7 +74,9 @@ import com.example.databinding.BottomSheetCreatePlaylistBinding
 import com.example.databinding.BottomSheetQueueBinding
 import com.example.databinding.BottomSheetSongInfoBinding
 import com.example.databinding.BottomSheetTrackOptionsBinding
+import com.example.playback.AudioEffectsAppliedState
 import com.example.playback.CacheManager
+import com.example.playback.NormalizationEngineMode
 import com.example.theme.ArtworkDisplayStyle
 import com.example.theme.MiniPlayerVisualStyle
 import com.example.theme.NavBarVisualStyle
@@ -104,6 +106,8 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.textfield.TextInputEditText
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.max
@@ -222,12 +226,15 @@ class PlayerActivity : AppCompatActivity() {
 
     private var cachedLibAllTracks: List<Track>? = null
     private var cachedLibUserPlaylists: List<UserPlaylist>? = null
+    private var cachedLibDownloadingTracks: Map<String, Track>? = null
     private var cachedLibActiveCategory: LibraryCategoryId? = null
     private var lastRecentAllTracks: List<Track>? = null
     private var lastRecentMostPlayed: List<Track>? = null
     private var lastPlaylistSeedTracks: List<Track>? = null
     private var lastRenderedCollectionKey: String? = null
     private var activeSongInfoDialog: BottomSheetDialog? = null
+    private var activeTrackOptionsSheetUpdater: (() -> Unit)? = null
+    private var activeAudioEffectsSheetUpdater: (() -> Unit)? = null
 
     private val fluidMotionInterpolator = PathInterpolator(0.22f, 1f, 0.36f, 1f)
 
@@ -792,11 +799,15 @@ class PlayerActivity : AppCompatActivity() {
                 .setPositiveButton(android.R.string.ok, null)
                 .show()
         }
-        homeUi.rowSoundLoudness.setOnClickListener { homeUi.switchSoundLoudness.performClick() }
+        homeUi.rowSoundLoudness.setOnClickListener {
+            if (homeUi.switchSoundLoudness.isEnabled) homeUi.switchSoundLoudness.performClick()
+        }
         homeUi.switchSoundLoudness.setOnCheckedChangeListener { _, isChecked ->
             viewModel.setSmartNormalizationEnabled(isChecked)
         }
-        homeUi.rowSoundBassBoost.setOnClickListener { homeUi.switchSoundBassBoost.performClick() }
+        homeUi.rowSoundBassBoost.setOnClickListener {
+            if (homeUi.switchSoundBassBoost.isEnabled) homeUi.switchSoundBassBoost.performClick()
+        }
         homeUi.switchSoundBassBoost.setOnCheckedChangeListener { _, isChecked ->
             viewModel.setBassBoostEnabled(isChecked)
         }
@@ -1260,7 +1271,8 @@ class PlayerActivity : AppCompatActivity() {
             onSetVisualizerEnabled = { enabled -> viewModel.setHarmoniaVisualizerEnabled(enabled) },
             onSetVisualizerStyle = { style -> viewModel.setHarmoniaVisualizerStyle(style) },
             onSetLyricsAutoScroll = { enabled -> viewModel.setHarmoniaLyricsAutoScroll(enabled) },
-            onOverlayVisibilityChanged = { updateBackCallbackState() }
+            onOverlayVisibilityChanged = { updateBackCallbackState() },
+            onToggleDownloadTrack = { track -> viewModel.toggleDownloadOrRemoveTrack(track) }
         )
         style5Controller.applyArtworkPalette(currentCoverArtworkPalette)
 
@@ -1326,6 +1338,9 @@ class PlayerActivity : AppCompatActivity() {
 
         binding.btnBottomQueue.setOnClickListener { showQueueBottomSheet() }
         binding.btnNextTrackPill.setOnClickListener { showQueueBottomSheet() }
+        binding.ivCachedStatus.setOnClickListener {
+            viewModel.uiState.value.currentTrack?.let(viewModel::toggleDownloadOrRemoveTrack)
+        }
         binding.btnPlayerFavorite.setOnClickListener { viewModel.toggleFavoriteCurrentTrack() }
         binding.btnPlayerMore.setOnClickListener { showTrackOptionsSheet() }
         binding.btnLyricsToggle.setOnClickListener { setLyricsOverlayVisible(!isLyricsVisible) }
@@ -1689,12 +1704,16 @@ class PlayerActivity : AppCompatActivity() {
                         renderCollectionDownloadButton(viewModel.collectionDetail.value)
                         val currentState = viewModel.uiState.value
                         val resolvedPalette = VeyraThemeResolver.resolve(this@PlayerActivity, currentState.theme)
+                        val progressMap = viewModel.downloadProgress.value
+                        renderStyle1DownloadButton(currentState.currentTrack, resolvedPalette.accent)
+                        activeTrackOptionsSheetUpdater?.invoke()
                         if (::style2Controller.isInitialized) {
                             style2Controller.render(
                                 state = currentState,
                                 palette = resolvedPalette,
                                 downloadingIds = ids,
-                                sleepTimerMinutes = viewModel.sleepTimerMinutes.value
+                                sleepTimerMinutes = viewModel.sleepTimerMinutes.value,
+                                downloadProgress = progressMap
                             )
                         }
                         if (::style3Controller.isInitialized) {
@@ -1702,7 +1721,8 @@ class PlayerActivity : AppCompatActivity() {
                                 state = currentState,
                                 palette = resolvedPalette,
                                 downloadingIds = ids,
-                                sleepTimerSeconds = viewModel.sleepTimerRemainingSeconds.value
+                                sleepTimerSeconds = viewModel.sleepTimerRemainingSeconds.value,
+                                downloadProgress = progressMap
                             )
                         }
                         if (::style4Controller.isInitialized) {
@@ -1710,7 +1730,68 @@ class PlayerActivity : AppCompatActivity() {
                                 state = currentState,
                                 palette = resolvedPalette,
                                 downloadingIds = ids,
-                                sleepTimerSeconds = viewModel.sleepTimerRemainingSeconds.value
+                                sleepTimerSeconds = viewModel.sleepTimerRemainingSeconds.value,
+                                downloadProgress = progressMap
+                            )
+                        }
+                        if (::style5Controller.isInitialized) {
+                            style5Controller.render(
+                                state = currentState,
+                                palette = resolvedPalette,
+                                downloadingIds = ids,
+                                downloadProgress = progressMap
+                            )
+                        }
+                    }
+                }
+                launch {
+                    viewModel.downloadingTracks.collect {
+                        val uiState = viewModel.uiState.value
+                        renderLibraryTab(uiState, viewModel.userPlaylists.value, forceRefresh = true)
+                    }
+                }
+                launch {
+                    viewModel.downloadProgress.collect { progressMap ->
+                        libraryAdapter.updateDownloadProgress(progressMap)
+                        queueAdapter?.updateDownloadProgress(progressMap)
+                        val currentState = viewModel.uiState.value
+                        val resolvedPalette = VeyraThemeResolver.resolve(this@PlayerActivity, currentState.theme)
+                        val ids = viewModel.downloadingTrackIds.value
+                        renderStyle1DownloadButton(currentState.currentTrack, resolvedPalette.accent)
+                        activeTrackOptionsSheetUpdater?.invoke()
+                        if (::style2Controller.isInitialized) {
+                            style2Controller.render(
+                                state = currentState,
+                                palette = resolvedPalette,
+                                downloadingIds = ids,
+                                sleepTimerMinutes = viewModel.sleepTimerMinutes.value,
+                                downloadProgress = progressMap
+                            )
+                        }
+                        if (::style3Controller.isInitialized) {
+                            style3Controller.render(
+                                state = currentState,
+                                palette = resolvedPalette,
+                                downloadingIds = ids,
+                                sleepTimerSeconds = viewModel.sleepTimerRemainingSeconds.value,
+                                downloadProgress = progressMap
+                            )
+                        }
+                        if (::style4Controller.isInitialized) {
+                            style4Controller.render(
+                                state = currentState,
+                                palette = resolvedPalette,
+                                downloadingIds = ids,
+                                sleepTimerSeconds = viewModel.sleepTimerRemainingSeconds.value,
+                                downloadProgress = progressMap
+                            )
+                        }
+                        if (::style5Controller.isInitialized) {
+                            style5Controller.render(
+                                state = currentState,
+                                palette = resolvedPalette,
+                                downloadingIds = ids,
+                                downloadProgress = progressMap
                             )
                         }
                     }
@@ -1744,17 +1825,10 @@ class PlayerActivity : AppCompatActivity() {
                 }
                 launch {
                     viewModel.soundPreferences.collect { sound ->
-                        val reduceAnim = viewModel.uiState.value.theme.reduceAnimations
-                        homeUi.switchSoundLoudness.setReduceAnimations(reduceAnim)
-                        homeUi.switchSoundLoudness.setChecked(
-                            checked = sound.smartNormalizationEnabled,
-                            animate = !reduceAnim
-                        )
-                        homeUi.switchSoundBassBoost.setReduceAnimations(reduceAnim)
-                        homeUi.switchSoundBassBoost.setChecked(
-                            checked = sound.bassBoostEnabled,
-                            animate = !reduceAnim
-                        )
+                        val uiState = viewModel.uiState.value
+                        val reduceAnim = uiState.theme.reduceAnimations
+                        val fx = uiState.playback.audioEffectsState
+                        renderAudioEffectsSettingsUi(sound, fx, reduceAnim)
                         val qualityChipId = when (sound.streamingQuality) {
                             AudioQualityTier.LOW -> R.id.chipQualityLow
                             AudioQualityTier.STANDARD -> R.id.chipQualityStandard
@@ -1766,7 +1840,21 @@ class PlayerActivity : AppCompatActivity() {
                         }
                         homeUi.tvSoundQualitySub.text = qualitySubtitleFor(sound.streamingQuality)
                         isSyncingSettingsUi = false
+                        activeAudioEffectsSheetUpdater?.invoke()
                     }
+                }
+                launch {
+                    viewModel.uiState
+                        .map { it.playback.audioEffectsState }
+                        .distinctUntilChanged()
+                        .collect { fx ->
+                            renderAudioEffectsSettingsUi(
+                                sound = viewModel.soundPreferences.value,
+                                fx = fx,
+                                reduceAnim = viewModel.uiState.value.theme.reduceAnimations
+                            )
+                            activeAudioEffectsSheetUpdater?.invoke()
+                        }
                 }
                 launch {
                     viewModel.searchSourceMode.collect { mode ->
@@ -1853,38 +1941,45 @@ class PlayerActivity : AppCompatActivity() {
         homeUi.libraryPermissionBanner.visibility =
             if (state.hasAudioPermission) View.GONE else View.VISIBLE
 
+        val currentDownloadProgress = viewModel.downloadProgress.value
+        val currentDownloadingIds = viewModel.downloadingTrackIds.value
         if (::style2Controller.isInitialized) {
             style2Controller.render(
                 state = state,
                 palette = palette,
-                downloadingIds = viewModel.downloadingTrackIds.value,
+                downloadingIds = currentDownloadingIds,
                 sleepTimerMinutes = viewModel.sleepTimerMinutes.value,
-                deferHeavyWork = deferHeavy
+                deferHeavyWork = deferHeavy,
+                downloadProgress = currentDownloadProgress
             )
         }
         if (::style3Controller.isInitialized) {
             style3Controller.render(
                 state = state,
                 palette = palette,
-                downloadingIds = viewModel.downloadingTrackIds.value,
+                downloadingIds = currentDownloadingIds,
                 sleepTimerSeconds = viewModel.sleepTimerRemainingSeconds.value,
-                deferHeavyWork = deferHeavy
+                deferHeavyWork = deferHeavy,
+                downloadProgress = currentDownloadProgress
             )
         }
         if (::style4Controller.isInitialized) {
             style4Controller.render(
                 state = state,
                 palette = palette,
-                downloadingIds = viewModel.downloadingTrackIds.value,
+                downloadingIds = currentDownloadingIds,
                 sleepTimerSeconds = viewModel.sleepTimerRemainingSeconds.value,
-                deferHeavyWork = deferHeavy
+                deferHeavyWork = deferHeavy,
+                downloadProgress = currentDownloadProgress
             )
         }
         if (::style5Controller.isInitialized) {
             style5Controller.render(
                 state = state,
                 palette = palette,
-                deferHeavyWork = deferHeavy
+                deferHeavyWork = deferHeavy,
+                downloadingIds = currentDownloadingIds,
+                downloadProgress = currentDownloadProgress
             )
         }
         if (::ambientModeController.isInitialized) {
@@ -1972,10 +2067,15 @@ class PlayerActivity : AppCompatActivity() {
             if (isLyricsVisible) palette.accent else Color.WHITE
         )
         val currentSound = viewModel.soundPreferences.value
-        val hasAudioFxBoost = state.playback.playbackSpeed != 1.0f ||
-            state.playback.eqPresetIndex != 0 ||
+        val fx = state.playback.audioEffectsState
+        val fxBoost = if (fx.hasValidSession) {
+            fx.isAnyEffectApplied
+        } else {
             currentSound.smartNormalizationEnabled ||
-            currentSound.dspPreset != com.vixy.audio.dsp.VixyDspPreset.NEUTRO
+                currentSound.bassBoostEnabled ||
+                currentSound.dspPreset != com.vixy.audio.dsp.VixyDspPreset.NEUTRO
+        }
+        val hasAudioFxBoost = state.playback.playbackSpeed != 1.0f || fxBoost
         binding.btnAudioEffects.imageTintList = ColorStateList.valueOf(
             if (hasAudioFxBoost) palette.accent else Color.WHITE
         )
@@ -2031,10 +2131,7 @@ class PlayerActivity : AppCompatActivity() {
                 if (track.isFavorite) palette.accent else Color.WHITE
             )
 
-            val isAvailableOffline = track.sourceType == AudioSourceType.LOCAL || track.isCachedOffline
-            binding.ivCachedStatus.imageTintList = ColorStateList.valueOf(
-                if (isAvailableOffline) palette.accent else 0x7AF2F4F3
-            )
+            renderStyle1DownloadButton(track, palette.accent)
 
             // Clean Mini-Player (artwork, title, artist, play/pause ONLY — zero badges)
             val miniChanged = lastMiniTrackId != track.id
@@ -2140,7 +2237,7 @@ class PlayerActivity : AppCompatActivity() {
             binding.btnPlayerFavorite.isEnabled = false
             binding.btnPlayerFavorite.setImageResource(R.drawable.ic_star_outline)
             binding.btnPlayerFavorite.imageTintList = ColorStateList.valueOf(0x66FFFFFF)
-            binding.ivCachedStatus.imageTintList = ColorStateList.valueOf(0x55FFFFFF)
+            renderStyle1DownloadButton(null, palette.accent)
             if (!deferHeavy && lastLoadedArtworkKey != "__empty__") {
                 lastLoadedArtworkKey = "__empty__"
                 binding.ivAlbumArtwork.setImageResource(R.drawable.artwork_vixy_placeholder_1796229770135)
@@ -2201,6 +2298,7 @@ class PlayerActivity : AppCompatActivity() {
                 queueOriginalIndices = ordered.map { it.index }
                 adapter.submitList(ordered.map { it.value })
                 adapter.updateSelection(track?.id, palette.accent)
+                adapter.updateDownloadProgress(viewModel.downloadProgress.value)
                 activeQueueSheetSubtitle?.text = buildQueueSubtitle(state, ordered.size)
             }
         }
@@ -3093,20 +3191,26 @@ class PlayerActivity : AppCompatActivity() {
     ) {
         val palette = VeyraThemeResolver.resolve(this, state.theme)
         libraryAdapter.updateSelection(state.currentTrack?.id, palette.accent)
+        libraryAdapter.updateDownloadProgress(viewModel.downloadProgress.value)
 
+        val activeDownloadingMap = viewModel.downloadingTracks.value
+        val activeDownloading = activeDownloadingMap.values.toList()
         val tracksChanged = cachedLibAllTracks !== state.allTracks
         val playlistsChanged = cachedLibUserPlaylists !== playlists
+        val downloadingChanged = cachedLibDownloadingTracks !== activeDownloadingMap
         val categoryChanged = cachedLibActiveCategory != activeLibraryCategory
-        if (!tracksChanged && !playlistsChanged && !categoryChanged && !forceRefresh) return
+        if (!tracksChanged && !playlistsChanged && !downloadingChanged && !categoryChanged && !forceRefresh) return
 
         cachedLibAllTracks = state.allTracks
         cachedLibUserPlaylists = playlists
+        cachedLibDownloadingTracks = activeDownloadingMap
         cachedLibActiveCategory = activeLibraryCategory
 
         val summaries = LibraryCatalog.buildCategorySummaries(
             allTracks = state.allTracks,
             userPlaylists = playlists,
-            unknownAlbumLabel = "Álbum desconocido"
+            unknownAlbumLabel = "Álbum desconocido",
+            activeDownloadingTracks = activeDownloading
         )
         val cardItems = summaries.map { summary ->
             LibraryCategoryUiItem(
@@ -3140,7 +3244,11 @@ class PlayerActivity : AppCompatActivity() {
             LibraryCategoryId.LOCAL,
             LibraryCategoryId.FAVORITES,
             LibraryCategoryId.RECENTS -> {
-                val tracks = LibraryCatalog.tracksForCategory(selected, state.allTracks)
+                val tracks = LibraryCatalog.tracksForCategory(
+                    category = selected,
+                    allTracks = state.allTracks,
+                    activeDownloadingTracks = activeDownloading
+                )
                 activeLibraryCategoryTracks = tracks
                 homeUi.tvLibraryCategorySubtitle.text = formatLibraryCategoryCount(selected, tracks.size)
 
@@ -3159,6 +3267,7 @@ class PlayerActivity : AppCompatActivity() {
                 homeUi.rvLibraryPlaylists.visibility = View.GONE
 
                 libraryAdapter.submitList(tracks)
+                libraryAdapter.updateDownloadProgress(viewModel.downloadProgress.value)
                 if (tracks.isEmpty()) {
                     homeUi.rvLibraryTracks.visibility = View.GONE
                     renderLibraryEmptyState(selected, state.hasAudioPermission)
@@ -4348,6 +4457,7 @@ class PlayerActivity : AppCompatActivity() {
         val palette = VeyraThemeResolver.resolve(this, currentState.theme)
         adapter.submitList(ordered.map { it.value })
         adapter.updateSelection(currentState.currentTrack?.id, palette.accent)
+        adapter.updateDownloadProgress(viewModel.downloadProgress.value)
         sheetBinding.tvQueueSheetSubtitle.text = buildQueueSubtitle(currentState, ordered.size)
 
         when (currentState.queueFilter) {
@@ -4400,34 +4510,59 @@ class PlayerActivity : AppCompatActivity() {
         }
         syncFavoriteIcon(track.isFavorite)
 
-        val isDownloadingTrack = track.id in viewModel.downloadingTrackIds.value
-        sheet.ivOptCacheIcon.setImageResource(
-            if (track.sourceType == AudioSourceType.LOCAL || track.isCachedOffline) R.drawable.ic_check
-            else R.drawable.ic_download
-        )
-        sheet.ivOptCacheIcon.imageTintList = ColorStateList.valueOf(
-            if (track.isCachedOffline) palette.accent else Color.WHITE
-        )
-        fun formatCacheSub(sizeLabel: String?): String = when {
-            track.sourceType == AudioSourceType.LOCAL -> getString(R.string.style2_menu_local_available)
-            isDownloadingTrack -> getString(R.string.player_option_download_busy)
-            track.isCachedOffline -> listOfNotNull(
-                getString(R.string.player_option_download_ready),
-                sizeLabel
-            ).joinToString(" · ")
-            else -> listOfNotNull(
-                getString(R.string.player_option_download_pending),
-                sizeLabel
-            ).joinToString(" · ")
+        var lastFormattedCacheSize: String? = null
+        fun renderSheetCacheStatus(sizeLabel: String?) {
+            val isDownloadingNow = track.id in viewModel.downloadingTrackIds.value
+            val dlFraction = viewModel.downloadProgress.value[track.id]
+            val latestTrack = viewModel.uiState.value.allTracks.firstOrNull { it.id == track.id } ?: track
+            val isCachedNow = latestTrack.isCachedOffline
+            val isLocalNow = latestTrack.sourceType == AudioSourceType.LOCAL
+            sheet.ivOptCacheIcon.setImageResource(
+                if ((isLocalNow || isCachedNow) && !isDownloadingNow) R.drawable.ic_check
+                else R.drawable.ic_download
+            )
+            sheet.ivOptCacheIcon.imageTintList = ColorStateList.valueOf(
+                if (isCachedNow || isDownloadingNow) palette.accent else Color.WHITE
+            )
+            sheet.tvOptCacheSub.text = when {
+                isLocalNow -> getString(R.string.style2_menu_local_available)
+                isDownloadingNow -> {
+                    val pct = ((dlFraction ?: 0f) * 100f).toInt().coerceIn(0, 99)
+                    if (pct > 0) "Descargando · $pct%" else getString(R.string.player_option_download_busy)
+                }
+                isCachedNow -> listOfNotNull(
+                    getString(R.string.player_option_download_ready),
+                    sizeLabel
+                ).joinToString(" · ")
+                else -> listOfNotNull(
+                    getString(R.string.player_option_download_pending),
+                    sizeLabel
+                ).joinToString(" · ")
+            }
+            if (isDownloadingNow) {
+                sheet.thinOptCacheProgress.visibility = View.VISIBLE
+                sheet.thinOptCacheProgress.setColors(
+                    trackColor = 0x44FFFFFF,
+                    fillColor = palette.accent
+                )
+                sheet.thinOptCacheProgress.setProgress(dlFraction ?: 0.02f)
+            } else {
+                sheet.thinOptCacheProgress.visibility = View.GONE
+            }
         }
-        sheet.tvOptCacheSub.text = formatCacheSub(null)
+        renderSheetCacheStatus(null)
+        activeTrackOptionsSheetUpdater = {
+            if (dialog.isShowing) {
+                renderSheetCacheStatus(lastFormattedCacheSize)
+            }
+        }
         lifecycleScope.launch {
             val cacheBytes = withContext(Dispatchers.IO) {
                 CacheManager.getCacheSizeBytes(this@PlayerActivity)
             }
             if (dialog.isShowing) {
-                val formatted = Formatter.formatShortFileSize(this@PlayerActivity, cacheBytes)
-                sheet.tvOptCacheSub.text = formatCacheSub(formatted)
+                lastFormattedCacheSize = Formatter.formatShortFileSize(this@PlayerActivity, cacheBytes)
+                renderSheetCacheStatus(lastFormattedCacheSize)
             }
         }
 
@@ -4527,7 +4662,43 @@ class PlayerActivity : AppCompatActivity() {
             showSongInfoSheet()
         }
 
+        dialog.setOnDismissListener {
+            activeTrackOptionsSheetUpdater = null
+        }
         dialog.show()
+    }
+
+    private fun renderStyle1DownloadButton(track: Track?, @androidx.annotation.ColorInt accentColor: Int) {
+        if (track == null) {
+            binding.ivCachedStatus.setImageResource(R.drawable.ic_download)
+            binding.ivCachedStatus.imageTintList = ColorStateList.valueOf(0x55FFFFFF)
+            binding.ivCachedStatus.isEnabled = false
+            binding.thinStyle1DownloadProgress.visibility = View.GONE
+            return
+        }
+        binding.ivCachedStatus.isEnabled = true
+        val progress = viewModel.downloadProgress.value[track.id]
+        val isDownloading = track.id in viewModel.downloadingTrackIds.value || progress != null
+        val isAvailableOffline = track.sourceType == AudioSourceType.LOCAL || track.isCachedOffline
+        binding.ivCachedStatus.setImageResource(
+            if (isAvailableOffline && !isDownloading) R.drawable.ic_check else R.drawable.ic_download
+        )
+        binding.ivCachedStatus.imageTintList = ColorStateList.valueOf(
+            when {
+                isDownloading || isAvailableOffline -> accentColor
+                else -> 0x7AF2F4F3
+            }
+        )
+        if (isDownloading) {
+            binding.thinStyle1DownloadProgress.visibility = View.VISIBLE
+            binding.thinStyle1DownloadProgress.setColors(
+                trackColor = 0x44FFFFFF,
+                fillColor = accentColor
+            )
+            binding.thinStyle1DownloadProgress.setProgress(progress ?: 0.02f)
+        } else {
+            binding.thinStyle1DownloadProgress.visibility = View.GONE
+        }
     }
 
     private fun showSongInfoSheet() {
@@ -4675,18 +4846,88 @@ class PlayerActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
         })
 
-        val currentDsp = viewModel.soundPreferences.value
-        val dspChipId = when (currentDsp.dspPreset) {
-            com.vixy.audio.dsp.VixyDspPreset.EQUILIBRADO -> R.id.chipDspEquilibrado
-            com.vixy.audio.dsp.VixyDspPreset.ACTITUD -> R.id.chipDspActitud
-            com.vixy.audio.dsp.VixyDspPreset.CLARIDAD -> R.id.chipDspClaridad
-            com.vixy.audio.dsp.VixyDspPreset.NEUTRO -> R.id.chipDspNeutro
+        var isSyncingDsp = false
+        fun syncDspSheetState() {
+            val currentDsp = viewModel.soundPreferences.value
+            val fx = viewModel.uiState.value.playback.audioEffectsState
+            val activePreset = if (fx.hasValidSession) {
+                fx.enhancerPresetApplied
+            } else {
+                currentDsp.dspPreset
+            }
+            val dspChipId = when (activePreset) {
+                com.vixy.audio.dsp.VixyDspPreset.EQUILIBRADO -> R.id.chipDspEquilibrado
+                com.vixy.audio.dsp.VixyDspPreset.ACTITUD -> R.id.chipDspActitud
+                com.vixy.audio.dsp.VixyDspPreset.CLARIDAD -> R.id.chipDspClaridad
+                com.vixy.audio.dsp.VixyDspPreset.NEUTRO -> R.id.chipDspNeutro
+            }
+            isSyncingDsp = true
+            if (sheet.chipGroupDspPresets.checkedChipId != dspChipId) {
+                sheet.chipGroupDspPresets.check(dspChipId)
+            }
+            val enhancerSupported = !fx.hasValidSession || fx.enhancerSupported
+            listOf(
+                sheet.chipDspEquilibrado,
+                sheet.chipDspActitud,
+                sheet.chipDspClaridad
+            ).forEach { chip ->
+                chip.isEnabled = enhancerSupported
+                chip.alpha = if (enhancerSupported) 1f else 0.45f
+            }
+            sheet.tvDspPresetSummary.text = if (fx.hasValidSession && !fx.enhancerSupported) {
+                getString(R.string.dsp_status_unsupported)
+            } else {
+                activePreset.summaryEs
+            }
+
+            val normChecked = if (fx.hasValidSession) fx.normalizerApplied else currentDsp.smartNormalizationEnabled
+            val normEnabled = !fx.hasValidSession || fx.normalizerSupported || normChecked
+            if (sheet.switchSheetNormalizer.isChecked != normChecked) {
+                sheet.switchSheetNormalizer.isChecked = normChecked
+            }
+            sheet.switchSheetNormalizer.isEnabled = normEnabled
+            sheet.switchSheetNormalizer.alpha = if (normEnabled) 1f else 0.45f
+
+            val bassChecked = if (fx.hasValidSession) fx.bassBoostApplied else currentDsp.bassBoostEnabled
+            val bassEnabled = !fx.hasValidSession || fx.bassBoostSupported || bassChecked
+            if (sheet.switchSheetBassBoost.isChecked != bassChecked) {
+                sheet.switchSheetBassBoost.isChecked = bassChecked
+            }
+            sheet.switchSheetBassBoost.isEnabled = bassEnabled
+            sheet.switchSheetBassBoost.alpha = if (bassEnabled) 1f else 0.45f
+
+            sheet.tvDspSessionStatus.text = if (!fx.hasValidSession) {
+                getString(R.string.dsp_sheet_status_waiting)
+            } else {
+                val enhLabel = when {
+                    !fx.enhancerSupported -> "N/D"
+                    fx.enhancerApplied -> fx.enhancerPresetApplied.labelEs
+                    else -> com.vixy.audio.dsp.VixyDspPreset.NEUTRO.labelEs
+                }
+                val normLabel = when {
+                    !fx.normalizerSupported -> "N/D"
+                    fx.normalizerApplied -> "Activo"
+                    else -> "Off"
+                }
+                val bassLabel = when {
+                    !fx.bassBoostSupported -> "N/D"
+                    fx.bassBoostApplied -> "Activo"
+                    else -> "Off"
+                }
+                getString(
+                    R.string.dsp_sheet_status_active_fmt,
+                    fx.audioSessionId,
+                    enhLabel,
+                    normLabel,
+                    bassLabel
+                )
+            }
+            isSyncingDsp = false
         }
-        var isSyncingDsp = true
-        sheet.chipGroupDspPresets.check(dspChipId)
-        sheet.tvDspPresetSummary.text = currentDsp.dspPreset.summaryEs
-        sheet.switchSheetNormalizer.isChecked = currentDsp.smartNormalizationEnabled
-        isSyncingDsp = false
+
+        syncDspSheetState()
+        activeAudioEffectsSheetUpdater = { syncDspSheetState() }
+        dialog.setOnDismissListener { activeAudioEffectsSheetUpdater = null }
 
         sheet.chipGroupDspPresets.setOnCheckedStateChangeListener { _, checkedIds ->
             if (isSyncingDsp) return@setOnCheckedStateChangeListener
@@ -4702,6 +4943,10 @@ class PlayerActivity : AppCompatActivity() {
         sheet.switchSheetNormalizer.setOnCheckedChangeListener { _, isChecked ->
             if (isSyncingDsp) return@setOnCheckedChangeListener
             viewModel.setSmartNormalizationEnabled(isChecked)
+        }
+        sheet.switchSheetBassBoost.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingDsp) return@setOnCheckedChangeListener
+            viewModel.setBassBoostEnabled(isChecked)
         }
 
         val currentTier = viewModel.soundPreferences.value.streamingQuality
@@ -4727,6 +4972,46 @@ class PlayerActivity : AppCompatActivity() {
         }
 
         dialog.show()
+    }
+
+    private fun renderAudioEffectsSettingsUi(
+        sound: com.example.data.preferences.VixySoundPreferencesState,
+        fx: AudioEffectsAppliedState,
+        reduceAnim: Boolean
+    ) {
+        val normChecked = if (fx.hasValidSession) fx.normalizerApplied else sound.smartNormalizationEnabled
+        val normEnabled = !fx.hasValidSession || fx.normalizerSupported || normChecked
+        homeUi.switchSoundLoudness.setReduceAnimations(reduceAnim)
+        homeUi.switchSoundLoudness.setChecked(checked = normChecked, animate = !reduceAnim)
+        homeUi.switchSoundLoudness.isEnabled = normEnabled
+        homeUi.switchSoundLoudness.alpha = if (normEnabled) 1f else 0.45f
+        homeUi.tvSoundLoudnessSub.text = when {
+            fx.hasValidSession && !fx.normalizerSupported -> getString(R.string.dsp_status_unsupported)
+            fx.hasValidSession && fx.normalizerApplied -> {
+                val engineLabel = when (fx.normalizationMode) {
+                    NormalizationEngineMode.DYNAMICS_PROCESSING -> "MBC"
+                    NormalizationEngineMode.LOUDNESS_ENHANCER_FALLBACK -> "Loudness"
+                    NormalizationEngineMode.NONE -> "DSP"
+                }
+                getString(R.string.dsp_status_normalizer_active_fmt, fx.audioSessionId, engineLabel)
+            }
+            !fx.hasValidSession && sound.smartNormalizationEnabled -> getString(R.string.dsp_status_waiting_session)
+            else -> getString(R.string.sound_loudness_subtitle)
+        }
+
+        val bassChecked = if (fx.hasValidSession) fx.bassBoostApplied else sound.bassBoostEnabled
+        val bassEnabled = !fx.hasValidSession || fx.bassBoostSupported || bassChecked
+        homeUi.switchSoundBassBoost.setReduceAnimations(reduceAnim)
+        homeUi.switchSoundBassBoost.setChecked(checked = bassChecked, animate = !reduceAnim)
+        homeUi.switchSoundBassBoost.isEnabled = bassEnabled
+        homeUi.switchSoundBassBoost.alpha = if (bassEnabled) 1f else 0.45f
+        homeUi.tvSoundBassSub.text = when {
+            fx.hasValidSession && !fx.bassBoostSupported -> getString(R.string.dsp_status_unsupported)
+            fx.hasValidSession && fx.bassBoostApplied ->
+                getString(R.string.dsp_status_bass_active_fmt, fx.audioSessionId)
+            !fx.hasValidSession && sound.bassBoostEnabled -> getString(R.string.dsp_status_waiting_session)
+            else -> getString(R.string.sound_bass_subtitle)
+        }
     }
 
     private fun renderSearchSourceSelector(

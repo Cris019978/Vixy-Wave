@@ -112,7 +112,7 @@ data class AudioDspConfig(
         }
 
         val normalizerSpec = NormalizerStageSpec(
-            enabled = normalizerEnabled || effectiveEnhancerEnabled,
+            enabled = normalizerEnabled,
             mbcThresholdDb = profile.mbcThresholdDb,
             mbcRatio = if (normalizerEnabled) profile.mbcRatio else 1.25f,
             mbcPostGainDb = if (normalizerEnabled) safePostGainDb else 0.0f,

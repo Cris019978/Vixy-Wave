@@ -28,6 +28,7 @@ class QueueAdapter(
     @ColorInt private var textSecondaryColor: Int? = null
     @ColorInt private var cardSurfaceColor: Int? = null
     @ColorInt private var cardStrokeColor: Int? = null
+    private var downloadProgressMap: Map<String, Float> = emptyMap()
     private var onPositionClicked: ((Int, Track) -> Unit)? = null
     private var onMoreClicked: ((View, Track) -> Unit)? = null
 
@@ -60,6 +61,20 @@ class QueueAdapter(
         }
     }
 
+    fun updateDownloadProgress(progressMap: Map<String, Float>) {
+        if (downloadProgressMap == progressMap) return
+        val prev = downloadProgressMap
+        downloadProgressMap = progressMap
+        if (itemCount <= 0) return
+        val changedKeys = (prev.keys + progressMap.keys).filter { prev[it] != progressMap[it] }.toSet()
+        if (changedKeys.isEmpty()) return
+        for (i in 0 until itemCount) {
+            if (getItem(i).id in changedKeys) {
+                notifyItemChanged(i, PAYLOAD_DOWNLOAD_PROGRESS)
+            }
+        }
+    }
+
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): TrackViewHolder {
         val binding = ItemQueueTrackBinding.inflate(
             LayoutInflater.from(parent.context),
@@ -78,7 +93,7 @@ class QueueAdapter(
         position: Int,
         payloads: MutableList<Any>
     ) {
-        if (payloads.contains(PAYLOAD_SELECTION)) {
+        if (payloads.any { it == PAYLOAD_SELECTION || it == PAYLOAD_DOWNLOAD_PROGRESS }) {
             holder.bind(getItem(position), position, fullBind = false)
         } else {
             super.onBindViewHolder(holder, position, payloads)
@@ -141,7 +156,26 @@ class QueueAdapter(
                 }
             }
 
+            val dlProgress = downloadProgressMap[track.id]
+            if (dlProgress != null) {
+                binding.circularItemDownloadProgress.visibility = View.VISIBLE
+                binding.circularItemDownloadProgress.setProgress(dlProgress)
+                binding.thinItemDownloadLine.visibility = View.VISIBLE
+                binding.thinItemDownloadLine.setProgress(dlProgress)
+                binding.thinItemDownloadLine.setColors(
+                    trackColor = 0x33B0B5BC,
+                    fillColor = accentColor
+                )
+            } else {
+                binding.circularItemDownloadProgress.visibility = View.GONE
+                binding.thinItemDownloadLine.visibility = View.GONE
+            }
+
             val badgeText = when {
+                dlProgress != null -> context.getString(
+                    R.string.badge_downloading_fmt,
+                    (dlProgress * 100f).toInt().coerceIn(0, 99)
+                )
                 isActive -> "SONANDO"
                 track.sourceType == AudioSourceType.LOCAL ->
                     context.getString(R.string.source_badge_local)
@@ -159,12 +193,15 @@ class QueueAdapter(
             binding.tvItemTitle.setTextColor(if (isActive) accentColor else primaryColor)
             binding.tvItemSubtitle.setTextColor(secondaryColor)
             binding.tvItemDuration.setTextColor(secondaryColor)
-            binding.tvItemSourceBadge.setTextColor(if (isActive) accentColor else secondaryColor)
+            binding.tvItemSourceBadge.setTextColor(
+                if (isActive || dlProgress != null) accentColor else secondaryColor
+            )
         }
     }
 
     private companion object {
         private const val PAYLOAD_SELECTION = "payload_selection"
+        private const val PAYLOAD_DOWNLOAD_PROGRESS = "payload_download_progress"
     }
 
     private object TrackDiffCallback : DiffUtil.ItemCallback<Track>() {

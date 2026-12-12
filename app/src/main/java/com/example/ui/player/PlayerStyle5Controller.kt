@@ -15,6 +15,7 @@ import androidx.recyclerview.widget.LinearSmoothScroller
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
 import com.example.R
+import com.example.data.model.AudioSourceType
 import com.example.data.model.Track
 import com.example.data.source.YoutubeOpenSourceProvider
 import com.example.databinding.BottomSheetStyle5OptionsBinding
@@ -67,7 +68,8 @@ class PlayerStyle5Controller(
     private val onSetVisualizerEnabled: (Boolean) -> Unit,
     private val onSetVisualizerStyle: (HarmoniaVisualizerStyle) -> Unit,
     private val onSetLyricsAutoScroll: (Boolean) -> Unit,
-    private val onOverlayVisibilityChanged: () -> Unit
+    private val onOverlayVisibilityChanged: () -> Unit,
+    private val onToggleDownloadTrack: (Track) -> Unit = {}
 ) {
 
     private val context = binding.root.context
@@ -88,6 +90,9 @@ class PlayerStyle5Controller(
     private var latestState: PlayerUiState? = null
     private var latestPalette: VeyraResolvedColors? = null
     private var latestLyricsState: LyricsLoadState = LyricsLoadState.Idle
+    private var latestDownloadingIds: Set<String> = emptySet()
+    private var latestDownloadProgress: Map<String, Float> = emptyMap()
+    private var activeOptionsSheetUpdater: (() -> Unit)? = null
     private var adaptiveTheme: SimpleAdaptiveTheme = ArtworkColorExtractor.DEFAULT_HARMONIA_THEME
     private var bgAnimator: ValueAnimator? = null
 
@@ -217,6 +222,7 @@ class PlayerStyle5Controller(
         binding.btnStyle5Queue.imageTintList = dimFgTint
         binding.btnStyle5LyricsPlayPause.imageTintList = fgTint
         binding.btnStyle5LyricsCollapse.imageTintList = dimFgTint
+        renderInlineDownloadButton(currentTrackRef, latestPalette?.accent ?: target.textPrimary)
         binding.style5Visualizer.setTintColors(
             active = target.textPrimary,
             inactive = Color.argb(82, Color.red(target.textPrimary), Color.green(target.textPrimary), Color.blue(target.textPrimary))
@@ -252,6 +258,7 @@ class PlayerStyle5Controller(
         binding.playerStyleFiveContainer.setOnPullDownListener(pullDownListener)
 
         binding.tvStyle5Artist.setOnClickListener { currentTrackRef?.let(onOpenArtistProfile) }
+        binding.btnStyle5Download.setOnClickListener { currentTrackRef?.let(onToggleDownloadTrack) }
         binding.btnStyle5Favorite.setOnClickListener { onToggleFavorite() }
         binding.btnStyle5More.setOnClickListener { showOptionsSheet() }
 
@@ -520,10 +527,14 @@ class PlayerStyle5Controller(
     fun render(
         state: PlayerUiState,
         palette: VeyraResolvedColors,
-        deferHeavyWork: Boolean = false
+        deferHeavyWork: Boolean = false,
+        downloadingIds: Set<String> = emptySet(),
+        downloadProgress: Map<String, Float> = emptyMap()
     ) {
         latestState = state
         latestPalette = palette
+        latestDownloadingIds = downloadingIds
+        latestDownloadProgress = downloadProgress
 
         val track = state.currentTrack
         currentTrackRef = track
@@ -549,6 +560,12 @@ class PlayerStyle5Controller(
             if (autoScroll) adaptiveTheme.textPrimary else palette.accent
         )
         binding.btnStyle5LyricsAutoScroll.alpha = if (autoScroll) 1f else 0.78f
+
+        val fxActive = state.playback.playbackSpeed != 1.0f ||
+            state.playback.audioEffectsState.isAnyEffectApplied
+        binding.btnStyle5Equalizer.imageTintList = ColorStateList.valueOf(
+            if (fxActive) palette.accent else adaptiveTheme.textSecondary
+        )
 
         if (!isScrubbingLocally) {
             binding.tvStyle5Elapsed.text = formatShortTime(positionMs)
@@ -607,6 +624,7 @@ class PlayerStyle5Controller(
             binding.btnStyle5Favorite.imageTintList = ColorStateList.valueOf(
                 if (track.isFavorite) palette.accent else adaptiveTheme.textPrimary
             )
+            renderInlineDownloadButton(track, palette.accent)
 
             val artKey = track.artworkUri ?: "__placeholder__"
             if (!deferHeavyWork && lastArtworkKey != artKey) {
@@ -636,6 +654,7 @@ class PlayerStyle5Controller(
             binding.btnStyle5Favorite.isEnabled = false
             binding.btnStyle5Favorite.setImageResource(R.drawable.ic_heart_outline)
             binding.btnStyle5Favorite.imageTintList = ColorStateList.valueOf(0x66FFFFFF)
+            renderInlineDownloadButton(null, palette.accent)
             if (!deferHeavyWork && lastArtworkKey != "__empty__") {
                 lastArtworkKey = "__empty__"
                 binding.ivStyle5LyricsArt.setImageResource(R.drawable.artwork_vixy_placeholder_1796229770135)
@@ -677,6 +696,51 @@ class PlayerStyle5Controller(
 
         if (state.theme.playerStyle == PlayerVisualStyle.STYLE_FIVE_HARMONIA || isLyricsOpen) {
             syncLyricsAndTicker(positionMs)
+        }
+        activeOptionsSheetUpdater?.invoke()
+    }
+
+    private fun renderInlineDownloadButton(track: Track?, accent: Int) {
+        if (track == null) {
+            binding.btnStyle5Download.isEnabled = false
+            binding.btnStyle5Download.setImageResource(R.drawable.ic_download)
+            binding.btnStyle5Download.imageTintList = ColorStateList.valueOf(0x66FFFFFF)
+            binding.thinStyle5DownloadProgress.visibility = View.GONE
+            return
+        }
+        binding.btnStyle5Download.isEnabled = true
+        val progress = latestDownloadProgress[track.id]
+        val isDownloading = track.id in latestDownloadingIds || progress != null
+        val trackBg = Color.argb(
+            68,
+            Color.red(adaptiveTheme.textPrimary),
+            Color.green(adaptiveTheme.textPrimary),
+            Color.blue(adaptiveTheme.textPrimary)
+        )
+        when {
+            track.sourceType == AudioSourceType.LOCAL -> {
+                binding.btnStyle5Download.setImageResource(R.drawable.ic_check)
+                binding.btnStyle5Download.imageTintList = ColorStateList.valueOf(adaptiveTheme.textSecondary)
+                binding.thinStyle5DownloadProgress.visibility = View.GONE
+            }
+            isDownloading -> {
+                val fraction = (progress ?: 0.02f).coerceIn(0.02f, 0.99f)
+                binding.btnStyle5Download.setImageResource(R.drawable.ic_download)
+                binding.btnStyle5Download.imageTintList = ColorStateList.valueOf(accent)
+                binding.thinStyle5DownloadProgress.visibility = View.VISIBLE
+                binding.thinStyle5DownloadProgress.setColors(trackColor = trackBg, fillColor = accent)
+                binding.thinStyle5DownloadProgress.setProgress(fraction)
+            }
+            track.isCachedOffline -> {
+                binding.btnStyle5Download.setImageResource(R.drawable.ic_check)
+                binding.btnStyle5Download.imageTintList = ColorStateList.valueOf(accent)
+                binding.thinStyle5DownloadProgress.visibility = View.GONE
+            }
+            else -> {
+                binding.btnStyle5Download.setImageResource(R.drawable.ic_download)
+                binding.btnStyle5Download.imageTintList = ColorStateList.valueOf(adaptiveTheme.textPrimary)
+                binding.thinStyle5DownloadProgress.visibility = View.GONE
+            }
         }
     }
 
@@ -881,6 +945,53 @@ class PlayerStyle5Controller(
         optBinding.rowStyle5OptVisualizer.setOnClickListener {
             dialog.dismiss()
             setVisualizerSheetOpen(true)
+        }
+
+        fun renderSheetDownloadRow() {
+            val activeTrack = currentTrackRef?.takeIf { it.id == track.id } ?: track
+            val accent = latestPalette?.accent ?: 0xFFA32D44.toInt()
+            val progress = latestDownloadProgress[activeTrack.id]
+            val isDownloading = activeTrack.id in latestDownloadingIds || progress != null
+            when {
+                activeTrack.sourceType == AudioSourceType.LOCAL -> {
+                    optBinding.tvStyle5OptDownload.text = context.getString(R.string.style2_menu_local_available)
+                    optBinding.ivStyle5OptDownload.setImageResource(R.drawable.ic_check)
+                    optBinding.ivStyle5OptDownload.imageTintList = ColorStateList.valueOf(0xB8FFFFFF.toInt())
+                    optBinding.thinStyle5OptDownloadProgress.visibility = View.GONE
+                }
+                isDownloading -> {
+                    val fraction = (progress ?: 0.02f).coerceIn(0.02f, 0.99f)
+                    val pct = (fraction * 100f).toInt().coerceIn(0, 99)
+                    optBinding.tvStyle5OptDownload.text = context.getString(R.string.style5_menu_download_progress_fmt, pct)
+                    optBinding.ivStyle5OptDownload.setImageResource(R.drawable.ic_download)
+                    optBinding.ivStyle5OptDownload.imageTintList = ColorStateList.valueOf(accent)
+                    optBinding.thinStyle5OptDownloadProgress.visibility = View.VISIBLE
+                    optBinding.thinStyle5OptDownloadProgress.setColors(trackColor = 0x44FFFFFF, fillColor = accent)
+                    optBinding.thinStyle5OptDownloadProgress.setProgress(fraction)
+                }
+                activeTrack.isCachedOffline -> {
+                    optBinding.tvStyle5OptDownload.text = context.getString(R.string.style2_menu_downloaded_remove)
+                    optBinding.ivStyle5OptDownload.setImageResource(R.drawable.ic_check)
+                    optBinding.ivStyle5OptDownload.imageTintList = ColorStateList.valueOf(accent)
+                    optBinding.thinStyle5OptDownloadProgress.visibility = View.GONE
+                }
+                else -> {
+                    optBinding.tvStyle5OptDownload.text = context.getString(R.string.style2_menu_download_track)
+                    optBinding.ivStyle5OptDownload.setImageResource(R.drawable.ic_download)
+                    optBinding.ivStyle5OptDownload.imageTintList = ColorStateList.valueOf(Color.WHITE)
+                    optBinding.thinStyle5OptDownloadProgress.visibility = View.GONE
+                }
+            }
+        }
+        renderSheetDownloadRow()
+        activeOptionsSheetUpdater = {
+            if (dialog.isShowing) renderSheetDownloadRow()
+        }
+        dialog.setOnDismissListener { activeOptionsSheetUpdater = null }
+
+        optBinding.rowStyle5OptDownload.setOnClickListener {
+            dialog.dismiss()
+            onToggleDownloadTrack(track)
         }
         optBinding.rowStyle5OptEffects.setOnClickListener {
             dialog.dismiss()

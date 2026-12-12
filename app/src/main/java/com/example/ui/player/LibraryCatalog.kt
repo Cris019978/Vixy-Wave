@@ -38,12 +38,22 @@ object LibraryCatalog {
 
     const val DEFAULT_UNKNOWN_ALBUM = "Álbum desconocido"
 
-    fun tracksForCategory(category: LibraryCategoryId, allTracks: List<Track>): List<Track> {
+    fun tracksForCategory(
+        category: LibraryCategoryId,
+        allTracks: List<Track>,
+        activeDownloadingTracks: List<Track> = emptyList()
+    ): List<Track> {
         return when (category) {
-            LibraryCategoryId.DOWNLOADS ->
-                allTracks
+            LibraryCategoryId.DOWNLOADS -> {
+                val cachedTracks = allTracks
                     .filter { it.sourceType != AudioSourceType.LOCAL && it.isCachedOffline }
                     .reversed()
+                val cachedIds = cachedTracks.map { it.id }.toHashSet()
+                val inProgress = activeDownloadingTracks
+                    .filter { it.sourceType != AudioSourceType.LOCAL && it.id !in cachedIds }
+                    .distinctBy { it.id }
+                (inProgress + cachedTracks).distinctBy { it.id }
+            }
             LibraryCategoryId.LOCAL ->
                 allTracks
                     .filter { it.sourceType == AudioSourceType.LOCAL }
@@ -86,9 +96,14 @@ object LibraryCatalog {
     fun buildCategorySummaries(
         allTracks: List<Track>,
         userPlaylists: List<UserPlaylist>,
-        unknownAlbumLabel: String = DEFAULT_UNKNOWN_ALBUM
+        unknownAlbumLabel: String = DEFAULT_UNKNOWN_ALBUM,
+        activeDownloadingTracks: List<Track> = emptyList()
     ): List<LibraryCategorySummary> {
-        val downloads = tracksForCategory(LibraryCategoryId.DOWNLOADS, allTracks)
+        val downloads = tracksForCategory(
+            category = LibraryCategoryId.DOWNLOADS,
+            allTracks = allTracks,
+            activeDownloadingTracks = activeDownloadingTracks
+        )
         val local = tracksForCategory(LibraryCategoryId.LOCAL, allTracks)
         val favorites = tracksForCategory(LibraryCategoryId.FAVORITES, allTracks)
         val recents = tracksForCategory(LibraryCategoryId.RECENTS, allTracks)

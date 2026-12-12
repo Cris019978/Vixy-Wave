@@ -99,6 +99,7 @@ class PlayerStyle2Controller(
     private var latestLyricsState: LyricsLoadState = LyricsLoadState.Idle
     private var latestLyricsOffsetMs: Long = 0L
     private var latestDownloadingIds: Set<String> = emptySet()
+    private var latestDownloadProgress: Map<String, Float> = emptyMap()
     private var latestSleepTimerMinutes: Int? = null
     private var currentArtworkStyle: ArtworkDisplayStyle = ArtworkDisplayStyle.PHOTO_AMBIENT
     private var latestAmbientPalette: ArtworkAmbientPalette = ArtworkColorExtractor.DEFAULT_PALETTE
@@ -346,6 +347,9 @@ class PlayerStyle2Controller(
         binding.btnStyle2Repeat.setOnClickListener { onCycleRepeat() }
 
         binding.btnStyle2Favorite.setOnClickListener { onToggleFavorite() }
+        binding.btnStyle2Download.setOnClickListener {
+            currentTrackRef?.let(onToggleDownloadTrack)
+        }
         binding.btnStyle2Like.setOnClickListener { onToggleFavorite() }
         binding.btnStyle2Dislike.setOnClickListener { onDislikeCurrent() }
         binding.btnStyle2AddQueue.setOnClickListener {
@@ -724,11 +728,13 @@ class PlayerStyle2Controller(
         palette: VeyraResolvedColors,
         downloadingIds: Set<String>,
         sleepTimerMinutes: Int?,
-        deferHeavyWork: Boolean = false
+        deferHeavyWork: Boolean = false,
+        downloadProgress: Map<String, Float> = emptyMap()
     ) {
         latestState = state
         latestPalette = palette
         latestDownloadingIds = downloadingIds
+        latestDownloadProgress = downloadProgress
         latestSleepTimerMinutes = sleepTimerMinutes
 
         val track = state.currentTrack
@@ -820,6 +826,7 @@ class PlayerStyle2Controller(
             binding.btnStyle2Like.imageTintList = ColorStateList.valueOf(
                 if (track.isFavorite) palette.accent else 0xBDFFFFFF.toInt()
             )
+            renderInlineDownloadButton(track, palette.accent)
 
             val artKey = track.artworkUri ?: "__placeholder__"
             if (!deferHeavyWork && lastArtworkKey != artKey) {
@@ -861,6 +868,7 @@ class PlayerStyle2Controller(
             binding.btnStyle2Favorite.setImageResource(R.drawable.ic_heart_outline)
             binding.btnStyle2Favorite.imageTintList = ColorStateList.valueOf(0x66FFFFFF)
             binding.btnStyle2Like.imageTintList = ColorStateList.valueOf(0x66FFFFFF)
+            renderInlineDownloadButton(null, palette.accent)
             if (lastArtworkKey != "__empty__") {
                 lastArtworkKey = "__empty__"
                 binding.ivStyle2Artwork75.setImageResource(R.drawable.artwork_vixy_placeholder_1796229770135)
@@ -1005,6 +1013,44 @@ class PlayerStyle2Controller(
         }
     }
 
+    private fun renderInlineDownloadButton(track: Track?, accent: Int) {
+        if (track == null) {
+            binding.btnStyle2Download.isEnabled = false
+            binding.btnStyle2Download.setImageResource(R.drawable.ic_download)
+            binding.btnStyle2Download.imageTintList = ColorStateList.valueOf(0x66FFFFFF)
+            binding.thinStyle2DownloadProgress.visibility = View.GONE
+            return
+        }
+        binding.btnStyle2Download.isEnabled = true
+        val progress = latestDownloadProgress[track.id]
+        val isDownloading = track.id in latestDownloadingIds || progress != null
+        when {
+            track.sourceType == AudioSourceType.LOCAL -> {
+                binding.btnStyle2Download.setImageResource(R.drawable.ic_check)
+                binding.btnStyle2Download.imageTintList = ColorStateList.valueOf(0xB8FFFFFF.toInt())
+                binding.thinStyle2DownloadProgress.visibility = View.GONE
+            }
+            isDownloading -> {
+                val fraction = (progress ?: 0.02f).coerceIn(0.02f, 0.99f)
+                binding.btnStyle2Download.setImageResource(R.drawable.ic_download)
+                binding.btnStyle2Download.imageTintList = ColorStateList.valueOf(accent)
+                binding.thinStyle2DownloadProgress.visibility = View.VISIBLE
+                binding.thinStyle2DownloadProgress.setColors(trackColor = 0x44FFFFFF, fillColor = accent)
+                binding.thinStyle2DownloadProgress.setProgress(fraction)
+            }
+            track.isCachedOffline -> {
+                binding.btnStyle2Download.setImageResource(R.drawable.ic_check)
+                binding.btnStyle2Download.imageTintList = ColorStateList.valueOf(accent)
+                binding.thinStyle2DownloadProgress.visibility = View.GONE
+            }
+            else -> {
+                binding.btnStyle2Download.setImageResource(R.drawable.ic_download)
+                binding.btnStyle2Download.imageTintList = ColorStateList.valueOf(Color.WHITE)
+                binding.thinStyle2DownloadProgress.visibility = View.GONE
+            }
+        }
+    }
+
     private fun syncMenuDownloadAndTimerLabels() {
         val track = currentTrackRef
         val accent = latestPalette?.accent ?: 0xFFA32D44.toInt()
@@ -1020,30 +1066,41 @@ class PlayerStyle2Controller(
             binding.tvStyle2MenuDownloadLabel.text = context.getString(R.string.style2_menu_download_track)
             binding.ivStyle2MenuDownloadIcon.setImageResource(R.drawable.ic_download)
             binding.ivStyle2MenuDownloadIcon.imageTintList = ColorStateList.valueOf(0x66FFFFFF)
+            binding.thinStyle2MenuDownloadProgress.visibility = View.GONE
             return
         }
 
         binding.rowStyle2MenuDownload.isEnabled = true
+        val progress = latestDownloadProgress[track.id]
+        val isDownloading = track.id in latestDownloadingIds || progress != null
         when {
             track.sourceType == AudioSourceType.LOCAL -> {
                 binding.tvStyle2MenuDownloadLabel.text = context.getString(R.string.style2_menu_local_available)
                 binding.ivStyle2MenuDownloadIcon.setImageResource(R.drawable.ic_check)
                 binding.ivStyle2MenuDownloadIcon.imageTintList = ColorStateList.valueOf(0xB8FFFFFF.toInt())
+                binding.thinStyle2MenuDownloadProgress.visibility = View.GONE
             }
-            track.id in latestDownloadingIds -> {
-                binding.tvStyle2MenuDownloadLabel.text = context.getString(R.string.style2_menu_downloading)
+            isDownloading -> {
+                val fraction = (progress ?: 0.02f).coerceIn(0.02f, 0.99f)
+                val pct = (fraction * 100f).toInt().coerceIn(0, 99)
+                binding.tvStyle2MenuDownloadLabel.text = context.getString(R.string.style5_menu_download_progress_fmt, pct)
                 binding.ivStyle2MenuDownloadIcon.setImageResource(R.drawable.ic_download)
                 binding.ivStyle2MenuDownloadIcon.imageTintList = ColorStateList.valueOf(accent)
+                binding.thinStyle2MenuDownloadProgress.visibility = View.VISIBLE
+                binding.thinStyle2MenuDownloadProgress.setColors(trackColor = 0x44FFFFFF, fillColor = accent)
+                binding.thinStyle2MenuDownloadProgress.setProgress(fraction)
             }
             track.isCachedOffline -> {
                 binding.tvStyle2MenuDownloadLabel.text = context.getString(R.string.style2_menu_downloaded_remove)
                 binding.ivStyle2MenuDownloadIcon.setImageResource(R.drawable.ic_check)
                 binding.ivStyle2MenuDownloadIcon.imageTintList = ColorStateList.valueOf(accent)
+                binding.thinStyle2MenuDownloadProgress.visibility = View.GONE
             }
             else -> {
                 binding.tvStyle2MenuDownloadLabel.text = context.getString(R.string.style2_menu_download_track)
                 binding.ivStyle2MenuDownloadIcon.setImageResource(R.drawable.ic_download)
                 binding.ivStyle2MenuDownloadIcon.imageTintList = ColorStateList.valueOf(Color.WHITE)
+                binding.thinStyle2MenuDownloadProgress.visibility = View.GONE
             }
         }
     }

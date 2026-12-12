@@ -509,6 +509,14 @@
                             android:text="@string/style4_download_sub"
                             android:textColor="#8EFFFFFF"
                             android:textSize="12sp" />
+
+                        <com.example.ui.views.ThinDownloadLineView
+                            android:id="@+id/thinStyle4OptDownloadProgress"
+                            android:layout_width="match_parent"
+                            android:layout_height="2.5dp"
+                            android:layout_marginTop="4dp"
+                            android:visibility="gone"
+                            tools:visibility="visible" />
                     </LinearLayout>
 
                     <ImageView

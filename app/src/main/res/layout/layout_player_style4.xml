@@ -376,6 +376,33 @@
                     tools:visibility="visible" />
             </LinearLayout>
 
+            <FrameLayout
+                android:layout_width="48dp"
+                android:layout_height="48dp">
+
+                <ImageButton
+                    android:id="@+id/btnStyle4Download"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/cd_download_track"
+                    android:paddingHorizontal="12dp"
+                    android:paddingTop="10dp"
+                    android:paddingBottom="14dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_download"
+                    app:tint="@color/vixy_text_primary" />
+
+                <com.example.ui.views.ThinDownloadLineView
+                    android:id="@+id/thinStyle4DownloadProgress"
+                    android:layout_width="24dp"
+                    android:layout_height="2.5dp"
+                    android:layout_gravity="bottom|center_horizontal"
+                    android:layout_marginBottom="6dp"
+                    android:visibility="gone"
+                    tools:visibility="visible" />
+            </FrameLayout>
+
             <ImageButton
                 android:id="@+id/btnStyle4Favorite"
                 android:layout_width="44dp"
