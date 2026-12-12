@@ -16,3 +16,8 @@
 local.properties
 .env
 debug.keystore
+.aistudio/
+.build-outputs/
+dist-apks/
+public/assets/aistudio/
+
