@@ -30,23 +30,27 @@ interface SpotifyApiService {
     suspend fun search(query: String, type: String = "track", limit: Int = 20): List<SpotifyTrackDto>
 }
 
-class SpotifyCredentialsMissingException : IOException(
-    "Configura SPOTIFY_CLIENT_ID y SPOTIFY_CLIENT_SECRET en Secrets para buscar en Spotify."
+class SpotifyCredentialsMissingException(
+    debugDetails: String = ""
+) : IOException(
+    "Configura SPOTIFY_CLIENT_ID y SPOTIFY_CLIENT_SECRET en Secrets para buscar en Spotify.$debugDetails"
 )
 
 class SpotifyApiAuthException(
     val statusCode: Int,
+    val responseBody: String? = null,
     message: String = "Spotify rechazó la autorización (HTTP $statusCode)."
 ) : IOException(message)
 
 /**
  * Decoupled OkHttp implementation of [SpotifyApiService] using Spotify Web API Client Credentials.
- * Reads credentials safely from [BuildConfig] (populated via AI Studio Secrets / .env).
+ * Reads credentials directly from the module [BuildConfig] (`com.example.BuildConfig`).
  */
 class OkHttpSpotifyApiService(
     private val httpClient: OkHttpClient,
-    private val clientIdProvider: () -> String = { readBuildConfigSecret("SPOTIFY_CLIENT_ID") },
-    private val clientSecretProvider: () -> String = { readBuildConfigSecret("SPOTIFY_CLIENT_SECRET") }
+    private val clientIdProvider: () -> String = { BuildConfig.SPOTIFY_CLIENT_ID },
+    private val clientSecretProvider: () -> String = { BuildConfig.SPOTIFY_CLIENT_SECRET },
+    private val isDebugProvider: () -> Boolean = { BuildConfig.DEBUG }
 ) : SpotifyApiService {
 
     @Volatile
@@ -79,19 +83,23 @@ class OkHttpSpotifyApiService(
                     .build()
                 httpClient.newCall(retryReq).execute().use { retryResp ->
                     if (retryResp.code in setOf(400, 401, 403)) {
-                        throw SpotifyApiAuthException(retryResp.code)
+                        val errBody = retryResp.body?.string().orEmpty().trim().take(300)
+                        throw SpotifyApiAuthException(retryResp.code, responseBody = errBody)
                     }
                     if (!retryResp.isSuccessful) {
-                        throw IOException("Spotify search failed (${retryResp.code})")
+                        val errBody = retryResp.body?.string().orEmpty().trim().take(300)
+                        throw IOException("Spotify search failed (HTTP ${retryResp.code}): $errBody")
                     }
                     return parseTracksResponse(retryResp.body?.string().orEmpty())
                 }
             }
             if (response.code == 403) {
-                throw SpotifyApiAuthException(response.code)
+                val errBody = response.body?.string().orEmpty().trim().take(300)
+                throw SpotifyApiAuthException(response.code, responseBody = errBody)
             }
             if (!response.isSuccessful) {
-                throw IOException("Spotify search failed (${response.code})")
+                val errBody = response.body?.string().orEmpty().trim().take(300)
+                throw IOException("Spotify search failed (HTTP ${response.code}): $errBody")
             }
             return parseTracksResponse(response.body?.string().orEmpty())
         }
@@ -107,12 +115,27 @@ class OkHttpSpotifyApiService(
 
         val clientId = clientIdProvider().trim().trim('"', '\'')
         val clientSecret = clientSecretProvider().trim().trim('"', '\'')
-        if (clientId.isEmpty() ||
-            clientSecret.isEmpty() ||
-            clientId.equals("SPOTIFY_CLIENT_ID_PLACEHOLDER", ignoreCase = true) ||
+        val idMissing = clientId.isEmpty() ||
+            clientId.equals("SPOTIFY_CLIENT_ID_PLACEHOLDER", ignoreCase = true)
+        val secretMissing = clientSecret.isEmpty() ||
             clientSecret.equals("SPOTIFY_CLIENT_SECRET_PLACEHOLDER", ignoreCase = true)
-        ) {
-            throw SpotifyCredentialsMissingException()
+        if (idMissing || secretMissing) {
+            val debugDetails = if (isDebugProvider()) {
+                val idState = when {
+                    clientId.isEmpty() -> "vacío"
+                    clientId.equals("SPOTIFY_CLIENT_ID_PLACEHOLDER", ignoreCase = true) -> "PLACEHOLDER"
+                    else -> "OK (len=${clientId.length})"
+                }
+                val secretState = when {
+                    clientSecret.isEmpty() -> "vacío"
+                    clientSecret.equals("SPOTIFY_CLIENT_SECRET_PLACEHOLDER", ignoreCase = true) -> "PLACEHOLDER"
+                    else -> "OK (len=${clientSecret.length})"
+                }
+                "\n[DEBUG] BuildConfig(${BuildConfig.APPLICATION_ID}): SPOTIFY_CLIENT_ID=$idState, SPOTIFY_CLIENT_SECRET=$secretState"
+            } else {
+                ""
+            }
+            throw SpotifyCredentialsMissingException(debugDetails)
         }
 
         val encodedAuth = Credentials.basic(clientId, clientSecret, Charsets.UTF_8)
@@ -128,13 +151,16 @@ class OkHttpSpotifyApiService(
             .build()
 
         httpClient.newCall(request).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
             if (response.code in setOf(400, 401, 403)) {
-                throw SpotifyApiAuthException(response.code)
+                throw SpotifyApiAuthException(
+                    statusCode = response.code,
+                    responseBody = raw.trim().take(300)
+                )
             }
             if (!response.isSuccessful) {
-                throw IOException("Spotify token request failed (${response.code})")
+                throw IOException("accounts.spotify.com/api/token HTTP ${response.code}: ${raw.trim().take(300)}")
             }
-            val raw = response.body?.string().orEmpty()
             val json = JSONObject(raw)
             val accessToken = json.optString("access_token")
             if (accessToken.isBlank()) {
@@ -209,13 +235,6 @@ class OkHttpSpotifyApiService(
             )
         }
         return result
-    }
-
-    companion object {
-        internal fun readBuildConfigSecret(fieldName: String): String =
-            runCatching {
-                BuildConfig::class.java.getField(fieldName).get(null) as? String
-            }.getOrNull().orEmpty()
     }
 }
 

@@ -2760,21 +2760,23 @@ class ExampleUnitTest {
             assertEquals(2, tokenCalls)
             assertEquals(2, searchCalls)
 
-            // Placeholder credentials must fail fast with SpotifyCredentialsMissingException
+            // Placeholder credentials must fail fast with SpotifyCredentialsMissingException and debug diagnostics
             val unconfiguredApi = com.vixy.metadata.spotify.OkHttpSpotifyApiService(
                 httpClient = mockClient,
                 clientIdProvider = { "SPOTIFY_CLIENT_ID_PLACEHOLDER" },
-                clientSecretProvider = { "SPOTIFY_CLIENT_SECRET_PLACEHOLDER" }
+                clientSecretProvider = { "" },
+                isDebugProvider = { true }
             )
-            var threwMissing = false
+            var missingMsg = ""
             try {
                 unconfiguredApi.search("test")
-            } catch (_: com.vixy.metadata.spotify.SpotifyCredentialsMissingException) {
-                threwMissing = true
+            } catch (e: com.vixy.metadata.spotify.SpotifyCredentialsMissingException) {
+                missingMsg = e.message.orEmpty()
             }
-            assertTrue(threwMissing)
+            assertTrue(missingMsg.contains("SPOTIFY_CLIENT_ID=PLACEHOLDER"))
+            assertTrue(missingMsg.contains("SPOTIFY_CLIENT_SECRET=vacío"))
 
-            // HTTP 400 on /api/token must fail with SpotifyApiAuthException
+            // HTTP 400 on /api/token must fail with SpotifyApiAuthException preserving responseBody
             val badCredClient = okhttp3.OkHttpClient.Builder()
                 .addInterceptor { chain ->
                     okhttp3.Response.Builder()
@@ -2798,7 +2800,8 @@ class ExampleUnitTest {
             try {
                 badApi.search("test")
             } catch (e: com.vixy.metadata.spotify.SpotifyApiAuthException) {
-                threwAuth = e.statusCode == 400
+                threwAuth = e.statusCode == 400 &&
+                    e.responseBody.orEmpty().contains("invalid_client")
             }
             assertTrue(threwAuth)
         }

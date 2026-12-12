@@ -685,16 +685,33 @@ class TrackRepository(
                 )
             )
         } catch (authError: com.vixy.metadata.spotify.SpotifyApiAuthException) {
+            val debugDetails = if (com.example.BuildConfig.DEBUG) {
+                val bodyPart = authError.responseBody?.takeIf { it.isNotBlank() } ?: "<sin cuerpo>"
+                "\n[DEBUG] accounts.spotify.com/api/token HTTP ${authError.statusCode}: $bodyPart"
+            } else {
+                ""
+            }
             RemoteLoadState.Error(
                 RemoteSourceError.ConfigurationRequired(
-                    "Spotify rechazó la autorización (HTTP ${authError.statusCode}). Revisa tus credenciales en Secrets.",
+                    "Spotify rechazó la autorización (HTTP ${authError.statusCode}). Revisa tus credenciales en Secrets.$debugDetails",
                     authError
                 )
             )
         } catch (remoteError: RemoteSourceError) {
             RemoteLoadState.Error(remoteError)
         } catch (t: Throwable) {
-            RemoteLoadState.Error(RemoteSourceError.NetworkUnavailable(t))
+            if (com.example.BuildConfig.DEBUG) {
+                val baseMsg = RemoteSourceError.NetworkUnavailable(t).userMessage
+                val detail = t.message?.takeIf { it.isNotBlank() } ?: t::class.java.simpleName
+                RemoteLoadState.Error(
+                    RemoteSourceError.ConfigurationRequired(
+                        "$baseMsg\n[DEBUG] ${t::class.java.simpleName}: $detail",
+                        t
+                    )
+                )
+            } else {
+                RemoteLoadState.Error(RemoteSourceError.NetworkUnavailable(t))
+            }
         }
     }
 
