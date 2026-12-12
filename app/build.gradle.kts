@@ -1,4 +1,7 @@
+import com.android.build.api.variant.BuildConfigField
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.io.StringReader
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -78,6 +81,41 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+}
+
+// Track .env and environment variables with Configuration-Cache-safe providers so
+// SPOTIFY_CLIENT_ID / SPOTIFY_CLIENT_SECRET never stick to stale .env.example placeholders.
+val rootDotEnvProvider = providers.fileContents(rootProject.layout.projectDirectory.file(".env")).asText
+val spotifyEnvProviders = listOf("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET").associateWith { key ->
+  providers.environmentVariable(key)
+}
+
+fun parseDotEnvCredential(rawEnvText: String?, key: String): String? {
+  if (rawEnvText.isNullOrBlank()) return null
+  val props = Properties()
+  props.load(StringReader(rawEnvText))
+  return props.getProperty(key)?.trim()?.trim('"', '\'')?.takeIf {
+    it.isNotEmpty() && !it.equals("${key}_PLACEHOLDER", ignoreCase = true)
+  }
+}
+
+androidComponents {
+  onVariants { variant ->
+    val dotEnvText = rootDotEnvProvider.orNull
+    spotifyEnvProviders.forEach { (key, envProvider) ->
+      val fromEnv = envProvider.orNull?.trim()?.trim('"', '\'')?.takeIf {
+        it.isNotEmpty() && !it.equals("${key}_PLACEHOLDER", ignoreCase = true)
+      }
+      val resolved = fromEnv ?: parseDotEnvCredential(dotEnvText, key)
+      if (resolved != null) {
+        val escaped = resolved.replace("\\", "\\\\").replace("\"", "\\\"")
+        variant.buildConfigFields?.put(
+          key,
+          BuildConfigField("String", "\"$escaped\"", "Spotify credential")
+        )
+      }
+    }
+  }
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }

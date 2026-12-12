@@ -132,18 +132,24 @@ class VixyModularBridge(
             }
         return when (resolved) {
             is ResolvedAudio.Ready -> {
+                val isLocalQualityLabel = resolved.qualityLabel.startsWith("Local", ignoreCase = true)
                 val detected = com.vixy.audio.codec.CodecDetector.detect(
-                    explicitCodec = resolved.qualityLabel,
+                    explicitCodec = if (isLocalQualityLabel) null else resolved.qualityLabel,
                     urlOrExtension = resolved.uriOrUrl
                 )
                 val parsedBitrate = Regex("""(\d+)\s*k""", RegexOption.IGNORE_CASE)
                     .find(resolved.qualityLabel)?.groupValues?.getOrNull(1)?.toIntOrNull()
                     ?: track.bitrateKbps
                     ?: 128
+                val resolvedCodec = when {
+                    detected.isKnown -> detected.canonicalName
+                    !isLocalQualityLabel && detected.canonicalName != "UNKNOWN" -> detected.canonicalName
+                    else -> track.codec
+                }
                 com.example.data.model.ResolvedAudioStream(
                     trackId = track.id,
                     streamUrl = resolved.uriOrUrl,
-                    codec = if (detected.isKnown) detected.canonicalName else track.codec,
+                    codec = resolvedCodec,
                     bitrateKbps = parsedBitrate,
                     sampleRateHz = track.sampleRateHz ?: 44100,
                     requiredUserAgent = resolved.headers["User-Agent"]

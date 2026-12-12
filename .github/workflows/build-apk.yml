@@ -71,13 +71,15 @@ jobs:
         run: |
           if [ -n "$SPOTIFY_CLIENT_ID" ] && [ -n "$SPOTIFY_CLIENT_SECRET" ]; then
             printf 'SPOTIFY_CLIENT_ID=%s\nSPOTIFY_CLIENT_SECRET=%s\n' "$SPOTIFY_CLIENT_ID" "$SPOTIFY_CLIENT_SECRET" > .env
+          else
+            echo "::warning::SPOTIFY_CLIENT_ID y/o SPOTIFY_CLIENT_SECRET no están configurados en GitHub Repository Secrets; la búsqueda de Spotify en este APK mostrará el aviso de configuración."
           fi
 
       - name: Run JVM unit tests
-        run: ./gradlew :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" --no-daemon
+        run: ./gradlew :app:testDebugUnitTest --tests "com.example.ExampleUnitTest" --no-daemon --no-configuration-cache
 
       - name: Build Debug & Release APKs
-        run: ./gradlew :app:assembleDebug :app:assembleRelease --no-daemon
+        run: ./gradlew :app:assembleDebug :app:assembleRelease --no-daemon --no-configuration-cache
 
       - name: Package APK artifacts
         run: |

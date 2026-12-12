@@ -83,7 +83,7 @@ object AudioQualitySelector {
         codec.equals("FLAC", ignoreCase = true) -> 4
         codec.equals("OPUS", ignoreCase = true) -> 3
         codec.equals("M4A", ignoreCase = true) || codec.equals("AAC", ignoreCase = true) -> 2
-        codec.equals("WEBM", ignoreCase = true) -> 1
+        codec.equals("MP3", ignoreCase = true) || codec.equals("WEBM", ignoreCase = true) -> 1
         else -> 0
     }
 }
