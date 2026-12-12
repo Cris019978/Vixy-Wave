@@ -37,6 +37,8 @@ import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.AudioTrackType
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
 
 class ExampleUnitTest {
 
@@ -2668,4 +2670,136 @@ class ExampleUnitTest {
         assertFalse(localTrack.isSpotifyOrigin())
         assertFalse(localTrack.isYoutubeOrigin())
     }
+
+    @Test
+    fun `spotify okhttp service exchanges credentials for bearer token, refreshes 401, and classifies auth failures`() =
+        kotlinx.coroutines.runBlocking {
+            var tokenCalls = 0
+            var searchCalls = 0
+            val mockClient = okhttp3.OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    val req = chain.request()
+                    val path = req.url.encodedPath
+                    val mediaType = "application/json".toMediaType()
+                    when {
+                        path == "/api/token" -> {
+                            tokenCalls++
+                            val authHeader = req.header("Authorization").orEmpty()
+                            assertTrue(authHeader.startsWith("Basic "))
+                            val issuedToken = "tok_$tokenCalls"
+                            okhttp3.Response.Builder()
+                                .request(req)
+                                .protocol(okhttp3.Protocol.HTTP_1_1)
+                                .code(200)
+                                .message("OK")
+                                .body(
+                                    """{"access_token":"$issuedToken","expires_in":3600}"""
+                                        .toResponseBody(mediaType)
+                                )
+                                .build()
+                        }
+                        path == "/v1/search" -> {
+                            searchCalls++
+                            val auth = req.header("Authorization").orEmpty()
+                            if (searchCalls == 1) {
+                                // Simulate expired token on first search attempt -> triggers refresh
+                                assertEquals("Bearer tok_1", auth)
+                                okhttp3.Response.Builder()
+                                    .request(req)
+                                    .protocol(okhttp3.Protocol.HTTP_1_1)
+                                    .code(401)
+                                    .message("Unauthorized")
+                                    .body("""{"error":{"status":401}}""".toResponseBody(mediaType))
+                                    .build()
+                            } else {
+                                assertEquals("Bearer tok_2", auth)
+                                okhttp3.Response.Builder()
+                                    .request(req)
+                                    .protocol(okhttp3.Protocol.HTTP_1_1)
+                                    .code(200)
+                                    .message("OK")
+                                    .body(
+                                        """
+                                        {
+                                          "tracks": {
+                                            "items": [
+                                              {
+                                                "id": "liveSp1",
+                                                "name": "Digital Love",
+                                                "duration_ms": 301000,
+                                                "artists": [{ "name": "Daft Punk" }],
+                                                "album": {
+                                                  "name": "Discovery",
+                                                  "images": [{ "url": "https://i.scdn.co/dl.jpg", "width": 640, "height": 640 }]
+                                                },
+                                                "external_ids": { "isrc": "GBDUW0000059" }
+                                              }
+                                            ]
+                                          }
+                                        }
+                                        """.trimIndent().toResponseBody(mediaType)
+                                    )
+                                    .build()
+                            }
+                        }
+                        else -> error("Unexpected path: $path")
+                    }
+                }
+                .build()
+
+            val api = com.vixy.metadata.spotify.OkHttpSpotifyApiService(
+                httpClient = mockClient,
+                clientIdProvider = { "client_id_test" },
+                clientSecretProvider = { "client_secret_test" }
+            )
+            val provider = com.vixy.metadata.spotify.SpotifyMetadataProvider(api)
+            val tracks = provider.searchTracks("Digital Love Daft Punk")
+            assertEquals(1, tracks.size)
+            assertEquals("sp_liveSp1", tracks[0].id)
+            assertEquals("GBDUW0000059", tracks[0].isrc)
+            assertEquals(2, tokenCalls)
+            assertEquals(2, searchCalls)
+
+            // Placeholder credentials must fail fast with SpotifyCredentialsMissingException
+            val unconfiguredApi = com.vixy.metadata.spotify.OkHttpSpotifyApiService(
+                httpClient = mockClient,
+                clientIdProvider = { "SPOTIFY_CLIENT_ID_PLACEHOLDER" },
+                clientSecretProvider = { "SPOTIFY_CLIENT_SECRET_PLACEHOLDER" }
+            )
+            var threwMissing = false
+            try {
+                unconfiguredApi.search("test")
+            } catch (_: com.vixy.metadata.spotify.SpotifyCredentialsMissingException) {
+                threwMissing = true
+            }
+            assertTrue(threwMissing)
+
+            // HTTP 400 on /api/token must fail with SpotifyApiAuthException
+            val badCredClient = okhttp3.OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    okhttp3.Response.Builder()
+                        .request(chain.request())
+                        .protocol(okhttp3.Protocol.HTTP_1_1)
+                        .code(400)
+                        .message("Bad Request")
+                        .body(
+                            """{"error":"invalid_client"}"""
+                                .toResponseBody("application/json".toMediaType())
+                        )
+                        .build()
+                }
+                .build()
+            val badApi = com.vixy.metadata.spotify.OkHttpSpotifyApiService(
+                httpClient = badCredClient,
+                clientIdProvider = { "bad_id" },
+                clientSecretProvider = { "bad_secret" }
+            )
+            var threwAuth = false
+            try {
+                badApi.search("test")
+            } catch (e: com.vixy.metadata.spotify.SpotifyApiAuthException) {
+                threwAuth = e.statusCode == 400
+            }
+            assertTrue(threwAuth)
+        }
 }

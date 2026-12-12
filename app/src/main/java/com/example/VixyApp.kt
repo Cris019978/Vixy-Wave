@@ -51,7 +51,14 @@ class VixyApp : Application() {
         modularBridge = com.example.playback.VixyModularBridge(
             context = this,
             localProvider = localProvider,
-            newPipeClient = newPipeCatalogClient
+            newPipeClient = newPipeCatalogClient,
+            fallbackTrackLookup = { trackId ->
+                database.trackDao().getTrackById(trackId)?.toDomain()?.let { domainTrack ->
+                    with(com.example.playback.VixyModularBridge.Companion) {
+                        domainTrack.toVixyTrack()
+                    }
+                }
+            }
         )
 
         val youtubeProvider = YoutubeOpenSourceProvider(

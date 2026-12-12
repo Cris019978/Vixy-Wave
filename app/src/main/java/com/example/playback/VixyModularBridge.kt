@@ -36,7 +36,8 @@ import kotlin.math.abs
 class VixyModularBridge(
     private val context: Context,
     private val localProvider: LocalMediaStoreProvider,
-    private val newPipeClient: NewPipeCatalogClient
+    private val newPipeClient: NewPipeCatalogClient,
+    private val fallbackTrackLookup: (suspend (String) -> VixyTrack?)? = null
 ) {
     val trackRegistry = VixyTrackRegistry()
     val resolutionCache = ResolvedAudioMemoryCache()
@@ -89,6 +90,9 @@ class VixyModularBridge(
         val trackId = VixyMediaItemMapper.extractTrackId(vixyTrackUri)
             ?: return CacheManager.ResolvedUriResult(uri = vixyTrackUri)
         val track = trackRegistry.get(trackId)
+            ?: runBlocking(Dispatchers.IO) { fallbackTrackLookup?.invoke(trackId) }?.also {
+                trackRegistry.put(it)
+            }
             ?: return CacheManager.ResolvedUriResult(uri = vixyTrackUri)
 
         resolutionCache.getValid(track.id)?.let { cached ->

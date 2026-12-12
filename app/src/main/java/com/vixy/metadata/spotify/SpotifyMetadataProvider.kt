@@ -4,13 +4,13 @@ import com.example.BuildConfig
 import com.vixy.core.model.AudioSourceType
 import com.vixy.core.model.MetadataProvider
 import com.vixy.core.model.VixyTrack
+import okhttp3.Credentials
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.IOException
 import java.net.URLEncoder
-import java.util.Base64
 
 // DTOs representativos de la respuesta de Spotify Web API
 data class SpotifyImageDto(val url: String, val width: Int?, val height: Int?)
@@ -33,6 +33,11 @@ interface SpotifyApiService {
 class SpotifyCredentialsMissingException : IOException(
     "Configura SPOTIFY_CLIENT_ID y SPOTIFY_CLIENT_SECRET en Secrets para buscar en Spotify."
 )
+
+class SpotifyApiAuthException(
+    val statusCode: Int,
+    message: String = "Spotify rechazó la autorización (HTTP $statusCode)."
+) : IOException(message)
 
 /**
  * Decoupled OkHttp implementation of [SpotifyApiService] using Spotify Web API Client Credentials.
@@ -73,11 +78,17 @@ class OkHttpSpotifyApiService(
                     .get()
                     .build()
                 httpClient.newCall(retryReq).execute().use { retryResp ->
+                    if (retryResp.code in setOf(400, 401, 403)) {
+                        throw SpotifyApiAuthException(retryResp.code)
+                    }
                     if (!retryResp.isSuccessful) {
                         throw IOException("Spotify search failed (${retryResp.code})")
                     }
                     return parseTracksResponse(retryResp.body?.string().orEmpty())
                 }
+            }
+            if (response.code == 403) {
+                throw SpotifyApiAuthException(response.code)
             }
             if (!response.isSuccessful) {
                 throw IOException("Spotify search failed (${response.code})")
@@ -98,14 +109,13 @@ class OkHttpSpotifyApiService(
         val clientSecret = clientSecretProvider().trim()
         if (clientId.isEmpty() ||
             clientSecret.isEmpty() ||
-            clientId == "SPOTIFY_CLIENT_ID_PLACEHOLDER" ||
-            clientSecret == "SPOTIFY_CLIENT_SECRET_PLACEHOLDER"
+            clientId.equals("SPOTIFY_CLIENT_ID_PLACEHOLDER", ignoreCase = true) ||
+            clientSecret.equals("SPOTIFY_CLIENT_SECRET_PLACEHOLDER", ignoreCase = true)
         ) {
             throw SpotifyCredentialsMissingException()
         }
 
-        val credentials = "$clientId:$clientSecret".toByteArray(Charsets.UTF_8)
-        val encodedAuth = Base64.getEncoder().encodeToString(credentials)
+        val encodedAuth = Credentials.basic(clientId, clientSecret, Charsets.UTF_8)
 
         val body = FormBody.Builder()
             .add("grant_type", "client_credentials")
@@ -113,11 +123,14 @@ class OkHttpSpotifyApiService(
 
         val request = Request.Builder()
             .url("https://accounts.spotify.com/api/token")
-            .header("Authorization", "Basic $encodedAuth")
+            .header("Authorization", encodedAuth)
             .post(body)
             .build()
 
         httpClient.newCall(request).execute().use { response ->
+            if (response.code in setOf(400, 401, 403)) {
+                throw SpotifyApiAuthException(response.code)
+            }
             if (!response.isSuccessful) {
                 throw IOException("Spotify token request failed (${response.code})")
             }

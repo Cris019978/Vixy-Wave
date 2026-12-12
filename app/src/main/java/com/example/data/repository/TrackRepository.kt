@@ -684,6 +684,13 @@ class TrackRepository(
                     missing
                 )
             )
+        } catch (authError: com.vixy.metadata.spotify.SpotifyApiAuthException) {
+            RemoteLoadState.Error(
+                RemoteSourceError.ConfigurationRequired(
+                    "Spotify rechazó la autorización (HTTP ${authError.statusCode}). Revisa tus credenciales en Secrets.",
+                    authError
+                )
+            )
         } catch (remoteError: RemoteSourceError) {
             RemoteLoadState.Error(remoteError)
         } catch (t: Throwable) {
