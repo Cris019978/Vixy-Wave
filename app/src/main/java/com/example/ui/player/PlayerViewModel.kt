@@ -205,6 +205,16 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val recommendationsState: StateFlow<RemoteLoadState<List<RecommendedPlaylist>>> =
         _recommendationsState.asStateFlow()
 
+    private val _audiusRecommendedPlaylists = MutableStateFlow<List<RecommendedPlaylist>>(emptyList())
+    val audiusRecommendedPlaylists: StateFlow<List<RecommendedPlaylist>> =
+        _audiusRecommendedPlaylists.asStateFlow()
+
+    private val _homeRecommendedSongs = MutableStateFlow<List<Track>>(emptyList())
+    val homeRecommendedSongs: StateFlow<List<Track>> = _homeRecommendedSongs.asStateFlow()
+
+    private val _yearMixesAndHits = MutableStateFlow<List<RecommendedPlaylist>>(emptyList())
+    val yearMixesAndHits: StateFlow<List<RecommendedPlaylist>> = _yearMixesAndHits.asStateFlow()
+
     private val _collectionDetail = MutableStateFlow<CollectionDetailState?>(null)
     val collectionDetail: StateFlow<CollectionDetailState?> = _collectionDetail.asStateFlow()
 
@@ -253,6 +263,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private var searchJob: Job? = null
     private var resolveJob: Job? = null
     private var recommendationJob: Job? = null
+    private var homeDiscoveryJob: Job? = null
     private var collectionDetailJob: Job? = null
     private var artistProfileJob: Job? = null
     private var artistAllSongsJob: Job? = null
@@ -362,6 +373,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     init {
         refreshCatalogs()
         loadRecommendations(RecommendationTopic.FOR_YOU)
+        loadHomeDiscoverySections()
         observeInitialQueueSeed()
         observeUserPlaylistsSync()
         observeActivePlaybackForPlayCounts()
@@ -534,6 +546,36 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         recommendationJob = viewModelScope.launch {
             _recommendationsState.value = RemoteLoadState.Loading()
             _recommendationsState.value = trackRepository.fetchRecommendedPlaylists(topic)
+        }
+    }
+
+    fun loadHomeDiscoverySections() {
+        homeDiscoveryJob?.cancel()
+        homeDiscoveryJob = viewModelScope.launch {
+            launch {
+                val audiusPlaylists = runCatching {
+                    trackRepository.fetchAudiusRecommendedPlaylists(limit = 10)
+                }.getOrDefault(emptyList())
+                if (audiusPlaylists.isNotEmpty()) {
+                    _audiusRecommendedPlaylists.value = audiusPlaylists
+                }
+            }
+            launch {
+                val songs = runCatching {
+                    trackRepository.fetchHomeRecommendedSongs(limit = 18)
+                }.getOrDefault(emptyList())
+                if (songs.isNotEmpty()) {
+                    _homeRecommendedSongs.value = songs
+                }
+            }
+            launch {
+                val yearMixes = runCatching {
+                    trackRepository.fetchYearMixesAndHits(limit = 6)
+                }.getOrDefault(emptyList())
+                if (yearMixes.isNotEmpty()) {
+                    _yearMixesAndHits.value = yearMixes
+                }
+            }
         }
     }
 

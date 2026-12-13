@@ -59,18 +59,26 @@ class ScoredStreamResolver(
 class CascadingAudioResolver(
     private val localResolver: AudioResolver,
     private val highQualityResolver: AudioResolver,
-    private val opusFallbackResolver: AudioResolver
+    private val opusFallbackResolver: AudioResolver,
+    private val directStreamResolver: AudioResolver? = null
 ) {
     suspend fun resolveForTrack(track: VixyTrack): ResolvedAudio {
         // 1. Archivo local primero (sin red, soporta lossless local si existe)
         localResolver.resolve(track)?.let { return it }
 
-        // 2. Intento de máxima calidad (FLAC / mayor fidelidad)
+        // 2. Stream directo de fuente abierta (ej. Audius /v1/tracks/{id}/stream) si aplica
+        directStreamResolver?.let { resolver ->
+            runCatching { resolver.resolve(track) }
+                .getOrNull()
+                ?.let { return it }
+        }
+
+        // 3. Intento de máxima calidad (FLAC / mayor fidelidad)
         runCatching { highQualityResolver.resolve(track) }
             .getOrNull()
             ?.let { return it }
 
-        // 3. Fallback automático a flujo ligero / Opus si falla o no hay alta calidad
+        // 4. Fallback automático a flujo ligero / Opus si falla o no hay alta calidad
         runCatching { opusFallbackResolver.resolve(track) }
             .getOrNull()
             ?.let { return it }

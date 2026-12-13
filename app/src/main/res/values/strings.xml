@@ -539,11 +539,22 @@
     <!-- Search Source Mode & Origin Logos -->
     <string name="search_source_youtube">YouTube</string>
     <string name="search_source_open_catalog">Deezer</string>
-    <string name="cd_search_source_toggle">Cambiar origen de búsqueda entre Deezer y YouTube</string>
+    <string name="search_source_audius">Audius</string>
+    <string name="cd_search_source_toggle">Cambiar origen de búsqueda entre Deezer, YouTube y Audius</string>
     <string name="search_hint_youtube">Buscar en YouTube...</string>
     <string name="search_hint_open_catalog">Buscar en Deezer / MusicBrainz...</string>
+    <string name="search_hint_audius">Buscar en Audius...</string>
     <string name="cd_source_open_catalog">Origen Deezer / MusicBrainz</string>
     <string name="cd_source_youtube">Origen YouTube</string>
+    <string name="cd_source_audius">Origen Audius</string>
+    <string name="home_audius_trending_section">Tendencias · Audius</string>
+    <string name="home_audius_trending_sub">Catálogo abierto</string>
+    <string name="home_audius_playlists_section">Playlists recomendadas · Audius</string>
+    <string name="home_audius_playlists_sub">Catálogo abierto</string>
+    <string name="home_recommended_songs_section">Canciones recomendadas</string>
+    <string name="home_recommended_songs_sub">Para ti</string>
+    <string name="home_year_mixes_section_fmt">Mixes y hits %1$d</string>
+    <string name="home_year_mixes_sub">Lo más sonado</string>
 
     <!-- Offline Download Indicators -->
     <string name="cd_download_track">Descargar canción</string>

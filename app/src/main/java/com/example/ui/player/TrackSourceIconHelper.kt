@@ -21,10 +21,10 @@ object TrackSourceIconHelper {
 
     fun resolveOriginLogo(track: Track): SourceLogo? {
         if (track.sourceType == AudioSourceType.LOCAL) return null
-        return if (track.isOpenCatalogOrigin()) {
-            SourceLogo(R.drawable.ic_source_open_catalog, R.string.cd_source_open_catalog)
-        } else {
-            SourceLogo(R.drawable.ic_source_youtube, R.string.cd_source_youtube)
+        return when {
+            track.isAudiusOrigin() -> SourceLogo(R.drawable.ic_source_audius, R.string.cd_source_audius)
+            track.isOpenCatalogOrigin() -> SourceLogo(R.drawable.ic_source_open_catalog, R.string.cd_source_open_catalog)
+            else -> SourceLogo(R.drawable.ic_source_youtube, R.string.cd_source_youtube)
         }
     }
 

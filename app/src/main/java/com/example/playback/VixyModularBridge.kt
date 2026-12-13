@@ -19,6 +19,7 @@ import com.vixy.audio.player.VixyTrackRegistry
 import com.vixy.audio.resolver.CascadingAudioResolver
 import com.vixy.audio.resolver.LocalLibraryResolver
 import com.vixy.audio.resolver.ScoredStreamResolver
+import com.vixy.core.model.AudioResolver
 import com.vixy.core.model.AudioSourceType
 import com.vixy.core.model.AudioStreamCandidate
 import com.vixy.core.model.ResolvedAudio
@@ -37,7 +38,8 @@ class VixyModularBridge(
     private val context: Context,
     private val localProvider: LocalMediaStoreProvider,
     private val newPipeClient: NewPipeCatalogClient,
-    private val fallbackTrackLookup: (suspend (String) -> VixyTrack?)? = null
+    private val fallbackTrackLookup: (suspend (String) -> VixyTrack?)? = null,
+    private val audiusDirectResolver: AudioResolver? = null
 ) {
     val trackRegistry = VixyTrackRegistry()
     val resolutionCache = ResolvedAudioMemoryCache()
@@ -73,7 +75,8 @@ class VixyModularBridge(
     val cascadingResolver = CascadingAudioResolver(
         localResolver = localResolver,
         highQualityResolver = highQualityResolver,
-        opusFallbackResolver = opusFallbackResolver
+        opusFallbackResolver = opusFallbackResolver,
+        directStreamResolver = audiusDirectResolver
     )
 
     fun createMediaSourceFactory(): MediaSource.Factory {

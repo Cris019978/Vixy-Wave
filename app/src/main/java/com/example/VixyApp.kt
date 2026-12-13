@@ -48,6 +48,12 @@ class VixyApp : Application() {
         val newPipeCatalogClient = com.example.data.source.newpipe.NewPipeCatalogClient(
             httpClient = CacheManager.sharedHttpClient
         )
+        val audiusProvider = com.vixy.metadata.open.AudiusOpenProvider(
+            httpClient = CacheManager.sharedHttpClient,
+            onTrackMapped = { vixyTrack ->
+                modularBridge.trackRegistry.put(vixyTrack)
+            }
+        )
         modularBridge = com.example.playback.VixyModularBridge(
             context = this,
             localProvider = localProvider,
@@ -58,6 +64,9 @@ class VixyApp : Application() {
                         domainTrack.toVixyTrack()
                     }
                 }
+            },
+            audiusDirectResolver = com.vixy.core.model.AudioResolver { track ->
+                audiusProvider.resolveDirectStream(track)
             }
         )
 
@@ -132,6 +141,7 @@ class VixyApp : Application() {
                 CacheManager.removeTrackFromCache(this, cacheKey)
             },
             openMetadataProvider = openMetadataProvider,
+            audiusProvider = audiusProvider,
             virtualTrackRegistrar = { vixyTrack -> modularBridge.trackRegistry.put(vixyTrack) },
             virtualTrackEnricher = { trackId ->
                 val existing = modularBridge.trackRegistry.get(trackId)

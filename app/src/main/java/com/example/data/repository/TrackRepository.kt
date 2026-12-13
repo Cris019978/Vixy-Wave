@@ -25,6 +25,7 @@ import com.example.data.source.LocalMediaStoreProvider
 import com.vixy.audio.player.VixyMediaItemMapper
 import com.vixy.core.model.MetadataProvider
 import com.vixy.core.model.VixyTrack
+import com.vixy.metadata.open.AudiusOpenProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -59,6 +60,7 @@ class TrackRepository(
     private val removeTrackFromCache: (cacheKey: String) -> Unit = {},
     private val userPlaylistDao: UserPlaylistDao? = null,
     private val openMetadataProvider: MetadataProvider? = null,
+    private val audiusProvider: AudiusOpenProvider? = null,
     private val virtualTrackRegistrar: (VixyTrack) -> Unit = {},
     private val virtualTrackEnricher: (suspend (String) -> Unit)? = null,
     private val virtualStreamResolver: (suspend (Track) -> ResolvedAudioStream)? = null,
@@ -393,6 +395,13 @@ class TrackRepository(
             } else {
                 null
             }
+            val audiusTrendingFuture = if (topic == RecommendationTopic.FOR_YOU && audiusProvider != null) {
+                async {
+                    runCatching { fetchAudiusTrendingTracks(limit = 15) }.getOrDefault(emptyList())
+                }
+            } else {
+                null
+            }
 
             val seedCount = if (topic == RecommendationTopic.FOR_YOU) 2 else seeds.size
             val seedPlaylists = seeds.take(seedCount).map { seed ->
@@ -438,7 +447,24 @@ class TrackRepository(
                 )
             }
 
-            (exploreMixes + seedPlaylists)
+            val audiusTrending = audiusTrendingFuture?.await().orEmpty()
+            val audiusPlaylist = if (audiusTrending.isNotEmpty()) {
+                listOf(
+                    RecommendedPlaylist(
+                        id = "pl_audius_trending",
+                        title = "Audius · Tendencias",
+                        subtitle = "Música abierta en tendencia",
+                        badge = "AUDIUS · ${audiusTrending.size}",
+                        artworkUri = audiusTrending.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri,
+                        tracks = audiusTrending,
+                        isLocal = false
+                    )
+                )
+            } else {
+                emptyList()
+            }
+
+            (audiusPlaylist + exploreMixes + seedPlaylists)
                 .distinctBy { it.id }
                 .take(6)
                 .toMutableList()
@@ -601,8 +627,24 @@ class TrackRepository(
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return@withContext RemoteLoadState.Idle
 
-        if (sourceMode == SearchSourceMode.OPEN_CATALOG) {
-            return@withContext searchOpenCatalogOnline(query = trimmed, filter = filter)
+        when (sourceMode) {
+            SearchSourceMode.OPEN_CATALOG -> {
+                return@withContext searchMetadataProviderOnline(
+                    provider = openMetadataProvider,
+                    providerId = Track.PROVIDER_OPEN_METADATA,
+                    query = trimmed,
+                    filter = filter
+                )
+            }
+            SearchSourceMode.AUDIUS -> {
+                return@withContext searchMetadataProviderOnline(
+                    provider = audiusProvider,
+                    providerId = Track.PROVIDER_AUDIUS,
+                    query = trimmed,
+                    filter = filter
+                )
+            }
+            SearchSourceMode.YOUTUBE -> Unit
         }
 
         val searchProvider = remoteProviders.firstOrNull { it.supportsRemoteSearch }
@@ -625,37 +667,234 @@ class TrackRepository(
         }
     }
 
-    private suspend fun searchOpenCatalogOnline(
+    suspend fun fetchAudiusTrendingTracks(limit: Int = 15): List<Track> = withContext(Dispatchers.IO) {
+        val provider = audiusProvider ?: return@withContext emptyList()
+        try {
+            provider.fetchTrendingTracks(limit = limit).map { vixyTrack ->
+                mapVirtualVixyTrackToDomain(vixyTrack, Track.PROVIDER_AUDIUS)
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    suspend fun fetchAudiusRecommendedPlaylists(limit: Int = 10): List<RecommendedPlaylist> =
+        withContext(Dispatchers.IO) {
+            val provider = audiusProvider ?: return@withContext emptyList()
+            try {
+                provider.fetchTrendingPlaylists(limit = limit).mapNotNull { playlist ->
+                    val domainTracks = playlist.tracks
+                        .map { vixyTrack -> mapVirtualVixyTrackToDomain(vixyTrack, Track.PROVIDER_AUDIUS) }
+                        .distinctBy { it.id }
+                    if (domainTracks.isEmpty()) {
+                        null
+                    } else {
+                        RecommendedPlaylist(
+                            id = playlist.id,
+                            title = playlist.title,
+                            subtitle = playlist.subtitle,
+                            badge = "AUDIUS · ${domainTracks.size}",
+                            artworkUri = playlist.artworkUrl
+                                ?: domainTracks.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri,
+                            tracks = domainTracks,
+                            isLocal = false
+                        )
+                    }
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        }
+
+    suspend fun fetchHomeRecommendedSongs(limit: Int = 18): List<Track> = withContext(Dispatchers.IO) {
+        try {
+            coroutineScope {
+                val personalDeferred = async {
+                    (fetchRecommendations(RecommendationTopic.FOR_YOU) as? RemoteLoadState.Success)
+                        ?.data
+                        .orEmpty()
+                }
+                val audiusDeferred = async {
+                    fetchAudiusTrendingTracks(limit = 10)
+                }
+                val personal = personalDeferred.await()
+                val audius = audiusDeferred.await()
+                interleaveDistinctTracks(personal, audius, limit = limit)
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    suspend fun fetchYearMixesAndHits(
+        year: Int = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR),
+        limit: Int = 6
+    ): List<RecommendedPlaylist> = withContext(Dispatchers.IO) {
+        try {
+            val searchProvider = remoteProviders.firstOrNull { it.supportsRemoteSearch }
+            val yearSeeds = listOf(
+                PlaylistSeed(
+                    id = "pl_hits_${year}_global",
+                    title = "Top Hits $year",
+                    subtitle = "Éxitos globales del año",
+                    query = "top hits $year music"
+                ),
+                PlaylistSeed(
+                    id = "pl_hits_${year}_latino",
+                    title = "Hits Latinos $year",
+                    subtitle = "Mix urbano & pop $year",
+                    query = "mix exitos latinos $year"
+                ),
+                PlaylistSeed(
+                    id = "pl_hits_${year}_electro",
+                    title = "Electro Mix $year",
+                    subtitle = "Beats y remixes $year",
+                    query = "electronic dance mix $year"
+                ),
+                PlaylistSeed(
+                    id = "pl_hits_${year}_indie",
+                    title = "Indie & Pop $year",
+                    subtitle = "Lo nuevo de $year",
+                    query = "new indie pop hits $year"
+                )
+            )
+            coroutineScope {
+                val audiusHitsDeferred = if (audiusProvider != null) {
+                    async {
+                        runCatching {
+                            val queried = audiusProvider.searchTracks("hits $year", limit = 15)
+                                .ifEmpty { audiusProvider.searchTracks("$year", limit = 15) }
+                            val domainTracks = queried
+                                .map { vixyTrack -> mapVirtualVixyTrackToDomain(vixyTrack, Track.PROVIDER_AUDIUS) }
+                                .distinctBy { it.id }
+                            if (domainTracks.isNotEmpty()) {
+                                RecommendedPlaylist(
+                                    id = "pl_audius_hits_$year",
+                                    title = "Audius Hits $year",
+                                    subtitle = "Lo más sonado en Audius",
+                                    badge = "AUDIUS · ${domainTracks.size}",
+                                    artworkUri = domainTracks.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri,
+                                    tracks = domainTracks,
+                                    isLocal = false
+                                )
+                            } else {
+                                null
+                            }
+                        }.getOrNull()
+                    }
+                } else {
+                    null
+                }
+
+                val ytMixesDeferred = if (searchProvider != null) {
+                    yearSeeds.map { seed ->
+                        async {
+                            runCatching {
+                                val page = searchProvider.search(seed.query, pageToken = null)
+                                val tracks = page.items
+                                    .map { track ->
+                                        track.copy(isCachedOffline = isTrackCached(track.id, track.uri))
+                                    }
+                                    .distinctBy { it.id }
+                                if (tracks.isNotEmpty()) {
+                                    RecommendedPlaylist(
+                                        id = seed.id,
+                                        title = seed.title,
+                                        subtitle = seed.subtitle,
+                                        badge = "MIX $year · ${tracks.size}",
+                                        artworkUri = tracks.firstOrNull { !it.artworkUri.isNullOrBlank() }?.artworkUri,
+                                        tracks = tracks,
+                                        isLocal = false
+                                    )
+                                } else {
+                                    null
+                                }
+                            }.getOrNull()
+                        }
+                    }
+                } else {
+                    emptyList()
+                }
+
+                val ytMixes = ytMixesDeferred.awaitAll().filterNotNull()
+                val audiusHits = audiusHitsDeferred?.await()
+                (ytMixes.take(2) + listOfNotNull(audiusHits) + ytMixes.drop(2))
+                    .distinctBy { it.id }
+                    .take(limit)
+            }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    private fun interleaveDistinctTracks(
+        first: List<Track>,
+        second: List<Track>,
+        limit: Int
+    ): List<Track> {
+        val out = ArrayList<Track>(minOf(limit, first.size + second.size))
+        val seen = HashSet<String>()
+        var i = 0
+        var j = 0
+        while (out.size < limit && (i < first.size || j < second.size)) {
+            if (i < first.size) {
+                val track = first[i++]
+                if (seen.add(track.id)) out += track
+            }
+            if (out.size >= limit) break
+            if (j < second.size) {
+                val track = second[j++]
+                if (seen.add(track.id)) out += track
+            }
+        }
+        return out
+    }
+
+    private fun mapVirtualVixyTrackToDomain(vixyTrack: VixyTrack, providerId: String): Track {
+        virtualTrackRegistrar(vixyTrack)
+        val virtualUri = VixyMediaItemMapper.toVirtualUriString(vixyTrack.id)
+        return Track(
+            id = vixyTrack.id,
+            title = vixyTrack.title,
+            artist = vixyTrack.artist,
+            album = vixyTrack.album,
+            durationMs = vixyTrack.durationMs,
+            uri = virtualUri,
+            artworkUri = vixyTrack.artworkUrl,
+            sourceType = AudioSourceType.REMOTE_FREE,
+            codec = "AUDIO",
+            bitrateKbps = null,
+            sampleRateHz = null,
+            providerId = providerId,
+            isCachedOffline = isTrackCached(vixyTrack.id, virtualUri)
+        )
+    }
+
+    private suspend fun searchMetadataProviderOnline(
+        provider: MetadataProvider?,
+        providerId: String,
         query: String,
         filter: RemoteSearchFilter
     ): RemoteLoadState<SearchResultPage> {
-        val provider = openMetadataProvider
+        val activeProvider = provider
             ?: return RemoteLoadState.Error(
                 RemoteSourceError.NoPlayableStream()
             )
         return try {
-            val vixyTracks = provider.searchTracks(query = query, limit = 20)
+            val vixyTracks = activeProvider.searchTracks(query = query, limit = 20)
             val songs = if (filter == RemoteSearchFilter.ALBUMS || filter == RemoteSearchFilter.PLAYLISTS) {
                 emptyList()
             } else {
                 vixyTracks.map { vixyTrack ->
-                    virtualTrackRegistrar(vixyTrack)
-                    val virtualUri = VixyMediaItemMapper.toVirtualUriString(vixyTrack.id)
-                    Track(
-                        id = vixyTrack.id,
-                        title = vixyTrack.title,
-                        artist = vixyTrack.artist,
-                        album = vixyTrack.album,
-                        durationMs = vixyTrack.durationMs,
-                        uri = virtualUri,
-                        artworkUri = vixyTrack.artworkUrl,
-                        sourceType = AudioSourceType.REMOTE_FREE,
-                        codec = "AUDIO",
-                        bitrateKbps = null,
-                        sampleRateHz = null,
-                        providerId = Track.PROVIDER_OPEN_METADATA,
-                        isCachedOffline = isTrackCached(vixyTrack.id, virtualUri)
-                    )
+                    mapVirtualVixyTrackToDomain(vixyTrack, providerId)
                 }
             }
             val catalog = CatalogSearchResult(
@@ -665,7 +904,7 @@ class TrackRepository(
                 collections = emptyList(),
                 artists = emptyList(),
                 nextPageToken = null,
-                providerId = Track.PROVIDER_OPEN_METADATA
+                providerId = providerId
             )
             buildPureOnlineSearchState(
                 query = query,

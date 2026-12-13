@@ -3070,4 +3070,359 @@ class ExampleUnitTest {
         assertTrue(applied.bassBoostApplied)
         assertTrue(applied.bassBoostSupported)
     }
+
+    @Test
+    fun `audius open provider discovers and caches hosts, falls back on failure, parses trending and search, and probes direct stream`() =
+        kotlinx.coroutines.runBlocking {
+            var discoveryCalls = 0
+            var node1Calls = 0
+            var nowMs = 1_000_000L
+
+            val fakeClient = okhttp3.OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    val req = chain.request()
+                    val url = req.url.toString()
+                    val (code, body, contentType) = when {
+                        url.trimEnd('/') == "https://api.audius.co" -> {
+                            discoveryCalls++
+                            Triple(
+                                200,
+                                """{"data":["https://node1.audius.test","https://node2.audius.test"]}""",
+                                "application/json"
+                            )
+                        }
+                        url.startsWith("https://node1.audius.test") -> {
+                            node1Calls++
+                            Triple(500, """{"error":"node1 down"}""", "application/json")
+                        }
+                        url.startsWith("https://node2.audius.test/v1/tracks/trending") -> {
+                            Triple(
+                                200,
+                                """
+                                {
+                                  "data": [
+                                    {
+                                      "id": "9988",
+                                      "title": "Neon Horizon",
+                                      "duration": 212,
+                                      "is_streamable": true,
+                                      "user": { "name": "Kira Synth", "handle": "kirasynth" },
+                                      "artwork": {
+                                        "_480x480": "https://cdn.audius.test/480.jpg",
+                                        "_1000x1000": "https://cdn.audius.test/1000.jpg"
+                                      }
+                                    },
+                                    {
+                                      "id": "blocked1",
+                                      "title": "Blocked Track",
+                                      "duration": 100,
+                                      "is_streamable": false,
+                                      "user": { "name": "Nobody" }
+                                    }
+                                  ]
+                                }
+                                """.trimIndent(),
+                                "application/json"
+                            )
+                        }
+                        url.startsWith("https://node2.audius.test/v1/tracks/search") -> {
+                            Triple(
+                                200,
+                                """
+                                {
+                                  "data": [
+                                    {
+                                      "id": "5511",
+                                      "title": "Midnight Pulse",
+                                      "duration": 185,
+                                      "user": { "name": "Lumen Wave" },
+                                      "artwork": { "_1000x1000": "https://cdn.audius.test/pulse1000.jpg" }
+                                    }
+                                  ]
+                                }
+                                """.trimIndent(),
+                                "application/json"
+                            )
+                        }
+                        url.startsWith("https://node2.audius.test/v1/tracks/9988/stream") -> {
+                            Triple(200, "", "audio/mpeg")
+                        }
+                        url.startsWith("https://node2.audius.test/v1/tracks/dead/stream") -> {
+                            Triple(404, "Not Found", "text/plain")
+                        }
+                        else -> Triple(404, "Not Found", "text/plain")
+                    }
+
+                    okhttp3.Response.Builder()
+                        .request(req)
+                        .protocol(okhttp3.Protocol.HTTP_1_1)
+                        .code(code)
+                        .message("OK")
+                        .body(body.toResponseBody(contentType.toMediaType()))
+                        .build()
+                }
+                .build()
+
+            val registry = com.vixy.audio.player.VixyTrackRegistry()
+            val provider = com.vixy.metadata.open.AudiusOpenProvider(
+                httpClient = fakeClient,
+                clockMs = { nowMs },
+                onTrackMapped = { registry.put(it) }
+            )
+
+            // 1. Trending discovers host, falls back from node1 -> node2, skips unstreamable track, registers vixy-track
+            val trending = provider.fetchTrendingTracks(limit = 10)
+            assertEquals(1, discoveryCalls)
+            assertEquals(1, node1Calls)
+            assertEquals(1, trending.size)
+            val t0 = trending[0]
+            assertEquals("aud_9988", t0.id)
+            assertEquals("Neon Horizon", t0.title)
+            assertEquals("Kira Synth", t0.artist)
+            assertEquals("Audius", t0.album)
+            assertEquals(212_000L, t0.durationMs)
+            assertEquals("https://cdn.audius.test/480.jpg", t0.artworkUrl)
+            val expectedVirtualUri = "${com.vixy.audio.player.VixyMediaItemMapper.SCHEME_VIXY_TRACK}://track/${t0.id}"
+            assertEquals("vixy-track://track/aud_9988", expectedVirtualUri)
+            assertNotNull(registry.get("aud_9988"))
+
+            // 2. Search uses cached host & healthy preferred node2 (no extra discovery or node1 retry)
+            val searchResults = provider.searchTracks("midnight", limit = 10)
+            assertEquals(1, discoveryCalls)
+            assertEquals(1, node1Calls)
+            assertEquals(1, searchResults.size)
+            assertEquals("aud_5511", searchResults[0].id)
+            assertEquals("https://cdn.audius.test/pulse1000.jpg", searchResults[0].artworkUrl)
+            assertNotNull(registry.get("aud_5511"))
+
+            // 3. Direct stream probe returns Ready with Audius URL and detected MP3 codec
+            val ready = provider.resolveDirectStream(t0) as? com.vixy.core.model.ResolvedAudio.Ready
+            assertNotNull(ready)
+            assertEquals("https://node2.audius.test/v1/tracks/9988/stream?app_name=Vixy", ready?.uriOrUrl)
+            assertEquals("MP3 (Audius)", ready?.qualityLabel)
+
+            // 4. Dead direct stream returns null cleanly so CascadingAudioResolver falls back
+            val deadResult = provider.resolveDirectStream(t0.copy(id = "aud_dead"))
+            assertEquals(null, deadResult)
+
+            // 5. Track model & SearchSourceMode Audius origin flags
+            val domainTrack = Track(
+                id = t0.id,
+                title = t0.title,
+                artist = t0.artist,
+                album = t0.album,
+                durationMs = t0.durationMs,
+                uri = expectedVirtualUri,
+                artworkUri = t0.artworkUrl,
+                sourceType = AudioSourceType.REMOTE_FREE,
+                codec = "MP3",
+                providerId = Track.PROVIDER_AUDIUS
+            )
+            assertTrue(domainTrack.isAudiusOrigin())
+            assertFalse(domainTrack.isOpenCatalogOrigin())
+            assertFalse(domainTrack.isYoutubeOrigin())
+            assertTrue(domainTrack.isLazyResolvable())
+            assertEquals("AUDIUS // MP3", domainTrack.technicalOriginLabel())
+            assertEquals(3, com.example.data.model.SearchSourceMode.entries.size)
+        }
+
+    @Test
+    fun `cascading audio resolver tries audius direct stream first and falls back to search when direct stream fails`() =
+        kotlinx.coroutines.runBlocking {
+            val track = com.vixy.core.model.VixyTrack(
+                id = "aud_42",
+                title = "Skyline",
+                artist = "Nova",
+                album = "Audius",
+                durationMs = 190_000L,
+                sourceType = com.vixy.core.model.AudioSourceType.STREAM
+            )
+            var directCalls = 0
+            var hqCalls = 0
+            var opusCalls = 0
+
+            val resolverWithSuccess = com.vixy.audio.resolver.CascadingAudioResolver(
+                localResolver = com.vixy.core.model.AudioResolver { null },
+                highQualityResolver = com.vixy.core.model.AudioResolver {
+                    hqCalls++
+                    com.vixy.core.model.ResolvedAudio.Ready("https://yt.example/hq.m4a", "AAC 128k", false)
+                },
+                opusFallbackResolver = com.vixy.core.model.AudioResolver {
+                    opusCalls++
+                    com.vixy.core.model.ResolvedAudio.Ready("https://yt.example/opus.webm", "Opus 160k", false)
+                },
+                directStreamResolver = com.vixy.core.model.AudioResolver {
+                    directCalls++
+                    com.vixy.core.model.ResolvedAudio.Ready("https://node.audius.test/v1/tracks/42/stream?app_name=Vixy", "MP3 (Audius)", false)
+                }
+            )
+            val firstResolved = resolverWithSuccess.resolveForTrack(track) as com.vixy.core.model.ResolvedAudio.Ready
+            assertEquals("https://node.audius.test/v1/tracks/42/stream?app_name=Vixy", firstResolved.uriOrUrl)
+            assertEquals(1, directCalls)
+            assertEquals(0, hqCalls)
+            assertEquals(0, opusCalls)
+
+            // When direct stream returns null, falls back to highQuality -> opusFallback
+            val resolverWithFallback = com.vixy.audio.resolver.CascadingAudioResolver(
+                localResolver = com.vixy.core.model.AudioResolver { null },
+                highQualityResolver = com.vixy.core.model.AudioResolver {
+                    hqCalls++
+                    null
+                },
+                opusFallbackResolver = com.vixy.core.model.AudioResolver {
+                    opusCalls++
+                    com.vixy.core.model.ResolvedAudio.Ready("https://yt.example/opus.webm", "Opus 160k", false)
+                },
+                directStreamResolver = com.vixy.core.model.AudioResolver {
+                    directCalls++
+                    null
+                }
+            )
+            val fallbackResolved = resolverWithFallback.resolveForTrack(track) as com.vixy.core.model.ResolvedAudio.Ready
+            assertEquals("https://yt.example/opus.webm", fallbackResolved.uriOrUrl)
+            assertEquals(2, directCalls)
+            assertEquals(1, hqCalls)
+            assertEquals(1, opusCalls)
+        }
+
+    @Test
+    fun `audius open provider fetches trending playlists with inline tracks, lazy track fallback, and playlist search fallback`() =
+        kotlinx.coroutines.runBlocking {
+            var trendingCalls = 0
+            var lazyTracksCalls = 0
+
+            val fakeClient = okhttp3.OkHttpClient.Builder()
+                .addInterceptor { chain ->
+                    val req = chain.request()
+                    val url = req.url.toString()
+                    val (code, body, contentType) = when {
+                        url.trimEnd('/') == "https://api.audius.co" -> Triple(
+                            200,
+                            """{"data":["https://node1.audius.test"]}""",
+                            "application/json"
+                        )
+                        url.startsWith("https://node1.audius.test/v1/playlists/trending") -> {
+                            trendingCalls++
+                            if (trendingCalls == 1) {
+                                Triple(
+                                    200,
+                                    """
+                                    {
+                                      "data": [
+                                        {
+                                          "id": "pl100",
+                                          "playlist_name": "Cyber Synthwave",
+                                          "user": { "name": "Curator One" },
+                                          "artwork": { "_480x480": "https://cdn.audius.test/pl100.jpg" },
+                                          "tracks": [
+                                            {
+                                              "id": "tr1",
+                                              "title": "Outrun Night",
+                                              "duration": 200,
+                                              "user": { "name": "Synth Artist" },
+                                              "artwork": { "_480x480": "https://cdn.audius.test/tr1.jpg" }
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "id": "pl200",
+                                          "playlist_name": "Lazy Chill Mix",
+                                          "user": { "name": "Curator Two" },
+                                          "artwork": { "_1000x1000": "https://cdn.audius.test/pl200.jpg" }
+                                        }
+                                      ]
+                                    }
+                                    """.trimIndent(),
+                                    "application/json"
+                                )
+                            } else {
+                                Triple(200, """{"data":[]}""", "application/json")
+                            }
+                        }
+                        url.startsWith("https://node1.audius.test/v1/playlists/pl200/tracks") -> {
+                            lazyTracksCalls++
+                            Triple(
+                                200,
+                                """
+                                {
+                                  "data": [
+                                    {
+                                      "id": "tr2",
+                                      "title": "Velvet Rain",
+                                      "duration": 175,
+                                      "user": { "name": "LoFi Beat" },
+                                      "artwork": { "_480x480": "https://cdn.audius.test/tr2.jpg" }
+                                    }
+                                  ]
+                                }
+                                """.trimIndent(),
+                                "application/json"
+                            )
+                        }
+                        url.startsWith("https://node1.audius.test/v1/playlists/search") -> Triple(
+                            200,
+                            """
+                            {
+                              "data": [
+                                {
+                                  "id": "pl300",
+                                  "playlist_name": "Trending Hits Mix",
+                                  "user": { "name": "Curator Three" },
+                                  "tracks": [
+                                    {
+                                      "id": "tr3",
+                                      "title": "Daylight",
+                                      "duration": 190,
+                                      "user": { "name": "Pop Wave" },
+                                      "artwork": { "_480x480": "https://cdn.audius.test/tr3.jpg" }
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                            """.trimIndent(),
+                            "application/json"
+                        )
+                        else -> Triple(404, "Not Found", "text/plain")
+                    }
+                    okhttp3.Response.Builder()
+                        .request(req)
+                        .protocol(okhttp3.Protocol.HTTP_1_1)
+                        .code(code)
+                        .message("OK")
+                        .body(body.toResponseBody(contentType.toMediaType()))
+                        .build()
+                }
+                .build()
+
+            val registry = com.vixy.audio.player.VixyTrackRegistry()
+            val provider = com.vixy.metadata.open.AudiusOpenProvider(
+                httpClient = fakeClient,
+                onTrackMapped = { registry.put(it) }
+            )
+
+            // 1. Trending playlists parses inline tracks and fetches lazy tracks for pl200
+            val playlists = provider.fetchTrendingPlaylists(limit = 5)
+            assertEquals(2, playlists.size)
+            assertEquals("aud_pl_pl100", playlists[0].id)
+            assertEquals("Cyber Synthwave", playlists[0].title)
+            assertEquals("Audius · Curator One", playlists[0].subtitle)
+            assertEquals("https://cdn.audius.test/pl100.jpg", playlists[0].artworkUrl)
+            assertEquals(1, playlists[0].tracks.size)
+            assertEquals("aud_tr1", playlists[0].tracks[0].id)
+
+            assertEquals("aud_pl_pl200", playlists[1].id)
+            assertEquals(1, lazyTracksCalls)
+            assertEquals(1, playlists[1].tracks.size)
+            assertEquals("aud_tr2", playlists[1].tracks[0].id)
+            assertNotNull(registry.get("aud_tr1"))
+            assertNotNull(registry.get("aud_tr2"))
+
+            // 2. Empty trending falls back to /v1/playlists/search?query=trending and derives artwork from first track
+            val fallbackPlaylists = provider.fetchTrendingPlaylists(limit = 5)
+            assertEquals(1, fallbackPlaylists.size)
+            assertEquals("aud_pl_pl300", fallbackPlaylists[0].id)
+            assertEquals("https://cdn.audius.test/tr3.jpg", fallbackPlaylists[0].artworkUrl)
+            assertNotNull(registry.get("aud_tr3"))
+        }
 }

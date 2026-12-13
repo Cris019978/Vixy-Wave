@@ -145,6 +145,10 @@ class PlayerActivity : AppCompatActivity() {
     private val viewModel: PlayerViewModel by viewModels()
 
     private lateinit var mostPlayedAdapter: MostPlayedAdapter
+    private lateinit var audiusPlaylistsAdapter: RecommendedPlaylistsAdapter
+    private lateinit var homeRecommendedSongsAdapter: MostPlayedAdapter
+    private var currentHomeRecommendedSongs: List<Track> = emptyList()
+    private lateinit var yearMixesAdapter: RecommendedPlaylistsAdapter
     private lateinit var recommendationsAdapter: RecommendedPlaylistsAdapter
     private lateinit var libraryCategoriesAdapter: LibraryCategoriesAdapter
     private lateinit var libraryAdapter: QueueAdapter
@@ -466,6 +470,44 @@ class PlayerActivity : AppCompatActivity() {
         homeUi.rvMostPlayed.layoutManager =
             LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         homeUi.rvMostPlayed.adapter = mostPlayedAdapter
+
+        // Inicio -> Playlists recomendadas por Audius
+        audiusPlaylistsAdapter = RecommendedPlaylistsAdapter(
+            onOpenPlaylist = { playlist -> viewModel.openRecommendedPlaylist(playlist) },
+            onPlayPlaylist = { playlist -> viewModel.playRecommendedPlaylist(playlist) },
+            onEnqueuePlaylist = { playlist -> viewModel.enqueueRecommendedPlaylist(playlist) }
+        )
+        homeUi.rvHomeAudiusPlaylists.layoutManager =
+            LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        homeUi.rvHomeAudiusPlaylists.adapter = audiusPlaylistsAdapter
+
+        // Inicio -> Canciones recomendadas
+        homeRecommendedSongsAdapter = MostPlayedAdapter { track ->
+            val tracks = currentHomeRecommendedSongs
+            val idx = tracks.indexOfFirst { it.id == track.id }
+            if (idx >= 0 && tracks.isNotEmpty()) {
+                viewModel.playTracksFromCollection(tracks, startIndex = idx, shuffle = false)
+            } else {
+                playHomeTrack(track)
+            }
+        }
+        homeUi.rvHomeRecommendedSongs.layoutManager =
+            LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        homeUi.rvHomeRecommendedSongs.adapter = homeRecommendedSongsAdapter
+
+        // Inicio -> Mixes y hits de este año
+        homeUi.tvHomeYearMixesHeader.text = getString(
+            R.string.home_year_mixes_section_fmt,
+            java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        )
+        yearMixesAdapter = RecommendedPlaylistsAdapter(
+            onOpenPlaylist = { playlist -> viewModel.openRecommendedPlaylist(playlist) },
+            onPlayPlaylist = { playlist -> viewModel.playRecommendedPlaylist(playlist) },
+            onEnqueuePlaylist = { playlist -> viewModel.enqueueRecommendedPlaylist(playlist) }
+        )
+        homeUi.rvHomeYearMixes.layoutManager =
+            LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        homeUi.rvHomeYearMixes.adapter = yearMixesAdapter
 
         // Explorar -> Live recommended mixes carousel
         recommendationsAdapter = RecommendedPlaylistsAdapter(
@@ -871,6 +913,9 @@ class PlayerActivity : AppCompatActivity() {
         }
         searchUi.btnSourceYoutube.setOnClickListener {
             viewModel.setSearchSourceMode(com.example.data.model.SearchSourceMode.YOUTUBE)
+        }
+        searchUi.btnSourceAudius.setOnClickListener {
+            viewModel.setSearchSourceMode(com.example.data.model.SearchSourceMode.AUDIUS)
         }
 
         // Sub-Screen: Perfil de Artista controls
@@ -1672,6 +1717,28 @@ class PlayerActivity : AppCompatActivity() {
                     }
                 }
                 launch {
+                    viewModel.audiusRecommendedPlaylists.collect { playlists ->
+                        homeUi.homeAudiusPlaylistsSection.visibility =
+                            if (playlists.isEmpty()) View.GONE else View.VISIBLE
+                        audiusPlaylistsAdapter.submitList(playlists)
+                    }
+                }
+                launch {
+                    viewModel.homeRecommendedSongs.collect { tracks ->
+                        currentHomeRecommendedSongs = tracks
+                        homeUi.homeRecommendedSongsSection.visibility =
+                            if (tracks.isEmpty()) View.GONE else View.VISIBLE
+                        homeRecommendedSongsAdapter.submitList(tracks)
+                    }
+                }
+                launch {
+                    viewModel.yearMixesAndHits.collect { mixes ->
+                        homeUi.homeYearMixesSection.visibility =
+                            if (mixes.isEmpty()) View.GONE else View.VISIBLE
+                        yearMixesAdapter.submitList(mixes)
+                    }
+                }
+                launch {
                     viewModel.searchState.collect { searchState ->
                         renderInlineSearchState(searchState)
                     }
@@ -2405,6 +2472,9 @@ class PlayerActivity : AppCompatActivity() {
             homeUi.tvHomePlaylistsLabel,
             homeUi.tvHomeAlbumsLabel,
             homeUi.tvHomeRecentHeader,
+            homeUi.tvHomeAudiusPlaylistsHeader,
+            homeUi.tvHomeRecommendedSongsHeader,
+            homeUi.tvHomeYearMixesHeader,
             homeUi.tvExploreTitle,
             homeUi.tvExploreGenresHeader,
             homeUi.tvGenreRockLabel,
@@ -2462,6 +2532,9 @@ class PlayerActivity : AppCompatActivity() {
             homeUi.tvHomeSearchHint,
             homeUi.tvHomeSeeAllExplore,
             homeUi.tvHomeSeeAllRecent,
+            homeUi.tvHomeAudiusPlaylistsSub,
+            homeUi.tvHomeRecommendedSongsSub,
+            homeUi.tvHomeYearMixesSub,
             homeUi.tvMostPlayedEmpty,
             homeUi.tvExploreSeeAllGenres,
             homeUi.tvExploreSeeAllPlaylists,
@@ -2644,6 +2717,12 @@ class PlayerActivity : AppCompatActivity() {
         // Update all wireframe list adapters
         mostPlayedAdapter.setAccentColor(palette.accent)
         mostPlayedAdapter.updateThemeColors(palette)
+        audiusPlaylistsAdapter.setAccentColor(palette.accent)
+        audiusPlaylistsAdapter.updateThemeColors(palette)
+        homeRecommendedSongsAdapter.setAccentColor(palette.accent)
+        homeRecommendedSongsAdapter.updateThemeColors(palette)
+        yearMixesAdapter.setAccentColor(palette.accent)
+        yearMixesAdapter.updateThemeColors(palette)
         recommendationsAdapter.setAccentColor(palette.accent)
         recommendationsAdapter.updateThemeColors(palette)
         libraryCategoriesAdapter.updateThemeColors(palette)
@@ -5018,23 +5097,40 @@ class PlayerActivity : AppCompatActivity() {
         mode: com.example.data.model.SearchSourceMode,
         palette: VeyraResolvedColors
     ) {
-        val isOpenCatalog = mode == com.example.data.model.SearchSourceMode.OPEN_CATALOG
-        searchUi.etInlineSearchQuery.setHint(
-            if (isOpenCatalog) R.string.search_hint_open_catalog else R.string.search_hint_youtube
-        )
+        val hintRes = when (mode) {
+            com.example.data.model.SearchSourceMode.OPEN_CATALOG -> R.string.search_hint_open_catalog
+            com.example.data.model.SearchSourceMode.YOUTUBE -> R.string.search_hint_youtube
+            com.example.data.model.SearchSourceMode.AUDIUS -> R.string.search_hint_audius
+        }
+        searchUi.etInlineSearchQuery.setHint(hintRes)
         val activeBg = makeRoundedRectDrawable(palette.textPrimary, Color.TRANSPARENT, 20f)
         val activeTextColor = if (palette.isLightTheme) Color.WHITE else Color.BLACK
 
-        if (isOpenCatalog) {
-            searchUi.btnSourceOpenCatalog.background = activeBg
-            searchUi.tvSourceOpenCatalogLabel.setTextColor(activeTextColor)
-            searchUi.btnSourceYoutube.background = null
-            searchUi.tvSourceYoutubeLabel.setTextColor(palette.textSecondary)
-        } else {
-            searchUi.btnSourceYoutube.background = activeBg
-            searchUi.tvSourceYoutubeLabel.setTextColor(activeTextColor)
-            searchUi.btnSourceOpenCatalog.background = null
-            searchUi.tvSourceOpenCatalogLabel.setTextColor(palette.textSecondary)
+        val buttons = listOf(
+            Triple(
+                com.example.data.model.SearchSourceMode.OPEN_CATALOG,
+                searchUi.btnSourceOpenCatalog,
+                searchUi.tvSourceOpenCatalogLabel
+            ),
+            Triple(
+                com.example.data.model.SearchSourceMode.YOUTUBE,
+                searchUi.btnSourceYoutube,
+                searchUi.tvSourceYoutubeLabel
+            ),
+            Triple(
+                com.example.data.model.SearchSourceMode.AUDIUS,
+                searchUi.btnSourceAudius,
+                searchUi.tvSourceAudiusLabel
+            )
+        )
+        buttons.forEach { (btnMode, container, label) ->
+            if (btnMode == mode) {
+                container.background = activeBg
+                label.setTextColor(activeTextColor)
+            } else {
+                container.background = null
+                label.setTextColor(palette.textSecondary)
+            }
         }
     }
 

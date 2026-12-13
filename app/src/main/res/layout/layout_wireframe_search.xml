@@ -46,14 +46,12 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="12dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:orientation="vertical">
 
         <LinearLayout
             android:id="@+id/searchBarBox"
-            android:layout_width="0dp"
+            android:layout_width="match_parent"
             android:layout_height="48dp"
-            android:layout_weight="1"
             android:background="@drawable/bg_pill_search"
             android:gravity="center_vertical"
             android:orientation="horizontal"
@@ -100,18 +98,20 @@
 
         <LinearLayout
             android:id="@+id/searchSourceSelectorGroup"
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="48dp"
-            android:layout_marginStart="8dp"
+            android:layout_marginTop="8dp"
             android:background="@drawable/bg_pill_search"
+            android:baselineAligned="false"
             android:gravity="center_vertical"
             android:orientation="horizontal"
             android:padding="3dp">
 
             <LinearLayout
                 android:id="@+id/btnSourceOpenCatalog"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
                 android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:clickable="true"
                 android:contentDescription="@string/search_source_open_catalog"
                 android:focusable="true"
@@ -132,19 +132,20 @@
                     android:id="@+id/tvSourceOpenCatalogLabel"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="4dp"
+                    android:layout_marginStart="5dp"
                     android:fontFamily="@font/space_grotesk"
                     android:maxLines="1"
                     android:text="@string/search_source_open_catalog"
                     android:textColor="@color/vixy_text_secondary"
-                    android:textSize="11sp"
+                    android:textSize="12sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
             <LinearLayout
                 android:id="@+id/btnSourceYoutube"
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
                 android:layout_height="match_parent"
+                android:layout_weight="1"
                 android:background="@drawable/bg_alabaster_pill"
                 android:clickable="true"
                 android:contentDescription="@string/search_source_youtube"
@@ -166,12 +167,46 @@
                     android:id="@+id/tvSourceYoutubeLabel"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="4dp"
+                    android:layout_marginStart="5dp"
                     android:fontFamily="@font/space_grotesk"
                     android:maxLines="1"
                     android:text="@string/search_source_youtube"
                     android:textColor="@color/vixy_pure_black"
-                    android:textSize="11sp"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/btnSourceAudius"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:clickable="true"
+                android:contentDescription="@string/search_source_audius"
+                android:focusable="true"
+                android:foreground="?attr/selectableItemBackgroundBorderless"
+                android:gravity="center"
+                android:minHeight="48dp"
+                android:orientation="horizontal"
+                android:paddingHorizontal="8dp">
+
+                <ImageView
+                    android:id="@+id/ivSourceAudiusLogo"
+                    android:layout_width="14dp"
+                    android:layout_height="14dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_source_audius" />
+
+                <TextView
+                    android:id="@+id/tvSourceAudiusLabel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="5dp"
+                    android:fontFamily="@font/space_grotesk"
+                    android:maxLines="1"
+                    android:text="@string/search_source_audius"
+                    android:textColor="@color/vixy_text_secondary"
+                    android:textSize="12sp"
                     android:textStyle="bold" />
             </LinearLayout>
         </LinearLayout>
