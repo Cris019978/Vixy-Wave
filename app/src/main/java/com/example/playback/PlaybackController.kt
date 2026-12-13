@@ -529,8 +529,10 @@ class PlaybackController(
         val args = Bundle().apply {
             putBoolean(VixyPlaybackService.ARG_NORMALIZATION_ENABLED, config.normalizerEnabled)
             putBoolean(VixyPlaybackService.ARG_BASS_ENABLED, config.bassBoostEnabled)
+            putInt(VixyPlaybackService.ARG_BASS_STRENGTH, config.bassBoostStrength.toInt())
             putString(VixyPlaybackService.ARG_DSP_PRESET_KEY, config.preset.key)
             putBoolean(VixyPlaybackService.ARG_DSP_ENHANCER_ENABLED, config.enhancerEnabled)
+            putFloatArray(VixyPlaybackService.ARG_CUSTOM_BAND_GAINS_DB, config.customBandGainsDb)
         }
         val future = mediaController.sendCustomCommand(
             SessionCommand(VixyPlaybackService.CMD_SET_AUDIO_EFFECTS, Bundle.EMPTY),

@@ -1939,8 +1939,26 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         playbackController.setDspConfig(confirmed.toAudioDspConfig())
     }
 
+    fun setBassBoostStrength(strength: Int, autoEnable: Boolean = true) {
+        val confirmed = audioPrefs.setBassBoostStrength(
+            strength = strength,
+            autoEnableWhenPositive = autoEnable
+        )
+        playbackController.setDspConfig(confirmed.toAudioDspConfig())
+    }
+
     fun setDspPreset(preset: com.vixy.audio.dsp.VixyDspPreset) {
         val confirmed = audioPrefs.setDspPreset(preset)
+        playbackController.setDspConfig(confirmed.toAudioDspConfig())
+    }
+
+    fun setEqualizerBandGain(bandIndex: Int, gainDb: Float) {
+        val confirmed = audioPrefs.setCustomBandGain(bandIndex, gainDb)
+        playbackController.setDspConfig(confirmed.toAudioDspConfig())
+    }
+
+    fun resetEqualizer() {
+        val confirmed = audioPrefs.resetEqualizerToNeutro()
         playbackController.setDspConfig(confirmed.toAudioDspConfig())
     }
 

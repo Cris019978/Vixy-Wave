@@ -49,7 +49,10 @@ data class AudioEffectsAppliedState(
     val enhancerMode: EnhancerEngineMode = EnhancerEngineMode.NONE,
     val bassBoostRequested: Boolean = false,
     val bassBoostApplied: Boolean = false,
-    val bassBoostSupported: Boolean = true
+    val bassBoostSupported: Boolean = true,
+    val bassBoostStrengthRequested: Int = VixyAudioDefaults.BASS_BOOST_STRENGTH.toInt(),
+    val bassBoostStrengthApplied: Int = 0,
+    val bandGainsDbApplied: List<Float> = List(AudioDspConfig.DEFAULT_BAND_CUTOFFS_HZ.size) { 0f }
 ) {
     val isAnyEffectApplied: Boolean
         get() = normalizerApplied || enhancerApplied || bassBoostApplied
@@ -74,6 +77,9 @@ data class AudioEffectsAppliedState(
         putBoolean(KEY_BASS_REQUESTED, bassBoostRequested)
         putBoolean(KEY_BASS_APPLIED, bassBoostApplied)
         putBoolean(KEY_BASS_SUPPORTED, bassBoostSupported)
+        putInt(KEY_BASS_STRENGTH_REQUESTED, bassBoostStrengthRequested)
+        putInt(KEY_BASS_STRENGTH_APPLIED, bassBoostStrengthApplied)
+        putFloatArray(KEY_BAND_GAINS_APPLIED, bandGainsDbApplied.toFloatArray())
     }
 
     companion object {
@@ -93,6 +99,9 @@ data class AudioEffectsAppliedState(
         private const val KEY_BASS_REQUESTED = "vixy_fx_bass_req"
         private const val KEY_BASS_APPLIED = "vixy_fx_bass_applied"
         private const val KEY_BASS_SUPPORTED = "vixy_fx_bass_supported"
+        private const val KEY_BASS_STRENGTH_REQUESTED = "vixy_fx_bass_strength_req"
+        private const val KEY_BASS_STRENGTH_APPLIED = "vixy_fx_bass_strength_applied"
+        private const val KEY_BAND_GAINS_APPLIED = "vixy_fx_band_gains_applied"
 
         fun fromBundle(extras: Bundle?): AudioEffectsAppliedState? {
             if (extras == null || !extras.containsKey(KEY_HAS_VALID_SESSION)) return null
@@ -106,6 +115,8 @@ data class AudioEffectsAppliedState(
                     extras.getString(KEY_ENH_MODE, EnhancerEngineMode.NONE.name)
                 )
             }.getOrDefault(EnhancerEngineMode.NONE)
+            val bandGains = extras.getFloatArray(KEY_BAND_GAINS_APPLIED)?.toList()
+                ?: List(AudioDspConfig.DEFAULT_BAND_CUTOFFS_HZ.size) { 0f }
             return AudioEffectsAppliedState(
                 audioSessionId = extras.getInt(KEY_AUDIO_SESSION_ID, C.AUDIO_SESSION_ID_UNSET),
                 hasValidSession = extras.getBoolean(KEY_HAS_VALID_SESSION, false),
@@ -122,7 +133,13 @@ data class AudioEffectsAppliedState(
                 enhancerMode = enhMode,
                 bassBoostRequested = extras.getBoolean(KEY_BASS_REQUESTED, false),
                 bassBoostApplied = extras.getBoolean(KEY_BASS_APPLIED, false),
-                bassBoostSupported = extras.getBoolean(KEY_BASS_SUPPORTED, true)
+                bassBoostSupported = extras.getBoolean(KEY_BASS_SUPPORTED, true),
+                bassBoostStrengthRequested = extras.getInt(
+                    KEY_BASS_STRENGTH_REQUESTED,
+                    VixyAudioDefaults.BASS_BOOST_STRENGTH.toInt()
+                ),
+                bassBoostStrengthApplied = extras.getInt(KEY_BASS_STRENGTH_APPLIED, 0),
+                bandGainsDbApplied = bandGains
             )
         }
     }
@@ -535,6 +552,18 @@ class VixyAudioEffectsManager(
                 backend.isBassBoostSupported()
             }
 
+            val chain = dspConfig.resolveChain()
+            val appliedBassStrength = if (bassApplied) {
+                chain.enhancer.bassBoostStrength.toInt().coerceIn(0, AudioDspConfig.MAX_BASS_BOOST_STRENGTH)
+            } else {
+                0
+            }
+            val appliedBandGains = if (enhApplied) {
+                chain.enhancer.bandGainsDb.toList()
+            } else {
+                List(AudioDspConfig.DEFAULT_BAND_CUTOFFS_HZ.size) { 0f }
+            }
+
             return AudioEffectsAppliedState(
                 audioSessionId = if (isValidSessionId(attachedSessionId)) attachedSessionId else C.AUDIO_SESSION_ID_UNSET,
                 hasValidSession = validSession,
@@ -551,7 +580,10 @@ class VixyAudioEffectsManager(
                 enhancerMode = enhMode,
                 bassBoostRequested = dspConfig.bassBoostEnabled,
                 bassBoostApplied = bassApplied,
-                bassBoostSupported = bassSupported
+                bassBoostSupported = bassSupported,
+                bassBoostStrengthRequested = dspConfig.bassBoostStrength.toInt().coerceIn(0, AudioDspConfig.MAX_BASS_BOOST_STRENGTH),
+                bassBoostStrengthApplied = appliedBassStrength,
+                bandGainsDbApplied = appliedBandGains
             )
         }
 
@@ -570,10 +602,12 @@ class VixyAudioEffectsManager(
         if (prev.normalizerEnabled != config.normalizerEnabled) {
             normalizerFailedOnCurrentSession = false
         }
-        if (prev.preset != config.preset || prev.enhancerEnabled != config.enhancerEnabled) {
+        val bandsChanged = !prev.customBandGainsDb.contentEquals(config.customBandGainsDb)
+        if (prev.preset != config.preset || prev.enhancerEnabled != config.enhancerEnabled || bandsChanged) {
             enhancerFailedOnCurrentSession = false
         }
-        if (prev.bassBoostEnabled != config.bassBoostEnabled) {
+        val bassStrengthChanged = prev.bassBoostStrength != config.bassBoostStrength
+        if (prev.bassBoostEnabled != config.bassBoostEnabled || bassStrengthChanged) {
             bassBoostFailedOnCurrentSession = false
         }
 
@@ -597,7 +631,8 @@ class VixyAudioEffectsManager(
 
         val normOrPresetChanged = prev.normalizerEnabled != config.normalizerEnabled ||
             prev.preset != config.preset ||
-            prev.enhancerEnabled != config.enhancerEnabled
+            prev.enhancerEnabled != config.enhancerEnabled ||
+            (config.preset == VixyDspPreset.CUSTOM && bandsChanged)
         val missingNorm = config.normalizerEnabled && !dynamicsActiveOk && !fallbackLoudnessActiveOk && !normalizerFailedOnCurrentSession
         val missingEnh = effEnhancerReq && !dynamicsActiveOk && !fallbackEqualizerActiveOk && !enhancerFailedOnCurrentSession
 
@@ -605,7 +640,9 @@ class VixyAudioEffectsManager(
             applyDspChainForSession(attachedSessionId, chain)
         }
 
-        val bassChanged = prev.bassBoostEnabled != config.bassBoostEnabled || normOrPresetChanged
+        val bassChanged = prev.bassBoostEnabled != config.bassBoostEnabled ||
+            bassStrengthChanged ||
+            normOrPresetChanged
         val missingBass = config.bassBoostEnabled && !bassBoostActiveOk && !bassBoostFailedOnCurrentSession
         if (bassChanged || missingBass) {
             applyBassBoostForSession(attachedSessionId, chain)
@@ -807,11 +844,10 @@ class VixyAudioEffectsManager(
             }.getOrNull()
         }
 
-        val targetStrength = if (dspConfig.bassBoostEnabled) {
-            chain.enhancer.bassBoostStrength.coerceAtLeast(VixyAudioDefaults.BASS_BOOST_STRENGTH)
-        } else {
-            chain.enhancer.bassBoostStrength
-        }
+        val targetStrength = chain.enhancer.bassBoostStrength
+            .toInt()
+            .coerceIn(0, AudioDspConfig.MAX_BASS_BOOST_STRENGTH)
+            .toShort()
 
         val bass = bassBoostHandle
         if (bass != null) {

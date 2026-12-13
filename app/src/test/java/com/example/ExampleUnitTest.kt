@@ -2563,9 +2563,11 @@ class ExampleUnitTest {
 
     @Test
     fun `dsp config enforces normalizer before enhancer and safe headroom across all presets`() {
-        assertEquals(4, com.vixy.audio.dsp.VixyDspPreset.entries.size)
+        assertEquals(8, com.vixy.audio.dsp.VixyDspPreset.entries.size)
         assertEquals(com.vixy.audio.dsp.VixyDspPreset.NEUTRO, com.vixy.audio.dsp.VixyDspPreset.fromKey(null))
         assertEquals(com.vixy.audio.dsp.VixyDspPreset.CLARIDAD, com.vixy.audio.dsp.VixyDspPreset.fromKey("claridad"))
+        assertEquals(com.vixy.audio.dsp.VixyDspPreset.ROCK, com.vixy.audio.dsp.VixyDspPreset.fromKey("rock"))
+        assertEquals(com.vixy.audio.dsp.VixyDspPreset.CUSTOM, com.vixy.audio.dsp.VixyDspPreset.fromKey("personalizado"))
 
         com.vixy.audio.dsp.VixyDspPreset.entries.forEach { preset ->
             val config = com.vixy.audio.dsp.AudioDspConfig(
@@ -3425,4 +3427,118 @@ class ExampleUnitTest {
             assertEquals("https://cdn.audius.test/tr3.jpg", fallbackPlaylists[0].artworkUrl)
             assertNotNull(registry.get("aud_tr3"))
         }
+
+    @Test
+    fun `equalizer custom frequency bands and bass boost strength update live on active audioSessionId`() {
+        val customConfig = com.vixy.audio.dsp.AudioDspConfig(
+            preset = com.vixy.audio.dsp.VixyDspPreset.CUSTOM,
+            normalizerEnabled = true,
+            enhancerEnabled = true,
+            bassBoostEnabled = true,
+            bassBoostStrength = 820,
+            customBandGainsDb = floatArrayOf(6.5f, -3.0f, 1.5f, 4.0f, 12.0f)
+        )
+        val chain = customConfig.resolveChain()
+        assertTrue(chain.enhancer.enabled)
+        assertEquals(820.toShort(), chain.enhancer.bassBoostStrength)
+        assertEquals(6.5f, chain.enhancer.bandGainsDb[0], 0.01f)
+        assertEquals(-3.0f, chain.enhancer.bandGainsDb[1], 0.01f)
+        assertEquals(1.5f, chain.enhancer.bandGainsDb[2], 0.01f)
+        assertEquals(4.0f, chain.enhancer.bandGainsDb[3], 0.01f)
+        assertEquals(com.vixy.audio.dsp.AudioDspConfig.MAX_CUSTOM_BAND_GAIN_DB, chain.enhancer.bandGainsDb[4], 0.01f)
+        assertTrue("Limiter headroom must protect custom boosts", chain.peakCeilingDb <= -1.2f)
+
+        class FakeDp(val sessionId: Int) : com.example.playback.DynamicsNormalizationHandle {
+            var updateCalls = 0
+            var active = false
+            var lastChain: com.vixy.audio.dsp.VixyResolvedDspChain? = null
+            override fun setEnabled(enabled: Boolean) { active = enabled }
+            override fun updateChain(chain: com.vixy.audio.dsp.VixyResolvedDspChain) {
+                updateCalls++
+                lastChain = chain
+            }
+            override fun release() {}
+        }
+        class FakeEq : com.example.playback.FallbackEqualizerHandle {
+            var applyCalls = 0
+            var lastGains: FloatArray? = null
+            override fun applyPresetCurve(bandCutoffsHz: FloatArray, bandGainsDb: FloatArray) {
+                applyCalls++
+                lastGains = bandGainsDb.copyOf()
+            }
+            override fun setEnabled(enabled: Boolean) {}
+            override fun release() {}
+        }
+        class FakeBass : com.example.playback.BassBoostHandle {
+            override val strengthSupported = true
+            var strengthCalls = 0
+            var lastStrength: Short = 0
+            override fun setStrength(strength: Short) {
+                strengthCalls++
+                lastStrength = strength
+            }
+            override fun setEnabled(enabled: Boolean) {}
+            override fun release() {}
+        }
+
+        var dpSupported = true
+        val dps = mutableListOf<FakeDp>()
+        val eqs = mutableListOf<FakeEq>()
+        val basses = mutableListOf<FakeBass>()
+
+        val manager = com.example.playback.VixyAudioEffectsManager(
+            backend = object : com.example.playback.VixyAudioEffectBackend {
+                override fun isDynamicsProcessingSupported() = dpSupported
+                override fun isLoudnessEnhancerSupported() = true
+                override fun isEqualizerSupported() = true
+                override fun isBassBoostSupported() = true
+                override fun createDynamicsNormalization(audioSessionId: Int) =
+                    if (dpSupported) FakeDp(audioSessionId).also { dps += it } else null
+                override fun createFallbackLoudness(audioSessionId: Int) = null
+                override fun createFallbackEqualizer(audioSessionId: Int) =
+                    FakeEq().also { eqs += it }
+                override fun createBassBoost(audioSessionId: Int) =
+                    FakeBass().also { basses += it }
+            }
+        )
+
+        manager.onPlaybackStateChanged(androidx.media3.common.Player.STATE_READY, 321)
+        manager.setDspConfig(customConfig)
+
+        assertEquals(1, dps.size)
+        assertEquals(1, basses.size)
+        assertEquals(820.toShort(), basses[0].lastStrength)
+        assertEquals(820, manager.appliedState.bassBoostStrengthApplied)
+        assertEquals(6.5f, manager.appliedState.bandGainsDbApplied[0], 0.01f)
+
+        // Updating a single custom band or bass strength re-applies in-place without recreating handles
+        manager.setDspConfig(
+            customConfig.copy(
+                bassBoostStrength = 200,
+                customBandGainsDb = floatArrayOf(-2.0f, -3.0f, 1.5f, 4.0f, 5.0f)
+            )
+        )
+        assertEquals(1, dps.size)
+        assertEquals(1, basses.size)
+        assertTrue(dps[0].updateCalls >= 2)
+        assertEquals(-2.0f, dps[0].lastChain!!.enhancer.bandGainsDb[0], 0.01f)
+        assertEquals(200.toShort(), basses[0].lastStrength)
+        assertEquals(200, manager.appliedState.bassBoostStrengthApplied)
+        assertEquals(-2.0f, manager.appliedState.bandGainsDbApplied[0], 0.01f)
+
+        // Fallback Equalizer path also updates live when custom bands change
+        dpSupported = false
+        manager.onAudioSessionIdChanged(654)
+        assertEquals(1, eqs.size)
+        assertEquals(-2.0f, eqs[0].lastGains!![0], 0.01f)
+        manager.setDspConfig(
+            customConfig.copy(
+                preset = com.vixy.audio.dsp.VixyDspPreset.ROCK,
+                bassBoostStrength = 600
+            )
+        )
+        assertEquals(com.vixy.audio.dsp.VixyDspPreset.ROCK, manager.appliedState.enhancerPresetApplied)
+        assertEquals(3.2f, eqs[0].lastGains!![0], 0.01f)
+        assertEquals(600, manager.appliedState.bassBoostStrengthApplied)
+    }
 }

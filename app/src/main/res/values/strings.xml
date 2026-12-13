@@ -534,6 +534,24 @@
     <string name="dsp_preset_equilibrado">Equilibrado</string>
     <string name="dsp_preset_actitud">Actitud</string>
     <string name="dsp_preset_claridad">Claridad</string>
+    <string name="dsp_preset_pop">Pop</string>
+    <string name="dsp_preset_rock">Rock</string>
+    <string name="dsp_preset_electronica">Electrónica</string>
+    <string name="dsp_preset_custom">Personalizado</string>
+    <string name="dsp_reset_eq">Restablecer</string>
+    <string name="dsp_bands_header">Bandas de frecuencia</string>
+    <string name="dsp_bands_range">-8 · +8 dB</string>
+    <string name="dsp_band_80hz">80 Hz</string>
+    <string name="dsp_band_250hz">250 Hz</string>
+    <string name="dsp_band_1khz">1 kHz</string>
+    <string name="dsp_band_4khz">4 kHz</string>
+    <string name="dsp_band_16khz">16 kHz</string>
+    <string name="dsp_band_cd_fmt">Ajuste de banda de %1$s</string>
+    <string name="dsp_bass_strength_cd">Intensidad del refuerzo de graves</string>
+    <string name="dsp_bass_level_soft">Suave</string>
+    <string name="dsp_bass_level_mid">Intensidad</string>
+    <string name="dsp_bass_level_deep">Potente</string>
+    <string name="dsp_bass_percent_fmt">%1$d%%</string>
     <string name="dsp_normalizer_toggle_label">Normalizador previo</string>
 
     <!-- Search Source Mode & Origin Logos -->
@@ -565,6 +583,7 @@
     <!-- Live DSP AudioSession Applied Status -->
     <string name="dsp_status_normalizer_active_fmt">Activo en sesión #%1$d · %2$s</string>
     <string name="dsp_status_bass_active_fmt">Activo en sesión #%1$d · BassBoost</string>
+    <string name="dsp_status_bass_active_strength_fmt">Activo en sesión #%1$d · BassBoost %2$d%%</string>
     <string name="dsp_status_waiting_session">Listo · se aplicará al iniciar reproducción</string>
     <string name="dsp_status_unsupported">No compatible en este dispositivo</string>
     <string name="dsp_sheet_status_waiting">Sin sesión activa · se aplicará al reproducir</string>

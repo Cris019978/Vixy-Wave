@@ -317,13 +317,21 @@ class VixyPlaybackService : MediaSessionService() {
                 CMD_SET_AUDIO_EFFECTS -> {
                     val normalizationEnabled = args.getBoolean(ARG_NORMALIZATION_ENABLED, false)
                     val bassBoostEnabled = args.getBoolean(ARG_BASS_ENABLED, false)
+                    val bassBoostStrength = args.getInt(
+                        ARG_BASS_STRENGTH,
+                        AudioDspConfig.DEFAULT_BASS_BOOST_STRENGTH.toInt()
+                    ).coerceIn(0, AudioDspConfig.MAX_BASS_BOOST_STRENGTH).toShort()
                     val presetKey = args.getString(ARG_DSP_PRESET_KEY, VixyDspPreset.NEUTRO.key)
                     val enhancerEnabled = args.getBoolean(ARG_DSP_ENHANCER_ENABLED, false)
+                    val customBandGains = args.getFloatArray(ARG_CUSTOM_BAND_GAINS_DB)
+                        ?: FloatArray(AudioDspConfig.DEFAULT_BAND_CUTOFFS_HZ.size)
                     val dspConfig = AudioDspConfig(
                         preset = VixyDspPreset.fromKey(presetKey),
                         normalizerEnabled = normalizationEnabled,
                         enhancerEnabled = enhancerEnabled,
-                        bassBoostEnabled = bassBoostEnabled
+                        bassBoostEnabled = bassBoostEnabled,
+                        bassBoostStrength = bassBoostStrength,
+                        customBandGainsDb = customBandGains
                     )
                     audioEffectsManager.setDspConfig(dspConfig)
                     val player = session.player
@@ -363,8 +371,10 @@ class VixyPlaybackService : MediaSessionService() {
         const val CMD_SET_AUDIO_EFFECTS = "com.example.vixy.CMD_SET_AUDIO_EFFECTS"
         const val ARG_NORMALIZATION_ENABLED = "smart_normalization_enabled"
         const val ARG_BASS_ENABLED = "bass_boost_enabled"
+        const val ARG_BASS_STRENGTH = "bass_boost_strength"
         const val ARG_DSP_PRESET_KEY = "dsp_preset_key"
         const val ARG_DSP_ENHANCER_ENABLED = "dsp_enhancer_enabled"
+        const val ARG_CUSTOM_BAND_GAINS_DB = "custom_band_gains_db"
         const val CMD_RESHUFFLE_KEEP_CURRENT = "com.example.vixy.CMD_RESHUFFLE_KEEP_CURRENT"
         const val CMD_MOVE_SHUFFLE_ITEM = "com.example.vixy.CMD_MOVE_SHUFFLE_ITEM"
         const val ARG_FROM_ORDER_POS = "from_order_pos"

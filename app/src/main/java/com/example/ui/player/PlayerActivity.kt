@@ -4935,6 +4935,8 @@ class PlayerActivity : AppCompatActivity() {
         val dialog = BottomSheetDialog(this, R.style.Theme_Vixy_BottomSheetDialog)
         val sheet = BottomSheetAudioEffectsBinding.inflate(layoutInflater)
         dialog.setContentView(sheet.root)
+        dialog.behavior.skipCollapsed = true
+        dialog.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
 
         fun selectTab(isSpeedTab: Boolean) {
             sheet.panelSpeed.visibility = if (isSpeedTab) View.VISIBLE else View.GONE
@@ -5004,7 +5006,62 @@ class PlayerActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
         })
 
+        val eqBandSeekBars = listOf(
+            sheet.seekEqBand0,
+            sheet.seekEqBand1,
+            sheet.seekEqBand2,
+            sheet.seekEqBand3,
+            sheet.seekEqBand4
+        )
+        val eqBandValueLabels = listOf(
+            sheet.tvEqGain0,
+            sheet.tvEqGain1,
+            sheet.tvEqGain2,
+            sheet.tvEqGain3,
+            sheet.tvEqGain4
+        )
+        val bandLabels = com.vixy.audio.dsp.AudioDspConfig.DEFAULT_BAND_LABELS
+        val secondaryTextColor = getColor(R.color.vixy_text_secondary)
+
+        fun gainToProgress(gainDb: Float): Int {
+            val min = com.vixy.audio.dsp.AudioDspConfig.MIN_CUSTOM_BAND_GAIN_DB
+            val max = com.vixy.audio.dsp.AudioDspConfig.MAX_CUSTOM_BAND_GAIN_DB
+            return kotlin.math.round((gainDb.coerceIn(min, max) - min) * 10f)
+                .toInt()
+                .coerceIn(0, 160)
+        }
+
+        fun progressToGain(progress: Int): Float {
+            val raw = (progress - 80) / 10f
+            return if (kotlin.math.abs(raw) <= 0.2f) 0f else raw
+        }
+
+        fun renderBandGainLabel(label: TextView, gainDb: Float) {
+            val clean = if (kotlin.math.abs(gainDb) < 0.05f) 0f else gainDb
+            label.text = if (clean == 0f) {
+                "0.0 dB"
+            } else {
+                String.format(java.util.Locale.US, "%+.1f dB", clean)
+            }
+            label.setTextColor(if (clean != 0f) palette.accent else secondaryTextColor)
+        }
+
+        eqBandSeekBars.forEachIndexed { idx, seekBar ->
+            seekBar.progressTintList = ColorStateList.valueOf(palette.accent)
+            seekBar.thumbTintList = ColorStateList.valueOf(Color.WHITE)
+            seekBar.contentDescription = getString(
+                R.string.dsp_band_cd_fmt,
+                bandLabels.getOrElse(idx) { "" }
+            )
+        }
+        sheet.seekBassBoostStrength.progressTintList = ColorStateList.valueOf(palette.accent)
+        sheet.seekBassBoostStrength.thumbTintList = ColorStateList.valueOf(Color.WHITE)
+        sheet.btnResetEqualizer.setTextColor(palette.accent)
+
         var isSyncingDsp = false
+        var activeDraggingBandIndex: Int? = null
+        var isDraggingBassStrength = false
+
         fun syncDspSheetState() {
             val currentDsp = viewModel.soundPreferences.value
             val fx = viewModel.uiState.value.playback.audioEffectsState
@@ -5017,6 +5074,10 @@ class PlayerActivity : AppCompatActivity() {
                 com.vixy.audio.dsp.VixyDspPreset.EQUILIBRADO -> R.id.chipDspEquilibrado
                 com.vixy.audio.dsp.VixyDspPreset.ACTITUD -> R.id.chipDspActitud
                 com.vixy.audio.dsp.VixyDspPreset.CLARIDAD -> R.id.chipDspClaridad
+                com.vixy.audio.dsp.VixyDspPreset.POP -> R.id.chipDspPop
+                com.vixy.audio.dsp.VixyDspPreset.ROCK -> R.id.chipDspRock
+                com.vixy.audio.dsp.VixyDspPreset.ELECTRONICA -> R.id.chipDspElectronica
+                com.vixy.audio.dsp.VixyDspPreset.CUSTOM -> R.id.chipDspCustom
                 com.vixy.audio.dsp.VixyDspPreset.NEUTRO -> R.id.chipDspNeutro
             }
             isSyncingDsp = true
@@ -5027,11 +5088,34 @@ class PlayerActivity : AppCompatActivity() {
             listOf(
                 sheet.chipDspEquilibrado,
                 sheet.chipDspActitud,
-                sheet.chipDspClaridad
+                sheet.chipDspClaridad,
+                sheet.chipDspPop,
+                sheet.chipDspRock,
+                sheet.chipDspElectronica,
+                sheet.chipDspCustom
             ).forEach { chip ->
                 chip.isEnabled = enhancerSupported
                 chip.alpha = if (enhancerSupported) 1f else 0.45f
             }
+
+            val bandGains = if (fx.hasValidSession && fx.enhancerApplied && fx.bandGainsDbApplied.size == 5) {
+                fx.bandGainsDbApplied
+            } else {
+                currentDsp.effectiveBandGainsDb()
+            }
+            eqBandSeekBars.forEachIndexed { idx, seekBar ->
+                seekBar.isEnabled = enhancerSupported
+                seekBar.alpha = if (enhancerSupported) 1f else 0.45f
+                if (activeDraggingBandIndex != idx) {
+                    val gainDb = bandGains.getOrElse(idx) { 0f }
+                    val targetProgress = gainToProgress(gainDb)
+                    if (seekBar.progress != targetProgress) {
+                        seekBar.progress = targetProgress
+                    }
+                    renderBandGainLabel(eqBandValueLabels[idx], gainDb)
+                }
+            }
+
             sheet.tvDspPresetSummary.text = if (fx.hasValidSession && !fx.enhancerSupported) {
                 getString(R.string.dsp_status_unsupported)
             } else {
@@ -5053,6 +5137,27 @@ class PlayerActivity : AppCompatActivity() {
             }
             sheet.switchSheetBassBoost.isEnabled = bassEnabled
             sheet.switchSheetBassBoost.alpha = if (bassEnabled) 1f else 0.45f
+            sheet.seekBassBoostStrength.isEnabled = bassEnabled
+            sheet.seekBassBoostStrength.alpha = if (bassEnabled) {
+                if (bassChecked) 1f else 0.65f
+            } else {
+                0.45f
+            }
+
+            if (!isDraggingBassStrength) {
+                val strengthVal = currentDsp.bassBoostStrength.coerceIn(
+                    0,
+                    com.vixy.audio.dsp.AudioDspConfig.MAX_BASS_BOOST_STRENGTH
+                )
+                if (sheet.seekBassBoostStrength.progress != strengthVal) {
+                    sheet.seekBassBoostStrength.progress = strengthVal
+                }
+                val pct = kotlin.math.round(strengthVal / 10f).toInt()
+                sheet.tvBassStrengthValue.text = getString(R.string.dsp_bass_percent_fmt, pct)
+                sheet.tvBassStrengthValue.setTextColor(
+                    if (bassChecked) palette.accent else secondaryTextColor
+                )
+            }
 
             sheet.tvDspSessionStatus.text = if (!fx.hasValidSession) {
                 getString(R.string.dsp_sheet_status_waiting)
@@ -5069,7 +5174,7 @@ class PlayerActivity : AppCompatActivity() {
                 }
                 val bassLabel = when {
                     !fx.bassBoostSupported -> "N/D"
-                    fx.bassBoostApplied -> "Activo"
+                    fx.bassBoostApplied -> "${kotlin.math.round(fx.bassBoostStrengthApplied / 10f).toInt()}%"
                     else -> "Off"
                 }
                 getString(
@@ -5093,11 +5198,86 @@ class PlayerActivity : AppCompatActivity() {
                 R.id.chipDspEquilibrado -> com.vixy.audio.dsp.VixyDspPreset.EQUILIBRADO
                 R.id.chipDspActitud -> com.vixy.audio.dsp.VixyDspPreset.ACTITUD
                 R.id.chipDspClaridad -> com.vixy.audio.dsp.VixyDspPreset.CLARIDAD
+                R.id.chipDspPop -> com.vixy.audio.dsp.VixyDspPreset.POP
+                R.id.chipDspRock -> com.vixy.audio.dsp.VixyDspPreset.ROCK
+                R.id.chipDspElectronica -> com.vixy.audio.dsp.VixyDspPreset.ELECTRONICA
+                R.id.chipDspCustom -> com.vixy.audio.dsp.VixyDspPreset.CUSTOM
                 else -> com.vixy.audio.dsp.VixyDspPreset.NEUTRO
             }
             sheet.tvDspPresetSummary.text = preset.summaryEs
             viewModel.setDspPreset(preset)
         }
+
+        sheet.btnResetEqualizer.setOnClickListener {
+            viewModel.resetEqualizer()
+        }
+
+        eqBandSeekBars.forEachIndexed { idx, seekBar ->
+            var lastBandDispatchMs = 0L
+            seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (!fromUser || isSyncingDsp) return
+                    val gainDb = progressToGain(progress)
+                    renderBandGainLabel(eqBandValueLabels[idx], gainDb)
+                    isSyncingDsp = true
+                    if (sheet.chipGroupDspPresets.checkedChipId != R.id.chipDspCustom) {
+                        sheet.chipGroupDspPresets.check(R.id.chipDspCustom)
+                    }
+                    sheet.tvDspPresetSummary.text = com.vixy.audio.dsp.VixyDspPreset.CUSTOM.summaryEs
+                    isSyncingDsp = false
+
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now - lastBandDispatchMs >= 35L) {
+                        lastBandDispatchMs = now
+                        viewModel.setEqualizerBandGain(idx, gainDb)
+                    }
+                }
+
+                override fun onStartTrackingTouch(sb: SeekBar?) {
+                    activeDraggingBandIndex = idx
+                }
+
+                override fun onStopTrackingTouch(sb: SeekBar?) {
+                    activeDraggingBandIndex = null
+                    val gainDb = progressToGain(sb?.progress ?: 80)
+                    renderBandGainLabel(eqBandValueLabels[idx], gainDb)
+                    viewModel.setEqualizerBandGain(idx, gainDb)
+                }
+            })
+        }
+
+        var lastBassDispatchMs = 0L
+        sheet.seekBassBoostStrength.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser || isSyncingDsp) return
+                val pct = kotlin.math.round(progress / 10f).toInt()
+                sheet.tvBassStrengthValue.text = getString(R.string.dsp_bass_percent_fmt, pct)
+                sheet.tvBassStrengthValue.setTextColor(
+                    if (progress > 0) palette.accent else secondaryTextColor
+                )
+                if (progress > 0 && !sheet.switchSheetBassBoost.isChecked) {
+                    isSyncingDsp = true
+                    sheet.switchSheetBassBoost.isChecked = true
+                    isSyncingDsp = false
+                }
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastBassDispatchMs >= 35L) {
+                    lastBassDispatchMs = now
+                    viewModel.setBassBoostStrength(progress, autoEnable = true)
+                }
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                isDraggingBassStrength = true
+            }
+
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                isDraggingBassStrength = false
+                val finalStrength = seekBar?.progress ?: 0
+                viewModel.setBassBoostStrength(finalStrength, autoEnable = true)
+            }
+        })
+
         sheet.switchSheetNormalizer.setOnCheckedChangeListener { _, isChecked ->
             if (isSyncingDsp) return@setOnCheckedChangeListener
             viewModel.setSmartNormalizationEnabled(isChecked)
@@ -5166,7 +5346,11 @@ class PlayerActivity : AppCompatActivity() {
         homeUi.tvSoundBassSub.text = when {
             fx.hasValidSession && !fx.bassBoostSupported -> getString(R.string.dsp_status_unsupported)
             fx.hasValidSession && fx.bassBoostApplied ->
-                getString(R.string.dsp_status_bass_active_fmt, fx.audioSessionId)
+                getString(
+                    R.string.dsp_status_bass_active_strength_fmt,
+                    fx.audioSessionId,
+                    kotlin.math.round(fx.bassBoostStrengthApplied / 10f).toInt()
+                )
             !fx.hasValidSession && sound.bassBoostEnabled -> getString(R.string.dsp_status_waiting_session)
             else -> getString(R.string.sound_bass_subtitle)
         }
