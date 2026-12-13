@@ -16,12 +16,12 @@
         app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintWidth_max="640dp">
 
-        <!-- MAIN CONTENT & SUB-SCREEN STAGE (Non-overlapping above bottom dock) -->
+        <!-- MAIN CONTENT & SUB-SCREEN STAGE (Full-bleed behind floating dock) -->
         <FrameLayout
             android:id="@+id/homePagesContainer"
             android:layout_width="0dp"
             android:layout_height="0dp"
-            app:layout_constraintBottom_toTopOf="@id/homeBottomDock"
+            app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
             app:layout_constraintTop_toTopOf="parent">
@@ -2069,8 +2069,20 @@
         </FrameLayout>
 
         <!-- ======================================================== -->
-        <!-- NON-OVERLAPPING BOTTOM DOCK: Mini-Player + Adaptive Nav  -->
+        <!-- SOFT BOTTOM SCRIM + FLOATING DOCK: Mini-Player + Nav     -->
         <!-- ======================================================== -->
+        <View
+            android:id="@+id/bottomDockScrim"
+            android:layout_width="0dp"
+            android:layout_height="156dp"
+            android:clickable="false"
+            android:focusable="false"
+            android:importantForAccessibility="no"
+            android:visibility="gone"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent" />
+
         <androidx.constraintlayout.widget.ConstraintLayout
             android:id="@+id/homeBottomDock"
             android:layout_width="0dp"

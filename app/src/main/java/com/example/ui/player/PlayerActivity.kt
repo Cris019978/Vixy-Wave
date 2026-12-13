@@ -721,6 +721,7 @@ class PlayerActivity : AppCompatActivity() {
                 selectHomeTab(tabIndex)
             }
         )
+        setupBottomDockOverlayInsets()
         selectHomeTab(0, animate = false)
 
         // Tab 0: Inicio actions
@@ -1643,6 +1644,76 @@ class PlayerActivity : AppCompatActivity() {
             homeUi.bottomNavWireframe.visibility = if (showNav) View.VISIBLE else View.GONE
             homeUi.miniPlayerBar.visibility = if (showMini) View.VISIBLE else View.GONE
         }
+        syncBottomDockOverlayMetrics()
+    }
+
+    private var lastSyncedDockHeight = -1
+
+    private fun setupBottomDockOverlayInsets() {
+        val scrollTargets = listOf(
+            homeUi.homeScrollView,
+            homeUi.exploreScrollView,
+            homeUi.rvLibraryCategories,
+            homeUi.rvLibraryTracks,
+            homeUi.rvLibraryGroups,
+            homeUi.rvLibraryPlaylists,
+            homeUi.settingsViewContainer,
+            searchUi.searchDiscoveryPanel,
+            searchUi.rvInlineSearchResults,
+            playlistsUi.rvPlaylistRows,
+            notificationsUi.rvNotifications
+        )
+        scrollTargets.forEach { target ->
+            target.setTag(target.id, target.paddingBottom)
+        }
+        homeUi.homeBottomDock.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            syncBottomDockOverlayMetrics()
+        }
+        homeUi.homeBottomDock.post {
+            syncBottomDockOverlayMetrics()
+        }
+    }
+
+    private fun syncBottomDockOverlayMetrics() {
+        val dockHeight = if (homeUi.homeBottomDock.visibility == View.VISIBLE) {
+            homeUi.homeBottomDock.height.coerceAtLeast(0)
+        } else {
+            0
+        }
+        val extraScrimPx = (24f * resources.displayMetrics.density).toInt()
+        val scrimVisible = dockHeight > 0
+        homeUi.bottomDockScrim.visibility = if (scrimVisible) View.VISIBLE else View.GONE
+        if (scrimVisible) {
+            val targetScrimHeight = dockHeight + extraScrimPx
+            if (homeUi.bottomDockScrim.layoutParams.height != targetScrimHeight) {
+                homeUi.bottomDockScrim.updateLayoutParams {
+                    height = targetScrimHeight
+                }
+            }
+        }
+        if (lastSyncedDockHeight == dockHeight) return
+        lastSyncedDockHeight = dockHeight
+
+        val scrollTargets = listOf(
+            homeUi.homeScrollView,
+            homeUi.exploreScrollView,
+            homeUi.rvLibraryCategories,
+            homeUi.rvLibraryTracks,
+            homeUi.rvLibraryGroups,
+            homeUi.rvLibraryPlaylists,
+            homeUi.settingsViewContainer,
+            searchUi.searchDiscoveryPanel,
+            searchUi.rvInlineSearchResults,
+            playlistsUi.rvPlaylistRows,
+            notificationsUi.rvNotifications
+        )
+        scrollTargets.forEach { target ->
+            val baseBottom = (target.getTag(target.id) as? Int) ?: target.paddingBottom
+            val desiredBottom = baseBottom + dockHeight
+            if (target.paddingBottom != desiredBottom) {
+                target.updatePadding(bottom = desiredBottom)
+            }
+        }
     }
 
     private fun triggerSearchQuery(query: String) {
@@ -2464,6 +2535,14 @@ class PlayerActivity : AppCompatActivity() {
         }
 
         homeUi.bottomNavDivider.setBackgroundColor(palette.hairline)
+        homeUi.bottomDockScrim.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(
+                Color.TRANSPARENT,
+                ColorUtils.setAlphaComponent(palette.background, 155),
+                ColorUtils.setAlphaComponent(palette.background, 232)
+            )
+        )
 
         // Text colors (Primary)
         val primaryTexts = listOf(
