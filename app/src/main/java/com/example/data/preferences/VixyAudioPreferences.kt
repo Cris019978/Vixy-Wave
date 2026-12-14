@@ -30,7 +30,9 @@ data class VixySoundPreferencesState(
     val streamingQuality: AudioQualityTier = AudioQualityTier.HIGH,
     val dspPreset: VixyDspPreset = VixyDspPreset.NEUTRO,
     val dspEnhancerEnabled: Boolean = false,
-    val customBandGainsDb: List<Float> = List(AudioDspConfig.DEFAULT_BAND_CUTOFFS_HZ.size) { 0f }
+    val customBandGainsDb: List<Float> = List(AudioDspConfig.DEFAULT_BAND_CUTOFFS_HZ.size) { 0f },
+    val crossfadeEnabled: Boolean = false,
+    val crossfadeSeconds: Int = VixyAudioPreferences.DEFAULT_CROSSFADE_SECONDS
 ) {
     fun effectiveBandGainsDb(): List<Float> = toAudioDspConfig().effectiveBandGainsDb().toList()
 
@@ -208,6 +210,39 @@ class VixyAudioPreferences(context: Context) {
         return confirmed
     }
 
+    fun setCrossfadeEnabled(enabled: Boolean): VixySoundPreferencesState {
+        return updateBoolean(KEY_CROSSFADE_ENABLED, enabled) {
+            it.copy(crossfadeEnabled = enabled)
+        }
+    }
+
+    fun setCrossfadeSeconds(
+        seconds: Int,
+        autoEnableWhenAdjusted: Boolean = false
+    ): VixySoundPreferencesState {
+        val clamped = seconds.coerceIn(MIN_CROSSFADE_SECONDS, MAX_CROSSFADE_SECONDS)
+        val current = readSnapshot()
+        val enableCrossfade = if (autoEnableWhenAdjusted) true else current.crossfadeEnabled
+        val committed = prefs.edit()
+            .putInt(KEY_CROSSFADE_SECONDS, clamped)
+            .putBoolean(KEY_CROSSFADE_ENABLED, enableCrossfade)
+            .commit()
+        val confirmed = if (committed) {
+            readSnapshot()
+        } else {
+            prefs.edit()
+                .putInt(KEY_CROSSFADE_SECONDS, clamped)
+                .putBoolean(KEY_CROSSFADE_ENABLED, enableCrossfade)
+                .apply()
+            readSnapshot().copy(
+                crossfadeEnabled = enableCrossfade,
+                crossfadeSeconds = clamped
+            )
+        }
+        _state.value = confirmed
+        return confirmed
+    }
+
     private inline fun updateBoolean(
         key: String,
         value: Boolean,
@@ -241,7 +276,10 @@ class VixyAudioPreferences(context: Context) {
                 prefs.getString(KEY_DSP_PRESET, VixyDspPreset.NEUTRO.key)
             ),
             dspEnhancerEnabled = prefs.getBoolean(KEY_DSP_ENHANCER_ENABLED, false),
-            customBandGainsDb = parseBandGains(prefs.getString(KEY_CUSTOM_BAND_GAINS, null))
+            customBandGainsDb = parseBandGains(prefs.getString(KEY_CUSTOM_BAND_GAINS, null)),
+            crossfadeEnabled = prefs.getBoolean(KEY_CROSSFADE_ENABLED, false),
+            crossfadeSeconds = prefs.getInt(KEY_CROSSFADE_SECONDS, DEFAULT_CROSSFADE_SECONDS)
+                .coerceIn(MIN_CROSSFADE_SECONDS, MAX_CROSSFADE_SECONDS)
         )
     }
 
@@ -269,5 +307,10 @@ class VixyAudioPreferences(context: Context) {
         const val KEY_DSP_PRESET = "sound_dsp_preset"
         const val KEY_DSP_ENHANCER_ENABLED = "sound_dsp_enhancer_enabled"
         const val KEY_CUSTOM_BAND_GAINS = "sound_custom_band_gains"
+        const val KEY_CROSSFADE_ENABLED = "sound_crossfade_enabled"
+        const val KEY_CROSSFADE_SECONDS = "sound_crossfade_seconds"
+        const val MIN_CROSSFADE_SECONDS = 1
+        const val MAX_CROSSFADE_SECONDS = 20
+        const val DEFAULT_CROSSFADE_SECONDS = 6
     }
 }

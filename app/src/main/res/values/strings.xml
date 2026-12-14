@@ -594,4 +594,67 @@
     <string name="dsp_status_unsupported">No compatible en este dispositivo</string>
     <string name="dsp_sheet_status_waiting">Sin sesión activa · se aplicará al reproducir</string>
     <string name="dsp_sheet_status_active_fmt">Sesión #%1$d · Realce: %2$s · Norm: %3$s · Graves: %4$s</string>
+
+    <!-- Crossfade (1s - 20s) -->
+    <string name="crossfade_title">Crossfade</string>
+    <string name="crossfade_off_subtitle">Desactivado · corte natural entre canciones</string>
+    <string name="crossfade_active_subtitle_fmt">Entrecruza pistas durante %1$d s (1–20 s)</string>
+    <string name="crossfade_seconds_fmt">%1$d s</string>
+    <string name="crossfade_off_badge">Off</string>
+    <string name="crossfade_min_label">1 s</string>
+    <string name="crossfade_mid_label">10 s</string>
+    <string name="crossfade_max_label">20 s</string>
+    <string name="crossfade_slider_cd">Duración de crossfade entre 1 y 20 segundos</string>
+    <string name="crossfade_toggle_cd">Activar o desactivar crossfade</string>
+
+    <!-- Ambient Mode Customizer & Gesture Studio -->
+    <string name="appearance_ambient_custom_title">Personalizar modo ambiental</string>
+    <string name="appearance_ambient_custom_sub">Acomoda botones, touchboxes, acciones y gestos</string>
+    <string name="ambient_custom_header_title">Modo Ambiental</string>
+    <string name="ambient_custom_reset">Restablecer</string>
+    <string name="ambient_custom_stage_title">Distribución y touchboxes</string>
+    <string name="ambient_custom_stage_hint">Arrastra cualquier elemento; su touchbox se mueve con él</string>
+    <string name="ambient_custom_show_touchboxes">Mostrar touchboxes en modo ambiental</string>
+    <string name="ambient_custom_grid_header">Cuadrícula de opciones y botones</string>
+    <string name="ambient_custom_gestures_header">Gestos personalizados</string>
+    <string name="ambient_custom_gestures_empty">Aún no creaste gestos. Usa “Crear y detectar gestos” para dibujar uno y asignarle una acción.</string>
+    <string name="ambient_custom_cache_fmt">Caché: %1$d B</string>
+    <string name="ambient_custom_badge_fmt">%1$d ajustes · %2$d B</string>
+
+    <string name="ambient_el_current_disc">Disco actual</string>
+    <string name="ambient_el_next_disc">Disco siguiente</string>
+    <string name="ambient_el_header">Encabezado</string>
+    <string name="ambient_el_time_bar">Barra de tiempo</string>
+    <string name="ambient_el_lyrics">Letras</string>
+    <string name="ambient_el_favorite_btn">Botón Favorito</string>
+    <string name="ambient_el_exit_btn">Botón Salir</string>
+    <string name="ambient_el_extra_btn">Botón Extra DJ</string>
+    <string name="ambient_grid_activation_title">Formas de activar</string>
+    <string name="ambient_grid_activation_sub">Giro, doble toque, anillo y sensibilidad</string>
+    <string name="ambient_grid_gesture_title">Crear y detectar gestos</string>
+    <string name="ambient_grid_gesture_sub_fmt">%1$d gestos guardados</string>
+
+    <string name="ambient_action_none">Sin acción</string>
+    <string name="ambient_action_play_pause">Reproducir / Pausa</string>
+    <string name="ambient_action_next">Siguiente canción</string>
+    <string name="ambient_action_prev">Canción anterior</string>
+    <string name="ambient_action_eq">Ecualizador / DJ</string>
+    <string name="ambient_action_lyrics">Expandir letras</string>
+    <string name="ambient_action_favorite">Favorita</string>
+    <string name="ambient_action_crossfade">Alternar Crossfade</string>
+    <string name="ambient_action_seek_fwd">Adelantar 10 s</string>
+    <string name="ambient_action_seek_back">Retroceder 10 s</string>
+    <string name="ambient_action_shuffle">Modo aleatorio</string>
+    <string name="ambient_action_vol_up">Subir volumen</string>
+    <string name="ambient_action_vol_down">Bajar volumen</string>
+    <string name="ambient_action_exit">Salir de ambiental</string>
+
+    <string name="ambient_sens_sensitive">Sensible</string>
+    <string name="ambient_sens_normal">Normal</string>
+    <string name="ambient_sens_relaxed">Relajado</string>
+    <string name="ambient_ring_seek">Tiempo (scrub)</string>
+    <string name="ambient_ring_volume">Volumen</string>
+    <string name="ambient_ring_none">Desactivado</string>
+    <string name="ambient_extra_btn_cd">Botón personalizable del modo ambiental</string>
+    <string name="ambient_gesture_detected_fmt">Gesto: %1$s (%2$d%%)</string>
 </resources>

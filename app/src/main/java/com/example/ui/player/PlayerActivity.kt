@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.media.AudioManager
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.RectF
@@ -64,6 +65,8 @@ import com.example.data.model.RemoteSearchFilter
 import com.example.data.model.SearchResultPage
 import com.example.data.model.Track
 import com.example.data.model.UserPlaylist
+import com.example.data.preferences.AmbientAction
+import com.example.data.preferences.AmbientCustomConfig
 import com.example.data.preferences.AudioQualityTier
 import com.example.data.source.ArtistSearchMatcher
 import com.example.data.source.TrackMetadataInspector
@@ -106,6 +109,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.textfield.TextInputEditText
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -117,6 +121,7 @@ enum class WireframeSubScreen {
     SEARCH,
     PLAYLISTS,
     APPEARANCE,
+    AMBIENT_CUSTOMIZER,
     NOTIFICATIONS,
     ARTIST_PROFILE
 }
@@ -140,6 +145,7 @@ class PlayerActivity : AppCompatActivity() {
     private val searchUi get() = homeUi.searchInclude
     private val playlistsUi get() = homeUi.playlistsInclude
     private val appearanceUi get() = homeUi.appearanceInclude
+    private val ambientCustomUi get() = homeUi.ambientCustomizerInclude
     private val notificationsUi get() = homeUi.notificationsInclude
     private val artistProfileUi get() = homeUi.artistProfileInclude
     private val viewModel: PlayerViewModel by viewModels()
@@ -166,6 +172,7 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var style4Controller: PlayerStyle4Controller
     private lateinit var style5Controller: PlayerStyle5Controller
     private lateinit var ambientModeController: AmbientModeController
+    private lateinit var ambientCustomizerController: AmbientCustomizerController
     private lateinit var navDockController: FloatingNavDockController
     private lateinit var miniPlayerController: MiniPlayerStyleController
 
@@ -239,6 +246,7 @@ class PlayerActivity : AppCompatActivity() {
     private var activeSongInfoDialog: BottomSheetDialog? = null
     private var activeTrackOptionsSheetUpdater: (() -> Unit)? = null
     private var activeAudioEffectsSheetUpdater: (() -> Unit)? = null
+    private var isDraggingSettingsCrossfade: Boolean = false
 
     private val fluidMotionInterpolator = PathInterpolator(0.22f, 1f, 0.36f, 1f)
 
@@ -857,6 +865,42 @@ class PlayerActivity : AppCompatActivity() {
         homeUi.switchSoundBassBoost.setOnCheckedChangeListener { _, isChecked ->
             viewModel.setBassBoostEnabled(isChecked)
         }
+        homeUi.rowSoundCrossfade.setOnClickListener {
+            homeUi.switchSoundCrossfade.performClick()
+        }
+        homeUi.switchSoundCrossfade.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingSettingsUi) return@setOnCheckedChangeListener
+            viewModel.setCrossfadeEnabled(isChecked)
+        }
+        var lastSettingsCrossfadeDispatchMs = 0L
+        homeUi.seekSoundCrossfade.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser || isSyncingSettingsUi) return
+                val sec = (progress + 1).coerceIn(1, 20)
+                homeUi.tvSoundCrossfadeValue.text = getString(R.string.crossfade_seconds_fmt, sec)
+                homeUi.tvSoundCrossfadeSub.text = getString(R.string.crossfade_active_subtitle_fmt, sec)
+                if (!homeUi.switchSoundCrossfade.isChecked) {
+                    isSyncingSettingsUi = true
+                    homeUi.switchSoundCrossfade.setChecked(checked = true, animate = true)
+                    isSyncingSettingsUi = false
+                }
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastSettingsCrossfadeDispatchMs >= 40L) {
+                    lastSettingsCrossfadeDispatchMs = now
+                    viewModel.setCrossfadeSeconds(sec, autoEnable = true)
+                }
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                isDraggingSettingsCrossfade = true
+            }
+
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                isDraggingSettingsCrossfade = false
+                val sec = ((seekBar?.progress ?: 5) + 1).coerceIn(1, 20)
+                viewModel.setCrossfadeSeconds(sec, autoEnable = true)
+            }
+        })
         homeUi.chipGroupSoundQuality.setOnCheckedStateChangeListener { _, checkedIds ->
             if (isSyncingSettingsUi) return@setOnCheckedStateChangeListener
             val tier = when (checkedIds.firstOrNull()) {
@@ -1024,6 +1068,9 @@ class PlayerActivity : AppCompatActivity() {
             }
         }
         appearanceUi.rowSettingProgressStyle.setOnClickListener { showProgressStyleMenu(it) }
+        appearanceUi.cardAppearanceAmbientCustom.setOnClickListener {
+            openSubScreen(WireframeSubScreen.AMBIENT_CUSTOMIZER)
+        }
 
         // Sub-Screen 4: Notificaciones controls
         notificationsUi.btnNotificationsBack.setOnClickListener { closeSubScreen() }
@@ -1334,19 +1381,52 @@ class PlayerActivity : AppCompatActivity() {
             onToggleFavorite = { viewModel.toggleFavoriteCurrentTrack() },
             onRequestLyrics = { viewModel.loadLyricsForCurrentTrack() },
             onExitAmbientMode = { exitAmbientMode() },
+            onExecuteAction = ::executeAmbientAction,
+            onAdjustVolumeSteps = ::adjustMediaVolumeBySteps,
             onSelectDspPreset = { preset -> viewModel.setDspPreset(preset) },
             onSetEqBandGains = { gains -> viewModel.setEqualizerBandGains(gains) },
             onSetBassStrength = { strength, autoEnable ->
                 viewModel.setBassBoostStrength(strength, autoEnable = autoEnable)
             },
             onSetNormalizerEnabled = { enabled -> viewModel.setSmartNormalizationEnabled(enabled) },
-            onResetEqualizer = { viewModel.resetEqualizer() }
+            onResetEqualizer = { viewModel.resetEqualizer() },
+            onSetCrossfadeEnabled = { enabled -> viewModel.setCrossfadeEnabled(enabled) },
+            onSetCrossfadeSeconds = { seconds, autoEnable ->
+                viewModel.setCrossfadeSeconds(seconds, autoEnable = autoEnable)
+            }
         )
         ambientModeController.applyArtworkPalette(currentCoverArtworkPalette)
         ambientModeController.renderAudioEffects(
             sound = viewModel.soundPreferences.value,
             fx = viewModel.uiState.value.playback.audioEffectsState
         )
+
+        ambientCustomizerController = AmbientCustomizerController(
+            context = this,
+            binding = ambientCustomUi,
+            onBack = { closeSubScreen() },
+            onUpdateConfig = { transform -> viewModel.updateAmbientCustomConfig(transform) },
+            onUpdateElementPosition = { id, x, y -> viewModel.updateAmbientElementPosition(id, x, y) },
+            onAddCustomGesture = { name, action, points ->
+                viewModel.addAmbientCustomGesture(name, action, points)
+            },
+            onToggleCustomGesture = { id, enabled ->
+                viewModel.toggleAmbientCustomGesture(id, enabled)
+            },
+            onDeleteCustomGesture = { id -> viewModel.deleteAmbientCustomGesture(id) },
+            onResetDefaults = { viewModel.resetAmbientCustomConfig() },
+            onTestAction = { action -> executeAmbientAction(action) }
+        )
+        val initialAmbientConfig = viewModel.ambientCustomConfig.value
+        val initialAmbientBytes = viewModel.ambientConfigCacheBytes.value
+        ambientModeController.applyCustomConfig(initialAmbientConfig)
+        ambientCustomizerController.render(
+            config = initialAmbientConfig,
+            cacheBytes = initialAmbientBytes,
+            palette = VeyraThemeResolver.resolve(this, viewModel.uiState.value.theme)
+        )
+        appearanceUi.tvAppearanceAmbientBadge.text =
+            getString(R.string.ambient_custom_cache_fmt, initialAmbientBytes)
 
         binding.btnAmbientRotatePrompt.setOnClickListener {
             enterAmbientMode()
@@ -1355,6 +1435,11 @@ class PlayerActivity : AppCompatActivity() {
         binding.carouselStyle1Artwork.setCornerRadiusDp(28f)
         binding.carouselStyle1Artwork.onSwipeTrackListener = { toNext ->
             if (toNext) viewModel.skipNext() else viewModel.skipPrevious()
+        }
+        binding.carouselStyle1Artwork.onDoubleTapListener = {
+            if (viewModel.ambientCustomConfig.value.portraitDoubleTapEnter && !isLyricsVisible) {
+                enterAmbientMode()
+            }
         }
 
         ViewCompat.requestApplyInsets(binding.playerRoot)
@@ -1542,6 +1627,16 @@ class PlayerActivity : AppCompatActivity() {
                 val palette = VeyraThemeResolver.resolve(this, state.theme)
                 syncSettingsAppearanceCards(state, palette)
             }
+            WireframeSubScreen.AMBIENT_CUSTOMIZER -> {
+                val palette = VeyraThemeResolver.resolve(this, viewModel.uiState.value.theme)
+                if (::ambientCustomizerController.isInitialized) {
+                    ambientCustomizerController.render(
+                        config = viewModel.ambientCustomConfig.value,
+                        cacheBytes = viewModel.ambientConfigCacheBytes.value,
+                        palette = palette
+                    )
+                }
+            }
             WireframeSubScreen.ARTIST_PROFILE -> {
                 artistProfileUi.artistProfileScrollRoot.scrollTo(0, 0)
             }
@@ -1552,6 +1647,10 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun closeSubScreen() {
         hideKeyboard(searchUi.etInlineSearchQuery)
+        if (activeSubScreen == WireframeSubScreen.AMBIENT_CUSTOMIZER) {
+            openSubScreen(WireframeSubScreen.APPEARANCE, focusSearch = false)
+            return
+        }
         if (activeSubScreen == WireframeSubScreen.ARTIST_PROFILE) {
             viewModel.closeArtistProfile()
             val returnTarget = artistReturnSubScreen
@@ -1578,6 +1677,7 @@ class PlayerActivity : AppCompatActivity() {
             WireframeSubScreen.SEARCH to searchUi.root,
             WireframeSubScreen.PLAYLISTS to playlistsUi.root,
             WireframeSubScreen.APPEARANCE to appearanceUi.root,
+            WireframeSubScreen.AMBIENT_CUSTOMIZER to ambientCustomUi.root,
             WireframeSubScreen.NOTIFICATIONS to notificationsUi.root,
             WireframeSubScreen.ARTIST_PROFILE to artistProfileUi.root
         )
@@ -1629,7 +1729,8 @@ class PlayerActivity : AppCompatActivity() {
             WireframeSubScreen.PLAYLISTS,
             WireframeSubScreen.NOTIFICATIONS,
             WireframeSubScreen.ARTIST_PROFILE -> true
-            WireframeSubScreen.APPEARANCE -> false
+            WireframeSubScreen.APPEARANCE,
+            WireframeSubScreen.AMBIENT_CUSTOMIZER -> false
         }
         val showMini = state.currentTrack != null && subScreenAllowsMini
         val palette = lastAppliedThemePalette ?: VeyraThemeResolver.resolve(this, state.theme)
@@ -2024,6 +2125,24 @@ class PlayerActivity : AppCompatActivity() {
                 launch {
                     viewModel.events.collect { message ->
                         Snackbar.make(binding.root, message, Snackbar.LENGTH_SHORT).show()
+                    }
+                }
+                launch {
+                    combine(
+                        viewModel.ambientCustomConfig,
+                        viewModel.ambientConfigCacheBytes
+                    ) { cfg, bytes -> cfg to bytes }.collect { (cfg, bytes) ->
+                        if (::ambientModeController.isInitialized) {
+                            ambientModeController.applyCustomConfig(cfg)
+                        }
+                        val palette = lastAppliedThemePalette
+                            ?: VeyraThemeResolver.resolve(this@PlayerActivity, viewModel.uiState.value.theme)
+                        if (::ambientCustomizerController.isInitialized) {
+                            ambientCustomizerController.render(cfg, bytes, palette)
+                        }
+                        appearanceUi.tvAppearanceAmbientBadge.text =
+                            getString(R.string.ambient_custom_cache_fmt, bytes)
+                        updateAmbientPromptVisibility()
                     }
                 }
             }
@@ -2513,6 +2632,7 @@ class PlayerActivity : AppCompatActivity() {
             playlistsUi.cardCreatePlaylist,
             appearanceUi.cardAppearancePlayerBox,
             appearanceUi.cardMiniDynamicPalette,
+            appearanceUi.cardAppearanceAmbientCustom,
             notificationsUi.tvNotificationsEmpty
         )
         card18.forEach { it.background = makeRoundedRectDrawable(palette.elevatedSurface, palette.hairline, 18f) }
@@ -2540,9 +2660,13 @@ class PlayerActivity : AppCompatActivity() {
         }
         homeUi.ivLibraryEmptyIcon.imageTintList = ColorStateList.valueOf(palette.accent)
         homeUi.dividerSettingsSound.setBackgroundColor(palette.hairline)
+        homeUi.dividerSettingsSoundCrossfade.setBackgroundColor(palette.hairline)
         homeUi.dividerSettingsSoundQuality.setBackgroundColor(palette.hairline)
         homeUi.switchSoundLoudness.setAdaptiveSurface(palette.isLightTheme, palette.accent)
         homeUi.switchSoundBassBoost.setAdaptiveSurface(palette.isLightTheme, palette.accent)
+        homeUi.switchSoundCrossfade.setAdaptiveSurface(palette.isLightTheme, palette.accent)
+        homeUi.seekSoundCrossfade.progressTintList = ColorStateList.valueOf(palette.accent)
+        homeUi.seekSoundCrossfade.thumbTintList = ColorStateList.valueOf(palette.textPrimary)
 
         homeUi.homeSearchPill.background = makeRoundedRectDrawable(palette.elevatedSurface, palette.hairline, 24f)
         searchUi.searchBarBox.background = makeRoundedRectDrawable(palette.elevatedSurface, palette.hairline, 24f)
@@ -2601,6 +2725,7 @@ class PlayerActivity : AppCompatActivity() {
             homeUi.tvSettingsSoundHeader,
             homeUi.tvSoundLoudnessTitle,
             homeUi.tvSoundBassTitle,
+            homeUi.tvSoundCrossfadeTitle,
             homeUi.tvSoundQualityTitle,
             searchUi.tvSearchOverlayTitle,
             searchUi.etInlineSearchQuery,
@@ -2618,6 +2743,7 @@ class PlayerActivity : AppCompatActivity() {
             appearanceUi.tvSettingFullscreenLabel,
             appearanceUi.tvSettingProgressLabel,
             appearanceUi.tvMiniDynamicPaletteLabel,
+            appearanceUi.tvAppearanceAmbientTitle,
             notificationsUi.tvNotificationsTitle,
             homeUi.tvMiniTitle
         )
@@ -2651,6 +2777,9 @@ class PlayerActivity : AppCompatActivity() {
             homeUi.tvCacheUsage,
             homeUi.tvSoundLoudnessSub,
             homeUi.tvSoundBassSub,
+            homeUi.tvSoundCrossfadeSub,
+            homeUi.tvSoundCrossfadeMin,
+            homeUi.tvSoundCrossfadeValue,
             homeUi.tvSoundQualitySub,
             searchUi.tvInlineSearchStatusMessage,
             appearanceUi.tvAppearancePlayerStyleLabel,
@@ -2659,6 +2788,8 @@ class PlayerActivity : AppCompatActivity() {
             appearanceUi.tvAppearanceArtworkLabel,
             appearanceUi.tvSettingProgressValue,
             appearanceUi.tvMiniDynamicPaletteSub,
+            appearanceUi.tvAppearanceAmbientSub,
+            appearanceUi.tvAppearanceAmbientBadge,
             notificationsUi.tvNotificationsEmpty,
             homeUi.tvMiniSubtitle,
             searchUi.tvRecentSearchesEmpty
@@ -2694,6 +2825,7 @@ class PlayerActivity : AppCompatActivity() {
             homeUi.ivRowAbout,
             homeUi.ivSoundLoudness,
             homeUi.ivSoundBassBoost,
+            homeUi.ivSoundCrossfade,
             homeUi.ivSoundQuality,
             searchUi.btnSearchBack,
             playlistsUi.btnPlaylistsBack,
@@ -2705,6 +2837,7 @@ class PlayerActivity : AppCompatActivity() {
             appearanceUi.ivSettingFullscreenIcon,
             appearanceUi.ivSettingProgressIcon,
             appearanceUi.ivMiniDynamicPaletteIcon,
+            appearanceUi.ivAppearanceAmbientIcon,
             notificationsUi.btnNotificationsBack
         )
         val primaryTint = ColorStateList.valueOf(palette.textPrimary)
@@ -2720,6 +2853,7 @@ class PlayerActivity : AppCompatActivity() {
             homeUi.ivHomeSearchIcon,
             homeUi.btnRefreshRecommendations,
             homeUi.ivSettingsAccountChevron,
+            appearanceUi.ivAppearanceAmbientChevron,
             searchUi.ivSearchBarIcon,
             searchUi.btnSearchClear,
             searchUi.btnClearRecentSearches,
@@ -2836,6 +2970,13 @@ class PlayerActivity : AppCompatActivity() {
         artistReleasesAdapter.updateThemeColors(palette)
         artistTopTracksAdapter.updateThemeColors(palette)
 
+        if (::ambientCustomizerController.isInitialized) {
+            ambientCustomizerController.render(
+                config = viewModel.ambientCustomConfig.value,
+                cacheBytes = viewModel.ambientConfigCacheBytes.value,
+                palette = palette
+            )
+        }
         updateBottomNavTabsVisual(palette)
     }
 
@@ -3091,6 +3232,7 @@ class PlayerActivity : AppCompatActivity() {
         // Sonido switches respect reduceAnimations preference
         homeUi.switchSoundLoudness.setReduceAnimations(state.theme.reduceAnimations)
         homeUi.switchSoundBassBoost.setReduceAnimations(state.theme.reduceAnimations)
+        homeUi.switchSoundCrossfade.setReduceAnimations(state.theme.reduceAnimations)
 
         isSyncingSettingsUi = false
     }
@@ -4297,10 +4439,21 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun updateAmbientPromptVisibility() {
         val state = viewModel.uiState.value
+        val cfg = viewModel.ambientCustomConfig.value
+        if (state.isPlayerExpanded &&
+            isDeviceTiltedLandscape &&
+            !isAmbientModeActive &&
+            !ambientDismissedForCurrentTilt &&
+            cfg.autoEnterOnLandscape
+        ) {
+            enterAmbientMode()
+            return
+        }
         val shouldShow = state.isPlayerExpanded &&
             isDeviceTiltedLandscape &&
             !isAmbientModeActive &&
-            !ambientDismissedForCurrentTilt
+            !ambientDismissedForCurrentTilt &&
+            cfg.autoTiltPromptEnabled
         val prompt = binding.btnAmbientRotatePrompt
         if (shouldShow) {
             if (prompt.visibility != View.VISIBLE) {
@@ -4385,6 +4538,63 @@ class PlayerActivity : AppCompatActivity() {
             .start()
         updateAmbientPromptVisibility()
         updateBackCallbackState()
+    }
+
+    private fun executeAmbientAction(action: AmbientAction) {
+        when (action) {
+            AmbientAction.NONE -> Unit
+            AmbientAction.PLAY_PAUSE -> viewModel.togglePlayPause()
+            AmbientAction.NEXT_TRACK -> viewModel.skipNext()
+            AmbientAction.PREV_TRACK -> viewModel.skipPrevious()
+            AmbientAction.TOGGLE_EQ -> {
+                if (::ambientModeController.isInitialized && isAmbientModeActive) {
+                    val isCurrentlyOpen = binding.ambientModeInclude.ambientEqOverlay.visibility == View.VISIBLE
+                    ambientModeController.setEqualizerOverlayVisible(!isCurrentlyOpen)
+                } else {
+                    showAudioEffectsSheet(startOnEqualizer = true)
+                }
+            }
+            AmbientAction.TOGGLE_LYRICS -> {
+                if (::ambientModeController.isInitialized && isAmbientModeActive) {
+                    ambientModeController.toggleLyricsExpanded()
+                } else {
+                    setLyricsOverlayVisible(!isLyricsVisible)
+                }
+            }
+            AmbientAction.TOGGLE_FAVORITE -> viewModel.toggleFavoriteCurrentTrack()
+            AmbientAction.TOGGLE_CROSSFADE -> {
+                val nextEnabled = !viewModel.soundPreferences.value.crossfadeEnabled
+                viewModel.setCrossfadeEnabled(nextEnabled)
+                val status = if (nextEnabled) "ON" else "OFF"
+                Snackbar.make(
+                    binding.root,
+                    "${getString(R.string.crossfade_title)}: $status",
+                    Snackbar.LENGTH_SHORT
+                ).show()
+            }
+            AmbientAction.SEEK_FORWARD_10 -> viewModel.seekBy(10_000L)
+            AmbientAction.SEEK_BACK_10 -> viewModel.seekBy(-10_000L)
+            AmbientAction.TOGGLE_SHUFFLE -> viewModel.toggleShuffle()
+            AmbientAction.VOLUME_UP -> adjustMediaVolumeBySteps(1)
+            AmbientAction.VOLUME_DOWN -> adjustMediaVolumeBySteps(-1)
+            AmbientAction.EXIT_AMBIENT -> exitAmbientMode()
+        }
+    }
+
+    private fun adjustMediaVolumeBySteps(steps: Int) {
+        if (steps == 0) return
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        if (maxVol <= 0) return
+        val current = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val target = (current + steps).coerceIn(0, maxVol)
+        if (target != current) {
+            audioManager.setStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                target,
+                AudioManager.FLAG_SHOW_UI
+            )
+        }
     }
 
     private fun applyDynamicAmbientPalette(target: ArtworkAmbientPalette) {
@@ -5084,11 +5294,14 @@ class PlayerActivity : AppCompatActivity() {
         }
         sheet.seekBassBoostStrength.progressTintList = ColorStateList.valueOf(palette.accent)
         sheet.seekBassBoostStrength.thumbTintList = ColorStateList.valueOf(Color.WHITE)
+        sheet.seekSheetCrossfade.progressTintList = ColorStateList.valueOf(palette.accent)
+        sheet.seekSheetCrossfade.thumbTintList = ColorStateList.valueOf(Color.WHITE)
         sheet.btnResetEqualizer.setTextColor(palette.accent)
 
         var isSyncingDsp = false
         var activeDraggingBandIndex: Int? = null
         var isDraggingBassStrength = false
+        var isDraggingSheetCrossfade = false
 
         fun syncDspSheetState() {
             val currentDsp = viewModel.soundPreferences.value
@@ -5184,6 +5397,26 @@ class PlayerActivity : AppCompatActivity() {
                 sheet.tvBassStrengthValue.text = getString(R.string.dsp_bass_percent_fmt, pct)
                 sheet.tvBassStrengthValue.setTextColor(
                     if (bassChecked) palette.accent else secondaryTextColor
+                )
+            }
+
+            if (sheet.switchSheetCrossfade.isChecked != currentDsp.crossfadeEnabled) {
+                sheet.switchSheetCrossfade.isChecked = currentDsp.crossfadeEnabled
+            }
+            sheet.seekSheetCrossfade.alpha = if (currentDsp.crossfadeEnabled) 1f else 0.58f
+            if (!isDraggingSheetCrossfade) {
+                val sec = currentDsp.crossfadeSeconds.coerceIn(1, 20)
+                val targetProgress = (sec - 1).coerceIn(0, 19)
+                if (sheet.seekSheetCrossfade.progress != targetProgress) {
+                    sheet.seekSheetCrossfade.progress = targetProgress
+                }
+                sheet.tvSheetCrossfadeValue.text = if (currentDsp.crossfadeEnabled) {
+                    getString(R.string.crossfade_seconds_fmt, sec)
+                } else {
+                    getString(R.string.crossfade_off_badge)
+                }
+                sheet.tvSheetCrossfadeValue.setTextColor(
+                    if (currentDsp.crossfadeEnabled) palette.accent else secondaryTextColor
                 )
             }
 
@@ -5314,6 +5547,39 @@ class PlayerActivity : AppCompatActivity() {
             if (isSyncingDsp) return@setOnCheckedChangeListener
             viewModel.setBassBoostEnabled(isChecked)
         }
+        sheet.switchSheetCrossfade.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingDsp) return@setOnCheckedChangeListener
+            viewModel.setCrossfadeEnabled(isChecked)
+        }
+        var lastSheetCrossfadeDispatchMs = 0L
+        sheet.seekSheetCrossfade.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser || isSyncingDsp) return
+                val sec = (progress + 1).coerceIn(1, 20)
+                sheet.tvSheetCrossfadeValue.text = getString(R.string.crossfade_seconds_fmt, sec)
+                sheet.tvSheetCrossfadeValue.setTextColor(palette.accent)
+                if (!sheet.switchSheetCrossfade.isChecked) {
+                    isSyncingDsp = true
+                    sheet.switchSheetCrossfade.isChecked = true
+                    isSyncingDsp = false
+                }
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastSheetCrossfadeDispatchMs >= 40L) {
+                    lastSheetCrossfadeDispatchMs = now
+                    viewModel.setCrossfadeSeconds(sec, autoEnable = true)
+                }
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                isDraggingSheetCrossfade = true
+            }
+
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                isDraggingSheetCrossfade = false
+                val sec = ((seekBar?.progress ?: 5) + 1).coerceIn(1, 20)
+                viewModel.setCrossfadeSeconds(sec, autoEnable = true)
+            }
+        })
 
         val currentTier = viewModel.soundPreferences.value.streamingQuality
         var isSyncingSheetQuality = true
@@ -5382,6 +5648,30 @@ class PlayerActivity : AppCompatActivity() {
             !fx.hasValidSession && sound.bassBoostEnabled -> getString(R.string.dsp_status_waiting_session)
             else -> getString(R.string.sound_bass_subtitle)
         }
+
+        val crossfadeOn = sound.crossfadeEnabled
+        val crossfadeSec = sound.crossfadeSeconds.coerceIn(1, 20)
+        isSyncingSettingsUi = true
+        homeUi.switchSoundCrossfade.setReduceAnimations(reduceAnim)
+        homeUi.switchSoundCrossfade.setChecked(checked = crossfadeOn, animate = !reduceAnim)
+        if (!isDraggingSettingsCrossfade) {
+            val targetProgress = (crossfadeSec - 1).coerceIn(0, 19)
+            if (homeUi.seekSoundCrossfade.progress != targetProgress) {
+                homeUi.seekSoundCrossfade.progress = targetProgress
+            }
+            homeUi.tvSoundCrossfadeValue.text = if (crossfadeOn) {
+                getString(R.string.crossfade_seconds_fmt, crossfadeSec)
+            } else {
+                getString(R.string.crossfade_off_badge)
+            }
+            homeUi.tvSoundCrossfadeSub.text = if (crossfadeOn) {
+                getString(R.string.crossfade_active_subtitle_fmt, crossfadeSec)
+            } else {
+                getString(R.string.crossfade_off_subtitle)
+            }
+        }
+        isSyncingSettingsUi = false
+        homeUi.seekSoundCrossfade.alpha = if (crossfadeOn) 1f else 0.55f
     }
 
     private fun renderSearchSourceSelector(

@@ -6,6 +6,7 @@ import android.animation.ValueAnimator
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.RectF
 import android.graphics.drawable.BitmapDrawable
 import android.util.TypedValue
 import android.view.GestureDetector
@@ -25,11 +26,15 @@ import coil.imageLoader
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.model.Track
+import com.example.data.preferences.AmbientAction
+import com.example.data.preferences.AmbientCustomConfig
+import com.example.data.preferences.AmbientElementId
 import com.example.data.preferences.VixySoundPreferencesState
 import com.example.databinding.LayoutAmbientVinylModeBinding
 import com.example.playback.AudioEffectsAppliedState
 import com.example.theme.VeyraResolvedColors
 import com.example.theme.VeyraTimeFormatter
+import com.example.ui.views.AmbientTouchboxOverlayView
 import com.example.ui.views.ArtworkAmbientPalette
 import com.example.ui.views.ArtworkColorExtractor
 import com.example.ui.views.SimpleAdaptiveTheme
@@ -40,10 +45,8 @@ import kotlin.math.roundToInt
 
 /**
  * Controller for Landscape Vinyl Ambient Mode:
- * - Dual/triple vinyl turntable: active disc on left, next disc on right, smooth horizontal slide transitions
- *   with tonearm clearance, center cover tap for Play/Pause, and black-ring rotational time scrubbing.
- * - Center column: top track header (double-tap or swipe down for Vertical Multi-Touch Equalizer),
- *   middle live time bar directly above centered lyrics, and tap-to-expand lyrics (tucking discs aside).
+ * - Dual/triple vinyl turntable + customizable element layout where every touchbox moves 1:1.
+ * - Supports remappable button/gesture actions, ring mode, and live custom drawn gestures.
  */
 class AmbientModeController(
     private val binding: LayoutAmbientVinylModeBinding,
@@ -54,15 +57,19 @@ class AmbientModeController(
     private val onToggleFavorite: () -> Unit,
     private val onRequestLyrics: () -> Unit,
     private val onExitAmbientMode: () -> Unit,
+    private val onExecuteAction: (AmbientAction) -> Unit,
+    private val onAdjustVolumeSteps: (Int) -> Unit,
     private val onSelectDspPreset: (VixyDspPreset) -> Unit,
     private val onSetEqBandGains: (List<Float>) -> Unit,
     private val onSetBassStrength: (Int, Boolean) -> Unit,
     private val onSetNormalizerEnabled: (Boolean) -> Unit,
-    private val onResetEqualizer: () -> Unit
+    private val onResetEqualizer: () -> Unit,
+    private val onSetCrossfadeEnabled: (Boolean) -> Unit,
+    private val onSetCrossfadeSeconds: (Int, Boolean) -> Unit
 ) {
 
     private val context = binding.root.context
-    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private val baseTouchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private val smoothInterpolator = PathInterpolator(0.22f, 1f, 0.36f, 1f)
 
     private val basePadLeft = binding.ambientModeRoot.paddingLeft
@@ -75,9 +82,13 @@ class AmbientModeController(
     private var latestLyricsState: LyricsLoadState = LyricsLoadState.Idle
     private var latestPaletteAccent: Int = 0xFFFFFFFF.toInt()
     private var adaptiveTheme: SimpleAdaptiveTheme = ArtworkColorExtractor.DEFAULT_AMBIENT_THEME
+    private var customConfig: AmbientCustomConfig = AmbientCustomConfig()
 
     private var bgAnimator: ValueAnimator? = null
     private var plainSizeAnimator: ValueAnimator? = null
+    private val hideHudRunnable = Runnable {
+        binding.tvAmbientGestureHud.visibility = View.GONE
+    }
 
     private var lastCurrentTrackId: String? = null
     private var lastCurrentArtKey: String? = null
@@ -95,8 +106,11 @@ class AmbientModeController(
     private var isLyricsExpanded: Boolean = false
     private var isEqOverlayVisible: Boolean = false
     private var isSyncingEqUi: Boolean = false
+    private var isDraggingCrossfadeSeekBar: Boolean = false
 
-    private val lyricsAdapter = AmbientLyricsAdapter(onLyricsTapped = { toggleLyricsExpanded() })
+    private val lyricsAdapter = AmbientLyricsAdapter(onLyricsTapped = {
+        dispatchAction(customConfig.lyricsTapAction, AmbientAction.TOGGLE_LYRICS)
+    })
     private val lyricsLayoutManager = LinearLayoutManager(context)
 
     init {
@@ -104,8 +118,63 @@ class AmbientModeController(
         binding.rvAmbientLyrics.adapter = lyricsAdapter
         binding.rvAmbientLyrics.itemAnimator = null
 
-        binding.btnAmbientExit.setOnClickListener { onExitAmbientMode() }
-        binding.btnAmbientFavorite.setOnClickListener { onToggleFavorite() }
+        binding.btnAmbientExit.setOnClickListener {
+            dispatchAction(
+                customConfig.element(AmbientElementId.EXIT_BTN).primaryAction,
+                AmbientAction.EXIT_AMBIENT
+            )
+        }
+        binding.btnAmbientExit.setOnLongClickListener {
+            val sec = customConfig.element(AmbientElementId.EXIT_BTN).secondaryAction
+            if (sec != AmbientAction.NONE) {
+                dispatchAction(sec, AmbientAction.NONE)
+                true
+            } else {
+                false
+            }
+        }
+
+        binding.btnAmbientFavorite.setOnClickListener {
+            dispatchAction(
+                customConfig.element(AmbientElementId.FAVORITE_BTN).primaryAction,
+                AmbientAction.TOGGLE_FAVORITE
+            )
+        }
+        binding.btnAmbientFavorite.setOnLongClickListener {
+            val sec = customConfig.element(AmbientElementId.FAVORITE_BTN).secondaryAction
+            if (sec != AmbientAction.NONE) {
+                dispatchAction(sec, AmbientAction.NONE)
+                true
+            } else {
+                false
+            }
+        }
+
+        binding.btnAmbientQuickAction.setOnClickListener {
+            val act = customConfig.element(AmbientElementId.EXTRA_ACTION_BTN).primaryAction
+            if (act != AmbientAction.NONE) dispatchAction(act, act)
+        }
+        binding.btnAmbientQuickAction.setOnLongClickListener {
+            val sec = customConfig.element(AmbientElementId.EXTRA_ACTION_BTN).secondaryAction
+            if (sec != AmbientAction.NONE) {
+                dispatchAction(sec, AmbientAction.NONE)
+                true
+            } else {
+                false
+            }
+        }
+
+        binding.ambientStageGestureView.onGestureMatched = { match ->
+            val pct = (match.confidence * 100f).roundToInt()
+            showGestureHud(context.getString(R.string.ambient_gesture_detected_fmt, match.gesture.name, pct))
+            dispatchAction(match.gesture.action, AmbientAction.NONE)
+        }
+
+        binding.ambientModeRoot.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
+                binding.ambientModeRoot.post { applyCustomConfigToViews() }
+            }
+        }
 
         setupTurntableInteractions()
         setupSeekBarInteractions()
@@ -113,12 +182,28 @@ class AmbientModeController(
         setupEqualizerGesturesAndControls()
 
         applyAdaptiveTheme(adaptiveTheme, animate = false)
+        applyCustomConfig(customConfig)
     }
 
     private fun setupTurntableInteractions() {
-        binding.ambientTurntable.onCenterDiscTap = { onTogglePlayPause() }
-        binding.ambientTurntable.onSkipNext = { onSkipNext() }
-        binding.ambientTurntable.onSkipPrevious = { onSkipPrevious() }
+        binding.ambientTurntable.onCenterDiscTap = {
+            dispatchAction(
+                customConfig.element(AmbientElementId.CURRENT_DISC).primaryAction,
+                AmbientAction.PLAY_PAUSE
+            )
+        }
+        binding.ambientTurntable.onNextDiscTap = {
+            dispatchAction(
+                customConfig.element(AmbientElementId.NEXT_DISC).primaryAction,
+                AmbientAction.NEXT_TRACK
+            )
+        }
+        binding.ambientTurntable.onSkipNext = {
+            dispatchAction(customConfig.discSwipeLeftAction, AmbientAction.NEXT_TRACK)
+        }
+        binding.ambientTurntable.onSkipPrevious = {
+            dispatchAction(customConfig.discSwipeRightAction, AmbientAction.PREV_TRACK)
+        }
         binding.ambientTurntable.onPeekDiscTappedWhileExpanded = {
             if (isLyricsExpanded) toggleLyricsExpanded()
         }
@@ -138,13 +223,24 @@ class AmbientModeController(
                 onSeekTo(targetMs)
             }
         }
+        binding.ambientTurntable.onVolumeDeltaSteps = { steps ->
+            onAdjustVolumeSteps(steps)
+        }
         binding.ambientTurntable.onDiscSafeAreaChanged = { leftSafePx, rightSafePx ->
-            binding.ambientCenterColumn.updateLayoutParams<ConstraintLayout.LayoutParams> {
-                if (marginStart != leftSafePx || marginEnd != rightSafePx) {
-                    marginStart = leftSafePx
-                    marginEnd = rightSafePx
+            val centerViews = listOf(
+                binding.ambientTopHeader,
+                binding.ambientSeekContainer,
+                binding.ambientLyricsContainer
+            )
+            centerViews.forEach { view ->
+                view.updateLayoutParams<ConstraintLayout.LayoutParams> {
+                    if (marginStart != leftSafePx || marginEnd != rightSafePx) {
+                        marginStart = leftSafePx
+                        marginEnd = rightSafePx
+                    }
                 }
             }
+            binding.ambientModeRoot.post { applyCustomConfigToViews() }
         }
     }
 
@@ -181,7 +277,7 @@ class AmbientModeController(
             context,
             object : GestureDetector.SimpleOnGestureListener() {
                 override fun onSingleTapUp(e: MotionEvent): Boolean {
-                    toggleLyricsExpanded()
+                    dispatchAction(customConfig.lyricsTapAction, AmbientAction.TOGGLE_LYRICS)
                     return true
                 }
             }
@@ -190,9 +286,15 @@ class AmbientModeController(
             lyricsTapDetector.onTouchEvent(event)
             false
         }
-        binding.ambientLyricsContainer.setOnClickListener { toggleLyricsExpanded() }
-        binding.tvAmbientLyricsPlain.setOnClickListener { toggleLyricsExpanded() }
-        binding.tvAmbientLyricsEmpty.setOnClickListener { toggleLyricsExpanded() }
+        binding.ambientLyricsContainer.setOnClickListener {
+            dispatchAction(customConfig.lyricsTapAction, AmbientAction.TOGGLE_LYRICS)
+        }
+        binding.tvAmbientLyricsPlain.setOnClickListener {
+            dispatchAction(customConfig.lyricsTapAction, AmbientAction.TOGGLE_LYRICS)
+        }
+        binding.tvAmbientLyricsEmpty.setOnClickListener {
+            dispatchAction(customConfig.lyricsTapAction, AmbientAction.TOGGLE_LYRICS)
+        }
     }
 
     private fun setupEqualizerGesturesAndControls() {
@@ -203,7 +305,7 @@ class AmbientModeController(
             object : GestureDetector.SimpleOnGestureListener() {
                 override fun onDown(e: MotionEvent): Boolean = true
                 override fun onDoubleTap(e: MotionEvent): Boolean {
-                    setEqualizerOverlayVisible(!isEqOverlayVisible)
+                    dispatchAction(customConfig.headerDoubleTapAction, AmbientAction.TOGGLE_EQ)
                     return true
                 }
             }
@@ -214,6 +316,7 @@ class AmbientModeController(
         var headerSwiped = false
         binding.ambientTopHeader.setOnTouchListener { _, event ->
             headerDetector.onTouchEvent(event)
+            val slop = baseTouchSlop * customConfig.gestureSensitivity.touchSlopMultiplier
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     headerDownX = event.x
@@ -223,9 +326,9 @@ class AmbientModeController(
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.x - headerDownX
                     val dy = event.y - headerDownY
-                    if (!headerSwiped && dy > touchSlop * 1.4f && abs(dy) > abs(dx) * 1.15f) {
+                    if (!headerSwiped && dy > slop * 1.4f && abs(dy) > abs(dx) * 1.15f) {
                         headerSwiped = true
-                        setEqualizerOverlayVisible(true)
+                        dispatchAction(customConfig.headerSwipeDownAction, AmbientAction.TOGGLE_EQ)
                         return@setOnTouchListener true
                     }
                 }
@@ -249,6 +352,7 @@ class AmbientModeController(
         var eqSwiped = false
         binding.ambientEqHeader.setOnTouchListener { _, event ->
             eqHeaderDetector.onTouchEvent(event)
+            val slop = baseTouchSlop * customConfig.gestureSensitivity.touchSlopMultiplier
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     eqDownX = event.x
@@ -258,7 +362,7 @@ class AmbientModeController(
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.x - eqDownX
                     val dy = event.y - eqDownY
-                    if (!eqSwiped && dy < -touchSlop * 1.4f && abs(dy) > abs(dx) * 1.15f) {
+                    if (!eqSwiped && dy < -slop * 1.4f && abs(dy) > abs(dx) * 1.15f) {
                         eqSwiped = true
                         setEqualizerOverlayVisible(false)
                         return@setOnTouchListener true
@@ -304,6 +408,41 @@ class AmbientModeController(
         binding.ambientVerticalEqualizer.onBassStrengthChanged = { strength, _ ->
             onSetBassStrength(strength, strength > 0)
         }
+
+        binding.chipAmbientCrossfade.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingEqUi) return@setOnCheckedChangeListener
+            onSetCrossfadeEnabled(isChecked)
+        }
+
+        var lastCrossfadeDispatchMs = 0L
+        binding.seekAmbientCrossfade.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser || isSyncingEqUi) return
+                val sec = (progress + 1).coerceIn(1, 20)
+                binding.tvAmbientCrossfadeValue.text = context.getString(R.string.crossfade_seconds_fmt, sec)
+                binding.tvAmbientCrossfadeValue.setTextColor(latestPaletteAccent)
+                if (!binding.chipAmbientCrossfade.isChecked) {
+                    isSyncingEqUi = true
+                    binding.chipAmbientCrossfade.isChecked = true
+                    isSyncingEqUi = false
+                }
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastCrossfadeDispatchMs >= 40L) {
+                    lastCrossfadeDispatchMs = now
+                    onSetCrossfadeSeconds(sec, true)
+                }
+            }
+
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {
+                isDraggingCrossfadeSeekBar = true
+            }
+
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+                isDraggingCrossfadeSeekBar = false
+                val sec = ((seekBar?.progress ?: 5) + 1).coerceIn(1, 20)
+                onSetCrossfadeSeconds(sec, true)
+            }
+        })
     }
 
     fun toggleLyricsExpanded() {
@@ -477,6 +616,10 @@ class AmbientModeController(
         val fgTint = ColorStateList.valueOf(target.textPrimary)
         binding.btnAmbientExit.imageTintList = fgTint
         binding.btnAmbientExit.backgroundTintList = ColorStateList.valueOf(target.pillSurface)
+        binding.btnAmbientQuickAction.imageTintList = ColorStateList.valueOf(latestPaletteAccent)
+        binding.btnAmbientQuickAction.backgroundTintList = ColorStateList.valueOf(target.pillSurface)
+        binding.btnAmbientFavorite.backgroundTintList = ColorStateList.valueOf(target.pillSurface)
+        binding.ambientStageGestureView.setAccentColor(latestPaletteAccent)
         binding.seekAmbientProgress.thumbTintList = fgTint
         binding.seekAmbientProgress.progressTintList = ColorStateList.valueOf(latestPaletteAccent)
 
@@ -503,6 +646,139 @@ class AmbientModeController(
         )
     }
 
+    fun applyCustomConfig(config: AmbientCustomConfig) {
+        customConfig = config
+        binding.ambientTurntable.applyCustomLayout(config)
+        binding.ambientStageGestureView.customGestures = config.customGestures
+        binding.ambientStageGestureView.sensitivity = config.gestureSensitivity
+
+        val extraEl = config.element(AmbientElementId.EXTRA_ACTION_BTN)
+        binding.btnAmbientQuickAction.setImageResource(extraEl.primaryAction.iconRes)
+        binding.btnAmbientQuickAction.contentDescription = context.getString(extraEl.primaryAction.labelRes)
+
+        applyCustomConfigToViews()
+    }
+
+    private fun applyCustomConfigToViews() {
+        val root = binding.ambientModeRoot
+        val rootW = root.width.toFloat()
+        val rootH = root.height.toFloat()
+        if (rootW <= 0f || rootH <= 0f) {
+            root.post { applyCustomConfigToViews() }
+            return
+        }
+
+        val padL = root.paddingLeft.toFloat()
+        val padT = root.paddingTop.toFloat()
+        val availW = (rootW - padL - root.paddingRight.toFloat()).coerceAtLeast(1f)
+        val availH = (rootH - padT - root.paddingBottom.toFloat()).coerceAtLeast(1f)
+
+        val viewEntries = listOf(
+            AmbientElementId.TOP_HEADER to binding.ambientTopHeader,
+            AmbientElementId.TIME_BAR to binding.ambientSeekContainer,
+            AmbientElementId.LYRICS to binding.ambientLyricsContainer,
+            AmbientElementId.FAVORITE_BTN to binding.btnAmbientFavorite,
+            AmbientElementId.EXIT_BTN to binding.btnAmbientExit,
+            AmbientElementId.EXTRA_ACTION_BTN to binding.btnAmbientQuickAction
+        )
+
+        val overlayBoxes = mutableListOf<AmbientTouchboxOverlayView.BoxItem>()
+        val defaults = AmbientCustomConfig.defaultElements()
+
+        viewEntries.forEach { (id, view) ->
+            val el = customConfig.element(id)
+            view.visibility = if (el.visible) View.VISIBLE else View.GONE
+            if (!el.visible) {
+                view.translationX = 0f
+                view.translationY = 0f
+                view.scaleX = 1f
+                view.scaleY = 1f
+                return@forEach
+            }
+
+            view.scaleX = el.scale
+            view.scaleY = el.scale
+
+            val def = defaults.getValue(id)
+            val isDefaultPos = abs(el.xNorm - def.xNorm) < 0.008f && abs(el.yNorm - def.yNorm) < 0.008f
+            val isCenterColumnBlock = id == AmbientElementId.TOP_HEADER ||
+                id == AmbientElementId.TIME_BAR ||
+                id == AmbientElementId.LYRICS
+
+            if (isCenterColumnBlock && isDefaultPos) {
+                view.translationX = 0f
+                view.translationY = 0f
+            } else if (view.width > 0 && view.height > 0) {
+                val baseCx = (view.left + view.right) * 0.5f
+                val baseCy = (view.top + view.bottom) * 0.5f
+                val targetCx = padL + availW * el.xNorm
+                val targetCy = padT + availH * el.yNorm
+                view.translationX = (targetCx - baseCx).coerceIn(-baseCx + 12f, rootW - baseCx - 12f)
+                view.translationY = (targetCy - baseCy).coerceIn(-baseCy + 12f, rootH - baseCy - 12f)
+            }
+
+            if (customConfig.showTouchboxesInAmbient && view.width > 0 && view.height > 0) {
+                val cx = (view.left + view.right) * 0.5f + view.translationX
+                val cy = (view.top + view.bottom) * 0.5f + view.translationY
+                val hw = view.width * 0.5f * view.scaleX
+                val hh = view.height * 0.5f * view.scaleY
+                val label = when (id) {
+                    AmbientElementId.TOP_HEADER -> "Título"
+                    AmbientElementId.TIME_BAR -> "Tiempo"
+                    AmbientElementId.LYRICS -> "Letras"
+                    AmbientElementId.FAVORITE_BTN -> "Fav"
+                    AmbientElementId.EXIT_BTN -> "Salir"
+                    AmbientElementId.EXTRA_ACTION_BTN -> "DJ"
+                    else -> ""
+                }
+                overlayBoxes.add(
+                    AmbientTouchboxOverlayView.BoxItem(
+                        label = label,
+                        rect = RectF(cx - hw, cy - hh, cx + hw, cy + hh)
+                    )
+                )
+            }
+        }
+
+        if (customConfig.showTouchboxesInAmbient) {
+            overlayBoxes.addAll(binding.ambientTurntable.getDiscTouchboxes())
+            binding.ambientTouchboxOverlay.visibility = View.VISIBLE
+            binding.ambientTouchboxOverlay.setBoxes(overlayBoxes, latestPaletteAccent)
+        } else {
+            binding.ambientTouchboxOverlay.visibility = View.GONE
+        }
+    }
+
+    private fun dispatchAction(action: AmbientAction, fallback: AmbientAction) {
+        val effective = if (action == AmbientAction.NONE && fallback == AmbientAction.NONE) {
+            return
+        } else {
+            action
+        }
+        when (effective) {
+            AmbientAction.NONE -> Unit
+            AmbientAction.PLAY_PAUSE -> onTogglePlayPause()
+            AmbientAction.NEXT_TRACK -> onSkipNext()
+            AmbientAction.PREV_TRACK -> onSkipPrevious()
+            AmbientAction.TOGGLE_EQ -> setEqualizerOverlayVisible(!isEqOverlayVisible)
+            AmbientAction.TOGGLE_LYRICS -> toggleLyricsExpanded()
+            AmbientAction.TOGGLE_FAVORITE -> onToggleFavorite()
+            AmbientAction.EXIT_AMBIENT -> onExitAmbientMode()
+            else -> onExecuteAction(effective)
+        }
+    }
+
+    private fun showGestureHud(message: String) {
+        val hud = binding.tvAmbientGestureHud
+        hud.removeCallbacks(hideHudRunnable)
+        hud.text = message
+        hud.visibility = View.VISIBLE
+        hud.alpha = 0f
+        hud.animate().cancel()
+        hud.animate().alpha(1f).setDuration(140L).start()
+        hud.postDelayed(hideHudRunnable, 1400L)
+    }
+
     fun render(
         state: PlayerUiState,
         palette: VeyraResolvedColors,
@@ -512,7 +788,11 @@ class AmbientModeController(
         if (latestPaletteAccent != palette.accent) {
             latestPaletteAccent = palette.accent
             binding.seekAmbientProgress.progressTintList = ColorStateList.valueOf(palette.accent)
+            binding.seekAmbientCrossfade.progressTintList = ColorStateList.valueOf(palette.accent)
+            binding.seekAmbientCrossfade.thumbTintList = ColorStateList.valueOf(Color.WHITE)
             binding.btnAmbientEqReset.setTextColor(palette.accent)
+            binding.btnAmbientQuickAction.imageTintList = ColorStateList.valueOf(palette.accent)
+            binding.ambientStageGestureView.setAccentColor(palette.accent)
             binding.ambientVerticalEqualizer.setThemeColors(
                 accent = palette.accent,
                 textPrimary = adaptiveTheme.textPrimary,
@@ -634,7 +914,29 @@ class AmbientModeController(
             if (binding.chipAmbientNormalizer.isChecked != normChecked) {
                 binding.chipAmbientNormalizer.isChecked = normChecked
             }
+            if (binding.chipAmbientCrossfade.isChecked != sound.crossfadeEnabled) {
+                binding.chipAmbientCrossfade.isChecked = sound.crossfadeEnabled
+            }
             isSyncingEqUi = false
+        }
+
+        if (!isDraggingCrossfadeSeekBar) {
+            val sec = sound.crossfadeSeconds.coerceIn(1, 20)
+            val targetProgress = (sec - 1).coerceIn(0, 19)
+            isSyncingEqUi = true
+            if (binding.seekAmbientCrossfade.progress != targetProgress) {
+                binding.seekAmbientCrossfade.progress = targetProgress
+            }
+            isSyncingEqUi = false
+            binding.seekAmbientCrossfade.alpha = if (sound.crossfadeEnabled) 1f else 0.55f
+            binding.tvAmbientCrossfadeValue.text = if (sound.crossfadeEnabled) {
+                context.getString(R.string.crossfade_seconds_fmt, sec)
+            } else {
+                context.getString(R.string.crossfade_off_badge)
+            }
+            binding.tvAmbientCrossfadeValue.setTextColor(
+                if (sound.crossfadeEnabled) latestPaletteAccent else adaptiveTheme.textSecondary
+            )
         }
     }
 

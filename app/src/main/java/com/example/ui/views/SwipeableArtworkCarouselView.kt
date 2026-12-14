@@ -9,6 +9,7 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.util.AttributeSet
+import android.view.GestureDetector
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.VelocityTracker
@@ -38,6 +39,7 @@ class SwipeableArtworkCarouselView @JvmOverloads constructor(
 ) : FrameLayout(context, attrs, defStyleAttr) {
 
     var onSwipeTrackListener: ((toNext: Boolean) -> Unit)? = null
+    var onDoubleTapListener: (() -> Unit)? = null
     var reduceAnimations: Boolean = false
     var isSwipeEnabled: Boolean = true
     var allowPreviousSwipe: Boolean = true
@@ -78,6 +80,21 @@ class SwipeableArtworkCarouselView @JvmOverloads constructor(
     private var velocityTracker: VelocityTracker? = null
     private var settleAnimator: ValueAnimator? = null
     private var isCommittingTransition = false
+
+    private val doubleTapDetector = GestureDetector(
+        context,
+        object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean = true
+
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (!isHorizontalDragging && !isCommittingTransition) {
+                    onDoubleTapListener?.invoke()
+                    return true
+                }
+                return false
+            }
+        }
+    )
 
     init {
         clipChildren = false
@@ -245,6 +262,9 @@ class SwipeableArtworkCarouselView @JvmOverloads constructor(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!isCommittingTransition) {
+            doubleTapDetector.onTouchEvent(event)
+        }
         if (!isSwipeEnabled || isCommittingTransition) {
             return false
         }

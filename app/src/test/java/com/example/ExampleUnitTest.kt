@@ -891,7 +891,7 @@ class ExampleUnitTest {
         assertTrue(defaults.syncLyricsEnabled)
         assertEquals("Usuario", defaults.userName)
 
-        assertEquals(6, com.example.ui.player.WireframeSubScreen.entries.size)
+        assertEquals(7, com.example.ui.player.WireframeSubScreen.entries.size)
         assertEquals(5, com.example.data.model.RemoteSearchFilter.entries.size)
         assertEquals(3, com.example.ui.player.LibraryFilterMode.entries.size)
 
@@ -3591,5 +3591,253 @@ class ExampleUnitTest {
             ),
             0.001f
         )
+    }
+
+    @Test
+    fun `crossfade engine enforces 1 to 20s range, equal power curve, and trigger boundaries`() {
+        // 1. Clamp seconds to [1, 20]
+        assertEquals(1, com.example.playback.VixyCrossfadeEngine.clampSeconds(0))
+        assertEquals(1, com.example.playback.VixyCrossfadeEngine.clampSeconds(-5))
+        assertEquals(8, com.example.playback.VixyCrossfadeEngine.clampSeconds(8))
+        assertEquals(20, com.example.playback.VixyCrossfadeEngine.clampSeconds(20))
+        assertEquals(20, com.example.playback.VixyCrossfadeEngine.clampSeconds(45))
+
+        // 2. Overlap window respects full duration on normal tracks and caps safely on short tracks
+        assertEquals(
+            12_000L,
+            com.example.playback.VixyCrossfadeEngine.computeCrossfadeWindowMs(
+                durationMs = 180_000L,
+                crossfadeSeconds = 12
+            )
+        )
+        assertEquals(
+            20_000L,
+            com.example.playback.VixyCrossfadeEngine.computeCrossfadeWindowMs(
+                durationMs = 200_000L,
+                crossfadeSeconds = 30
+            )
+        )
+        assertEquals(
+            4_500L,
+            com.example.playback.VixyCrossfadeEngine.computeCrossfadeWindowMs(
+                durationMs = 10_000L,
+                crossfadeSeconds = 20
+            )
+        )
+        assertEquals(
+            0L,
+            com.example.playback.VixyCrossfadeEngine.computeCrossfadeWindowMs(
+                durationMs = 2_000L,
+                crossfadeSeconds = 6
+            )
+        )
+
+        // 3. Equal-power volume curve maintains constant energy across transition
+        val (outStart, inStart) = com.example.playback.VixyCrossfadeEngine.computeEqualPowerVolumes(0f)
+        assertEquals(1f, outStart, 0.001f)
+        assertEquals(0f, inStart, 0.001f)
+
+        val (outMid, inMid) = com.example.playback.VixyCrossfadeEngine.computeEqualPowerVolumes(0.5f)
+        assertEquals(0.7071f, outMid, 0.01f)
+        assertEquals(0.7071f, inMid, 0.01f)
+
+        val (outEnd, inEnd) = com.example.playback.VixyCrossfadeEngine.computeEqualPowerVolumes(1f)
+        assertEquals(0f, outEnd, 0.001f)
+        assertEquals(1f, inEnd, 0.001f)
+
+        // 4. Trigger rules respect enabled flag, playback state, REPEAT_MODE_ONE, and remaining window
+        assertFalse(
+            com.example.playback.VixyCrossfadeEngine.shouldTriggerCrossfade(
+                enabled = false,
+                isPlaying = true,
+                repeatMode = androidx.media3.common.Player.REPEAT_MODE_OFF,
+                hasNextItem = true,
+                durationMs = 180_000L,
+                positionMs = 175_000L,
+                crossfadeSeconds = 10
+            )
+        )
+        assertFalse(
+            com.example.playback.VixyCrossfadeEngine.shouldTriggerCrossfade(
+                enabled = true,
+                isPlaying = true,
+                repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE,
+                hasNextItem = true,
+                durationMs = 180_000L,
+                positionMs = 175_000L,
+                crossfadeSeconds = 10
+            )
+        )
+        assertFalse(
+            com.example.playback.VixyCrossfadeEngine.shouldTriggerCrossfade(
+                enabled = true,
+                isPlaying = true,
+                repeatMode = androidx.media3.common.Player.REPEAT_MODE_OFF,
+                hasNextItem = true,
+                durationMs = 180_000L,
+                positionMs = 160_000L,
+                crossfadeSeconds = 10
+            )
+        )
+        assertTrue(
+            com.example.playback.VixyCrossfadeEngine.shouldTriggerCrossfade(
+                enabled = true,
+                isPlaying = true,
+                repeatMode = androidx.media3.common.Player.REPEAT_MODE_OFF,
+                hasNextItem = true,
+                durationMs = 180_000L,
+                positionMs = 172_000L,
+                crossfadeSeconds = 10
+            )
+        )
+    }
+
+    @Test
+    fun `ambient custom config compact codec round-trips layout, actions, clamping, and stays under 1 KB`() {
+        val rawGesturePoints = (0..15).map { idx ->
+            com.example.data.preferences.AmbientPoint(
+                x = 12f + idx * 5f,
+                y = 85f - idx * 4.5f
+            )
+        }
+        val customConfig = com.example.data.preferences.AmbientCustomConfig(
+            autoTiltPromptEnabled = false,
+            autoEnterOnLandscape = true,
+            portraitDoubleTapEnter = true,
+            gestureSensitivity = com.example.data.preferences.AmbientGestureSensitivity.SENSITIVE,
+            ringMode = com.example.data.preferences.AmbientRingMode.VOLUME_CONTROL,
+            headerDoubleTapAction = com.example.data.preferences.AmbientAction.TOGGLE_CROSSFADE,
+            headerSwipeDownAction = com.example.data.preferences.AmbientAction.TOGGLE_EQ,
+            discSwipeLeftAction = com.example.data.preferences.AmbientAction.SEEK_FORWARD_10,
+            discSwipeRightAction = com.example.data.preferences.AmbientAction.SEEK_BACK_10,
+            lyricsTapAction = com.example.data.preferences.AmbientAction.PLAY_PAUSE,
+            showTouchboxesInAmbient = true,
+            customGestures = listOf(
+                com.example.data.preferences.AmbientCustomGesture(
+                    id = "g1",
+                    name = "Diagonal EQ",
+                    action = com.example.data.preferences.AmbientAction.TOGGLE_EQ,
+                    points = rawGesturePoints,
+                    enabled = true
+                )
+            )
+        ).withUpdatedElement(com.example.data.preferences.AmbientElementId.EXTRA_ACTION_BTN) { el ->
+            el.copy(
+                xNorm = 0.88f,
+                yNorm = 0.82f,
+                scale = 1.25f,
+                visible = true,
+                primaryAction = com.example.data.preferences.AmbientAction.TOGGLE_SHUFFLE,
+                secondaryAction = com.example.data.preferences.AmbientAction.VOLUME_UP
+            )
+        }.withUpdatedElement(com.example.data.preferences.AmbientElementId.CURRENT_DISC) { el ->
+            // Verify bounds clamping works safely
+            el.copy(xNorm = 1.4f, yNorm = -0.2f, scale = 3.0f)
+        }
+
+        val compactJson = com.example.data.preferences.AmbientCustomConfigCodec.encodeCompactJson(customConfig)
+        val byteSize = compactJson.toByteArray(Charsets.UTF_8).size
+        assertTrue("Compact JSON should stay well under 1 KB, was $byteSize bytes", byteSize < 1024)
+
+        val decoded = com.example.data.preferences.AmbientCustomConfigCodec.decodeCompactJson(compactJson)
+        assertFalse(decoded.autoTiltPromptEnabled)
+        assertTrue(decoded.autoEnterOnLandscape)
+        assertTrue(decoded.portraitDoubleTapEnter)
+        assertEquals(com.example.data.preferences.AmbientGestureSensitivity.SENSITIVE, decoded.gestureSensitivity)
+        assertEquals(com.example.data.preferences.AmbientRingMode.VOLUME_CONTROL, decoded.ringMode)
+        assertEquals(com.example.data.preferences.AmbientAction.TOGGLE_CROSSFADE, decoded.headerDoubleTapAction)
+        assertEquals(com.example.data.preferences.AmbientAction.SEEK_FORWARD_10, decoded.discSwipeLeftAction)
+        assertEquals(com.example.data.preferences.AmbientAction.SEEK_BACK_10, decoded.discSwipeRightAction)
+        assertEquals(com.example.data.preferences.AmbientAction.PLAY_PAUSE, decoded.lyricsTapAction)
+        assertTrue(decoded.showTouchboxesInAmbient)
+
+        val extra = decoded.element(com.example.data.preferences.AmbientElementId.EXTRA_ACTION_BTN)
+        assertEquals(0.88f, extra.xNorm, 0.002f)
+        assertEquals(0.82f, extra.yNorm, 0.002f)
+        assertEquals(1.25f, extra.scale, 0.02f)
+        assertTrue(extra.visible)
+        assertEquals(com.example.data.preferences.AmbientAction.TOGGLE_SHUFFLE, extra.primaryAction)
+        assertEquals(com.example.data.preferences.AmbientAction.VOLUME_UP, extra.secondaryAction)
+
+        val clampedDisc = decoded.element(com.example.data.preferences.AmbientElementId.CURRENT_DISC)
+        assertEquals(0.95f, clampedDisc.xNorm, 0.002f)
+        assertEquals(0.06f, clampedDisc.yNorm, 0.002f)
+        assertEquals(1.45f, clampedDisc.scale, 0.02f)
+
+        assertEquals(1, decoded.customGestures.size)
+        assertEquals("Diagonal EQ", decoded.customGestures.first().name)
+        assertEquals(com.example.data.preferences.AmbientAction.TOGGLE_EQ, decoded.customGestures.first().action)
+        assertEquals(16, decoded.customGestures.first().points.size)
+        assertTrue(decoded.customizedCount >= 3)
+    }
+
+    @Test
+    fun `ambient gesture recognizer normalizes strokes and accurately matches candidate gestures`() {
+        // Build a V-shaped raw gesture in screen coordinates
+        val vRaw = listOf(
+            com.example.data.preferences.AmbientPoint(120f, 100f),
+            com.example.data.preferences.AmbientPoint(150f, 180f),
+            com.example.data.preferences.AmbientPoint(180f, 260f),
+            com.example.data.preferences.AmbientPoint(210f, 180f),
+            com.example.data.preferences.AmbientPoint(240f, 100f)
+        )
+        val vNorm = com.example.ui.views.AmbientGestureRecognizer.resampleAndNormalize(vRaw)
+        assertEquals(com.example.ui.views.AmbientGestureRecognizer.SAMPLE_COUNT, vNorm.size)
+
+        // Build a horizontal line stroke
+        val lineRaw = listOf(
+            com.example.data.preferences.AmbientPoint(40f, 300f),
+            com.example.data.preferences.AmbientPoint(160f, 302f),
+            com.example.data.preferences.AmbientPoint(280f, 299f)
+        )
+        val lineNorm = com.example.ui.views.AmbientGestureRecognizer.resampleAndNormalize(lineRaw)
+        assertEquals(com.example.ui.views.AmbientGestureRecognizer.SAMPLE_COUNT, lineNorm.size)
+
+        val candidates = listOf(
+            com.example.data.preferences.AmbientCustomGesture(
+                id = "v_id",
+                name = "V Gesture",
+                action = com.example.data.preferences.AmbientAction.TOGGLE_EQ,
+                points = vNorm,
+                enabled = true
+            ),
+            com.example.data.preferences.AmbientCustomGesture(
+                id = "line_id",
+                name = "Line Gesture",
+                action = com.example.data.preferences.AmbientAction.NEXT_TRACK,
+                points = lineNorm,
+                enabled = true
+            )
+        )
+
+        // Scaled & shifted V stroke should match V Gesture cleanly
+        val probeV = listOf(
+            com.example.data.preferences.AmbientPoint(500f, 200f),
+            com.example.data.preferences.AmbientPoint(565f, 365f),
+            com.example.data.preferences.AmbientPoint(625f, 520f),
+            com.example.data.preferences.AmbientPoint(685f, 360f),
+            com.example.data.preferences.AmbientPoint(745f, 200f)
+        )
+        val matched = com.example.ui.views.AmbientGestureRecognizer.matchBestGesture(
+            rawStroke = probeV,
+            candidates = candidates,
+            sensitivity = com.example.data.preferences.AmbientGestureSensitivity.NORMAL
+        )
+        assertNotNull(matched)
+        assertEquals("v_id", matched!!.gesture.id)
+        assertTrue(matched.confidence >= 0.70f)
+
+        // Reverse horizontal swipe should NOT falsely match forward Line or V under Relaxed sensitivity
+        val reverseLine = listOf(
+            com.example.data.preferences.AmbientPoint(300f, 100f),
+            com.example.data.preferences.AmbientPoint(180f, 100f),
+            com.example.data.preferences.AmbientPoint(60f, 100f)
+        )
+        val noMatch = com.example.ui.views.AmbientGestureRecognizer.matchBestGesture(
+            rawStroke = reverseLine,
+            candidates = candidates,
+            sensitivity = com.example.data.preferences.AmbientGestureSensitivity.RELAXED
+        )
+        assertEquals(null, noMatch)
     }
 }

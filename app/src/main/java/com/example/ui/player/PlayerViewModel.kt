@@ -14,6 +14,11 @@ import com.example.data.model.SearchResultPage
 import com.example.data.model.SearchSourceMode
 import com.example.data.model.Track
 import com.example.data.model.UserPlaylist
+import com.example.data.preferences.AmbientAction
+import com.example.data.preferences.AmbientCustomConfig
+import com.example.data.preferences.AmbientElementConfig
+import com.example.data.preferences.AmbientElementId
+import com.example.data.preferences.AmbientPoint
 import com.example.data.preferences.VixySoundPreferencesState
 import com.example.data.repository.LyricsRepository
 import com.example.data.repository.RecommendationTopic
@@ -182,9 +187,12 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val trackRepository = app.trackRepository
     private val themePrefs = app.themePreferencesRepository
     private val audioPrefs = app.audioPreferences
+    private val ambientConfigRepo = app.ambientConfigRepository
     private val lyricsRepository = LyricsRepository()
     private val playbackController = PlaybackController(application, viewModelScope)
     val soundPreferences: StateFlow<VixySoundPreferencesState> = audioPrefs.state
+    val ambientCustomConfig: StateFlow<AmbientCustomConfig> = ambientConfigRepo.state
+    val ambientConfigCacheBytes: StateFlow<Int> = ambientConfigRepo.cacheSizeBytes
 
     private val queueFilter = MutableStateFlow(QueueFilter.ALL)
     private val isScanning = MutableStateFlow(false)
@@ -580,6 +588,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun connectPlaybackService() {
+        val current = audioPrefs.currentState()
+        playbackController.setCrossfadeConfig(
+            enabled = current.crossfadeEnabled,
+            seconds = current.crossfadeSeconds
+        )
         playbackController.connect()
     }
 
@@ -1970,6 +1983,61 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun setDspEnhancerEnabled(enabled: Boolean) {
         val confirmed = audioPrefs.setDspEnhancerEnabled(enabled)
         playbackController.setDspConfig(confirmed.toAudioDspConfig())
+    }
+
+    fun setCrossfadeEnabled(enabled: Boolean) {
+        val confirmed = audioPrefs.setCrossfadeEnabled(enabled)
+        playbackController.setCrossfadeConfig(
+            enabled = confirmed.crossfadeEnabled,
+            seconds = confirmed.crossfadeSeconds
+        )
+    }
+
+    fun setCrossfadeSeconds(seconds: Int, autoEnable: Boolean = false) {
+        val confirmed = audioPrefs.setCrossfadeSeconds(
+            seconds = seconds,
+            autoEnableWhenAdjusted = autoEnable
+        )
+        playbackController.setCrossfadeConfig(
+            enabled = confirmed.crossfadeEnabled,
+            seconds = confirmed.crossfadeSeconds
+        )
+    }
+
+    fun updateAmbientCustomConfig(transform: (AmbientCustomConfig) -> AmbientCustomConfig) {
+        ambientConfigRepo.update(transform)
+    }
+
+    fun updateAmbientElementPosition(id: AmbientElementId, xNorm: Float, yNorm: Float) {
+        ambientConfigRepo.updateElementPosition(id, xNorm, yNorm)
+    }
+
+    fun updateAmbientElementConfig(
+        id: AmbientElementId,
+        transform: (AmbientElementConfig) -> AmbientElementConfig
+    ) {
+        ambientConfigRepo.updateElementConfig(id, transform)
+    }
+
+    fun addAmbientCustomGesture(
+        name: String,
+        action: AmbientAction,
+        points: List<AmbientPoint>
+    ) {
+        ambientConfigRepo.addCustomGesture(name, action, points)
+    }
+
+    fun toggleAmbientCustomGesture(id: String, enabled: Boolean) {
+        ambientConfigRepo.toggleCustomGesture(id, enabled)
+    }
+
+    fun deleteAmbientCustomGesture(id: String) {
+        ambientConfigRepo.deleteCustomGesture(id)
+    }
+
+    fun resetAmbientCustomConfig() {
+        ambientConfigRepo.resetToDefaults()
+        _events.tryEmit("Modo ambiental restablecido a valores por defecto")
     }
 
     fun setStreamingQuality(tier: com.example.data.preferences.AudioQualityTier) {

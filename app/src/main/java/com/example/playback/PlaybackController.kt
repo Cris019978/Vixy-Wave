@@ -63,6 +63,7 @@ class PlaybackController(
     private var controller: MediaController? = null
     private var tickerJob: Job? = null
     private var pendingDspConfig: AudioDspConfig? = null
+    private var pendingCrossfadeConfig: Pair<Boolean, Int>? = null
 
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
@@ -150,6 +151,9 @@ class PlaybackController(
                     }
                     pendingDspConfig?.let { config ->
                         sendDspConfigCommand(mediaController, config)
+                    }
+                    pendingCrossfadeConfig?.let { (enabled, seconds) ->
+                        sendCrossfadeConfigCommand(mediaController, enabled, seconds)
                     }
                 }
                 .onFailure { throwable ->
@@ -547,6 +551,28 @@ class PlaybackController(
                     }
                 }
         }
+    }
+
+    fun setCrossfadeConfig(enabled: Boolean, seconds: Int) {
+        val clamped = seconds.coerceIn(1, 20)
+        pendingCrossfadeConfig = enabled to clamped
+        val mediaController = controller ?: return
+        sendCrossfadeConfigCommand(mediaController, enabled, clamped)
+    }
+
+    private fun sendCrossfadeConfigCommand(
+        mediaController: MediaController,
+        enabled: Boolean,
+        seconds: Int
+    ) {
+        val args = Bundle().apply {
+            putBoolean(VixyPlaybackService.ARG_CROSSFADE_ENABLED, enabled)
+            putInt(VixyPlaybackService.ARG_CROSSFADE_SECONDS, seconds.coerceIn(1, 20))
+        }
+        mediaController.sendCustomCommand(
+            SessionCommand(VixyPlaybackService.CMD_SET_CROSSFADE_CONFIG, Bundle.EMPTY),
+            args
+        )
     }
 
     fun currentQueueCount(): Int = controller?.mediaItemCount ?: 0

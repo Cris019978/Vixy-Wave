@@ -1938,6 +1938,109 @@
                         </LinearLayout>
 
                         <View
+                            android:id="@+id/dividerSettingsSoundCrossfade"
+                            android:layout_width="match_parent"
+                            android:layout_height="1dp"
+                            android:background="@color/vixy_hairline_border" />
+
+                        <LinearLayout
+                            android:id="@+id/rowSoundCrossfade"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="?attr/selectableItemBackground"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center_vertical"
+                            android:minHeight="62dp"
+                            android:orientation="horizontal"
+                            android:paddingTop="8dp"
+                            android:paddingBottom="4dp">
+
+                            <ImageView
+                                android:id="@+id/ivSoundCrossfade"
+                                android:layout_width="22dp"
+                                android:layout_height="22dp"
+                                android:importantForAccessibility="no"
+                                android:src="@drawable/ic_crossfade"
+                                app:tint="@color/vixy_text_primary" />
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="14dp"
+                                android:layout_marginEnd="12dp"
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:id="@+id/tvSoundCrossfadeTitle"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:fontFamily="@font/space_grotesk"
+                                    android:text="@string/crossfade_title"
+                                    android:textColor="@color/vixy_text_primary"
+                                    android:textSize="15sp" />
+
+                                <TextView
+                                    android:id="@+id/tvSoundCrossfadeSub"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:fontFamily="@font/space_grotesk"
+                                    android:text="@string/crossfade_off_subtitle"
+                                    android:textColor="@color/vixy_text_secondary"
+                                    android:textSize="12sp" />
+                            </LinearLayout>
+
+                            <com.example.ui.views.UiverseTastySwitch
+                                android:id="@+id/switchSoundCrossfade"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:contentDescription="@string/crossfade_toggle_cd" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/rowSoundCrossfadeSlider"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal"
+                            android:paddingStart="36dp"
+                            android:paddingEnd="0dp"
+                            android:paddingBottom="8dp">
+
+                            <TextView
+                                android:id="@+id/tvSoundCrossfadeMin"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:fontFamily="@font/jetbrains_mono"
+                                android:text="@string/crossfade_min_label"
+                                android:textColor="@color/vixy_text_secondary"
+                                android:textSize="11sp" />
+
+                            <SeekBar
+                                android:id="@+id/seekSoundCrossfade"
+                                android:layout_width="0dp"
+                                android:layout_height="48dp"
+                                android:layout_marginHorizontal="6dp"
+                                android:layout_weight="1"
+                                android:contentDescription="@string/crossfade_slider_cd"
+                                android:max="19"
+                                android:progress="5" />
+
+                            <TextView
+                                android:id="@+id/tvSoundCrossfadeValue"
+                                android:layout_width="44dp"
+                                android:layout_height="wrap_content"
+                                android:fontFamily="@font/jetbrains_mono"
+                                android:gravity="end"
+                                android:text="6 s"
+                                android:textColor="@color/vixy_text_secondary"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <View
                             android:id="@+id/dividerSettingsSoundQuality"
                             android:layout_width="match_parent"
                             android:layout_height="1dp"
@@ -2049,6 +2152,13 @@
             <include
                 android:id="@+id/appearanceInclude"
                 layout="@layout/layout_wireframe_appearance"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:visibility="gone" />
+
+            <include
+                android:id="@+id/ambientCustomizerInclude"
+                layout="@layout/layout_wireframe_ambient_customizer"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:visibility="gone" />

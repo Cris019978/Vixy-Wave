@@ -1543,5 +1543,76 @@
                 android:layout_height="wrap_content"
                 android:checked="true" />
         </LinearLayout>
+
+        <!-- Separate Grid Sub-Menu for Landscape Ambient Mode Customization -->
+        <LinearLayout
+            android:id="@+id/cardAppearanceAmbientCustom"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:background="@drawable/bg_wireframe_card"
+            android:clickable="true"
+            android:focusable="true"
+            android:foreground="?attr/selectableItemBackground"
+            android:gravity="center_vertical"
+            android:minHeight="72dp"
+            android:orientation="horizontal"
+            android:paddingHorizontal="14dp"
+            android:paddingVertical="12dp">
+
+            <ImageView
+                android:id="@+id/ivAppearanceAmbientIcon"
+                android:layout_width="22dp"
+                android:layout_height="22dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_screen_rotation"
+                app:tint="@color/vixy_text_primary" />
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="12dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tvAppearanceAmbientTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="@font/space_grotesk"
+                    android:text="@string/appearance_ambient_custom_title"
+                    android:textColor="@color/vixy_text_primary"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tvAppearanceAmbientSub"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:fontFamily="@font/space_grotesk"
+                    android:text="@string/appearance_ambient_custom_sub"
+                    android:textColor="@color/vixy_text_secondary"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvAppearanceAmbientBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:fontFamily="@font/jetbrains_mono"
+                android:textColor="@color/vixy_text_secondary"
+                android:textSize="11sp"
+                tools:text="0 B" />
+
+            <ImageView
+                android:id="@+id/ivAppearanceAmbientChevron"
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_chevron_right"
+                app:tint="@color/vixy_text_muted" />
+        </LinearLayout>
     </LinearLayout>
 </androidx.core.widget.NestedScrollView>

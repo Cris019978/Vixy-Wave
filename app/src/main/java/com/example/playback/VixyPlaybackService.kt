@@ -46,6 +46,7 @@ class VixyPlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private val audioEffectsManager = VixyAudioEffectsManager()
     private var audioFocusController: VixyAudioFocusController? = null
+    private var crossfadeEngine: VixyCrossfadeEngine? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -82,6 +83,13 @@ class VixyPlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
+        val crossfade = VixyCrossfadeEngine(
+            context = this,
+            mainPlayer = player,
+            mediaSourceFactory = mediaSourceFactory,
+            audioAttributes = audioAttributes
+        ).also { crossfadeEngine = it }
+
         val focusController = VixyAudioFocusController(
             target = object : AudioFocusTarget {
                 override val isPlaying: Boolean get() = player.isPlaying
@@ -94,7 +102,7 @@ class VixyPlaybackService : MediaSessionService() {
                     player.pause()
                 }
                 override fun setVolume(volume: Float) {
-                    player.volume = volume
+                    crossfade.setFocusVolumeMultiplier(volume)
                 }
             },
             platform = AndroidAudioFocusPlatform(this)
@@ -105,6 +113,10 @@ class VixyPlaybackService : MediaSessionService() {
         val savedAudioPrefs = (application as? VixyApp)?.audioPreferences?.currentState()
         if (savedAudioPrefs != null) {
             audioEffectsManager.setDspConfig(savedAudioPrefs.toAudioDspConfig())
+            crossfade.setConfig(
+                enabled = savedAudioPrefs.crossfadeEnabled,
+                seconds = savedAudioPrefs.crossfadeSeconds
+            )
         }
 
         player.addListener(object : Player.Listener {
@@ -122,6 +134,7 @@ class VixyPlaybackService : MediaSessionService() {
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                crossfade.onMainPlayWhenReadyChanged(playWhenReady)
                 if (playWhenReady &&
                     player.playbackState != Player.STATE_ENDED &&
                     player.playbackState != Player.STATE_IDLE
@@ -133,6 +146,7 @@ class VixyPlaybackService : MediaSessionService() {
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                crossfade.onMainPlaybackStateChanged(playbackState)
                 audioEffectsManager.onPlaybackStateChanged(playbackState, player.audioSessionId)
                 publishAudioEffectsState()
                 when (playbackState) {
@@ -149,7 +163,20 @@ class VixyPlaybackService : MediaSessionService() {
                 }
             }
 
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                crossfade.onMainPositionDiscontinuity(reason)
+            }
+
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                crossfade.onTimelineChanged()
+            }
+
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                crossfade.onMainMediaItemTransition(mediaItem, reason)
                 VixyAudioSpectrumEngine.reset()
                 audioEffectsManager.onTrackChanged(player.audioSessionId, player.playbackState)
                 publishAudioEffectsState()
@@ -159,6 +186,7 @@ class VixyPlaybackService : MediaSessionService() {
                 if (shuffleModeEnabled) {
                     applyFullShuffleKeepCurrent(player)
                 }
+                crossfade.onTimelineChanged()
             }
         })
 
@@ -200,6 +228,8 @@ class VixyPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        crossfadeEngine?.release()
+        crossfadeEngine = null
         audioFocusController?.release()
         audioFocusController = null
         audioEffectsManager.release()
@@ -273,6 +303,7 @@ class VixyPlaybackService : MediaSessionService() {
             val sessionCommands = baseResult.availableSessionCommands.buildUpon()
                 .add(SessionCommand(CMD_SET_EQ_PRESET, Bundle.EMPTY))
                 .add(SessionCommand(CMD_SET_AUDIO_EFFECTS, Bundle.EMPTY))
+                .add(SessionCommand(CMD_SET_CROSSFADE_CONFIG, Bundle.EMPTY))
                 .add(SessionCommand(CMD_RESHUFFLE_KEEP_CURRENT, Bundle.EMPTY))
                 .add(SessionCommand(CMD_MOVE_SHUFFLE_ITEM, Bundle.EMPTY))
                 .build()
@@ -360,6 +391,12 @@ class VixyPlaybackService : MediaSessionService() {
                     }
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
+                CMD_SET_CROSSFADE_CONFIG -> {
+                    val enabled = args.getBoolean(ARG_CROSSFADE_ENABLED, false)
+                    val seconds = args.getInt(ARG_CROSSFADE_SECONDS, 6)
+                    crossfadeEngine?.setConfig(enabled = enabled, seconds = seconds)
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
             }
             return super.onCustomCommand(session, controller, customCommand, args)
         }
@@ -375,6 +412,9 @@ class VixyPlaybackService : MediaSessionService() {
         const val ARG_DSP_PRESET_KEY = "dsp_preset_key"
         const val ARG_DSP_ENHANCER_ENABLED = "dsp_enhancer_enabled"
         const val ARG_CUSTOM_BAND_GAINS_DB = "custom_band_gains_db"
+        const val CMD_SET_CROSSFADE_CONFIG = "com.example.vixy.CMD_SET_CROSSFADE_CONFIG"
+        const val ARG_CROSSFADE_ENABLED = "crossfade_enabled"
+        const val ARG_CROSSFADE_SECONDS = "crossfade_seconds"
         const val CMD_RESHUFFLE_KEEP_CURRENT = "com.example.vixy.CMD_RESHUFFLE_KEEP_CURRENT"
         const val CMD_MOVE_SHUFFLE_ITEM = "com.example.vixy.CMD_MOVE_SHUFFLE_ITEM"
         const val ARG_FROM_ORDER_POS = "from_order_pos"

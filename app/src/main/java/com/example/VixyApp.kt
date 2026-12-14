@@ -3,6 +3,7 @@ package com.example
 import android.app.Application
 import androidx.core.net.toUri
 import com.example.data.local.VixyDatabase
+import com.example.data.preferences.AmbientCustomConfigRepository
 import com.example.data.preferences.ThemePreferencesRepository
 import com.example.data.preferences.VixyAudioPreferences
 import com.example.data.repository.TrackRepository
@@ -30,6 +31,9 @@ class VixyApp : Application() {
     lateinit var audioPreferences: VixyAudioPreferences
         private set
 
+    lateinit var ambientConfigRepository: AmbientCustomConfigRepository
+        private set
+
     lateinit var modularBridge: com.example.playback.VixyModularBridge
         private set
 
@@ -44,6 +48,7 @@ class VixyApp : Application() {
         )
         themePreferencesRepository = ThemePreferencesRepository(this)
         audioPreferences = VixyAudioPreferences(this)
+        ambientConfigRepository = AmbientCustomConfigRepository(this)
 
         val newPipeCatalogClient = com.example.data.source.newpipe.NewPipeCatalogClient(
             httpClient = CacheManager.sharedHttpClient

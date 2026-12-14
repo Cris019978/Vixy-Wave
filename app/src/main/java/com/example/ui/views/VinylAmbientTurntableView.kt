@@ -22,23 +22,24 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
 import androidx.annotation.ColorInt
+import com.example.data.preferences.AmbientCustomConfig
+import com.example.data.preferences.AmbientElementId
+import com.example.data.preferences.AmbientRingMode
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
  * Full-stage Landscape Vinyl Deck for Ambient Mode:
  * - Left side: Active spinning grooved LP disc + center artwork + pivoting white tonearm.
  * - Right side: Next track's vinyl disc peeking smoothly on the right edge.
- * - Center artwork tap toggles Play/Pause; pushing current disc right skips to Previous
- *   (moving current disc into the right Next slot); sliding right disc left skips to Next
- *   (while retracting the white tonearm to give clearance).
- * - Rotating the black grooved ring clockwise/counter-clockwise scrubs playback time accurately.
- * - Smoothly tucks both discs toward screen edges when lyrics expand.
+ * - Supports customizable disc positions/scales/visibility where Canvas touchboxes move 1:1 with each disc,
+ *   configurable sensitivity, and configurable black-ring mode (seek scrub, volume, or disabled).
  */
 class VinylAmbientTurntableView @JvmOverloads constructor(
     context: Context,
@@ -47,10 +48,12 @@ class VinylAmbientTurntableView @JvmOverloads constructor(
 ) : View(context, attrs, defStyleAttr) {
 
     var onCenterDiscTap: (() -> Unit)? = null
+    var onNextDiscTap: (() -> Unit)? = null
     var onSkipNext: (() -> Unit)? = null
     var onSkipPrevious: (() -> Unit)? = null
     var onSeekPreview: ((Float) -> Unit)? = null
     var onSeekProgress: ((Float) -> Unit)? = null
+    var onVolumeDeltaSteps: ((Int) -> Unit)? = null
     var onScrubStateChanged: ((Boolean) -> Unit)? = null
     var onPeekDiscTappedWhileExpanded: (() -> Unit)? = null
     var onDiscSafeAreaChanged: ((leftSafePx: Int, rightSafePx: Int) -> Unit)? = null
@@ -64,7 +67,22 @@ class VinylAmbientTurntableView @JvmOverloads constructor(
     }
 
     private val density = resources.displayMetrics.density
-    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private val baseTouchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private var sensitivityMultiplier = 1.0f
+    private val effectiveTouchSlop get() = (baseTouchSlop * sensitivityMultiplier).coerceAtLeast(8f * density)
+
+    private var customLeftVisible = true
+    private var customLeftXNorm = 0.165f
+    private var customLeftYNorm = 0.50f
+    private var customLeftScale = 1.0f
+
+    private var customRightVisible = true
+    private var customRightXNorm = 0.895f
+    private var customRightYNorm = 0.50f
+    private var customRightScale = 1.0f
+
+    private var ringMode: AmbientRingMode = AmbientRingMode.SEEK_SCRUB
+    private var accumulatedVolumeDeg = 0f
 
     private var discRotationDeg = 0f
     private var tonearmEngagement = 0f // 0f = parked, 1f = playing on groove
@@ -162,7 +180,8 @@ class VinylAmbientTurntableView @JvmOverloads constructor(
     // Cached geometry
     private var cachedLeftCx = 0f
     private var cachedRightCx = 0f
-    private var cachedCy = 0f
+    private var cachedLeftCy = 0f
+    private var cachedRightCy = 0f
     private var cachedBaseRadius = 0f
     private var cachedRightRadius = 0f
     private var lastReportedLeftSafe = -1
@@ -233,6 +252,47 @@ class VinylAmbientTurntableView @JvmOverloads constructor(
         accentDotColor = primaryFg
         trackColor = secondaryTrack
         invalidate()
+    }
+
+    fun applyCustomLayout(config: AmbientCustomConfig) {
+        val leftEl = config.element(AmbientElementId.CURRENT_DISC)
+        val rightEl = config.element(AmbientElementId.NEXT_DISC)
+        customLeftVisible = leftEl.visible
+        customLeftXNorm = leftEl.xNorm
+        customLeftYNorm = leftEl.yNorm
+        customLeftScale = leftEl.scale
+        customRightVisible = rightEl.visible
+        customRightXNorm = rightEl.xNorm
+        customRightYNorm = rightEl.yNorm
+        customRightScale = rightEl.scale
+        sensitivityMultiplier = config.gestureSensitivity.touchSlopMultiplier
+        ringMode = config.ringMode
+        updateGeometryAndReportSafeArea()
+        invalidate()
+    }
+
+    fun getDiscTouchboxes(): List<AmbientTouchboxOverlayView.BoxItem> {
+        if (cachedBaseRadius <= 0f) return emptyList()
+        val items = mutableListOf<AmbientTouchboxOverlayView.BoxItem>()
+        if (customLeftVisible) {
+            val r = cachedBaseRadius
+            items.add(
+                AmbientTouchboxOverlayView.BoxItem(
+                    label = "Disco 1",
+                    rect = RectF(cachedLeftCx - r, cachedLeftCy - r, cachedLeftCx + r, cachedLeftCy + r)
+                )
+            )
+        }
+        if (customRightVisible && hasNextTrack) {
+            val r = cachedRightRadius
+            items.add(
+                AmbientTouchboxOverlayView.BoxItem(
+                    label = "Disco 2",
+                    rect = RectF(cachedRightCx - r, cachedRightCy - r, cachedRightCx + r, cachedRightCy + r)
+                )
+            )
+        }
+        return items
     }
 
     fun updatePlayback(isPlaying: Boolean, progress: Float, durationMs: Long = currentDurationMs) {
@@ -333,31 +393,52 @@ class VinylAmbientTurntableView @JvmOverloads constructor(
         if (width <= 0 || height <= 0) return
         val availW = (width - paddingLeft - paddingRight).toFloat().coerceAtLeast(1f)
         val availH = (height - paddingTop - paddingBottom).toFloat().coerceAtLeast(1f)
-        val baseRadius = min(availH * 0.34f, availW * 0.165f).coerceAtLeast(44f * density)
-        val rightRadius = baseRadius * 0.88f
+        val rawBaseRadius = min(availH * 0.34f, availW * 0.165f).coerceAtLeast(44f * density)
+        val baseRadius = rawBaseRadius * customLeftScale
+        val rightRadius = rawBaseRadius * 0.88f * customRightScale
 
-        val leftRestCx = paddingLeft + baseRadius + 10f * density
-        val rightRestCx = width - paddingRight - rightRadius * 0.82f
+        val leftIsDefault = abs(customLeftXNorm - 0.165f) < 0.012f && abs(customLeftYNorm - 0.50f) < 0.012f
+        val rightIsDefault = abs(customRightXNorm - 0.895f) < 0.012f && abs(customRightYNorm - 0.50f) < 0.012f
+
+        val leftRestCx = if (leftIsDefault) {
+            paddingLeft + baseRadius + 10f * density
+        } else {
+            paddingLeft + availW * customLeftXNorm
+        }
+        val rightRestCx = if (rightIsDefault) {
+            width - paddingRight - rightRadius * 0.82f
+        } else {
+            paddingLeft + availW * customRightXNorm
+        }
 
         val leftTuckedCx = leftRestCx - baseRadius * 1.08f
         val rightTuckedCx = rightRestCx + rightRadius * 1.08f
 
         cachedBaseRadius = baseRadius
         cachedRightRadius = rightRadius
-        cachedCy = paddingTop + availH * 0.50f
+        cachedLeftCy = paddingTop + availH * customLeftYNorm
+        cachedRightCy = paddingTop + availH * customRightYNorm
         cachedLeftCx = lerp(leftRestCx, leftTuckedCx, lyricsExpandedProgress)
         cachedRightCx = lerp(rightRestCx, rightTuckedCx, lyricsExpandedProgress)
 
-        val normalLeftSafe = (leftRestCx + baseRadius + 18f * density).toInt()
-        val expandedLeftSafe = (leftTuckedCx + baseRadius + 12f * density).toInt().coerceAtLeast((18f * density).toInt())
-        val leftSafe = lerp(normalLeftSafe.toFloat(), expandedLeftSafe.toFloat(), lyricsExpandedProgress).toInt()
-
-        val normalRightEdge = if (hasNextTrack) {
-            (width - (rightRestCx - rightRadius - 12f * density)).toInt()
+        val normalLeftSafe = if (customLeftVisible && leftRestCx < availW * 0.45f) {
+            (leftRestCx + baseRadius + 18f * density).toInt().coerceAtLeast((24f * density).toInt())
         } else {
             (28f * density).toInt()
         }
-        val expandedRightEdge = if (hasNextTrack) {
+        val expandedLeftSafe = if (customLeftVisible && leftTuckedCx < availW * 0.45f) {
+            (leftTuckedCx + baseRadius + 12f * density).toInt().coerceAtLeast((18f * density).toInt())
+        } else {
+            (20f * density).toInt()
+        }
+        val leftSafe = lerp(normalLeftSafe.toFloat(), expandedLeftSafe.toFloat(), lyricsExpandedProgress).toInt()
+
+        val normalRightEdge = if (customRightVisible && hasNextTrack && rightRestCx > availW * 0.55f) {
+            (width - (rightRestCx - rightRadius - 12f * density)).toInt().coerceAtLeast((28f * density).toInt())
+        } else {
+            (28f * density).toInt()
+        }
+        val expandedRightEdge = if (customRightVisible && hasNextTrack && rightTuckedCx > availW * 0.55f) {
             (width - (rightTuckedCx - rightRadius - 8f * density)).toInt().coerceAtLeast((20f * density).toInt())
         } else {
             (24f * density).toInt()
@@ -373,6 +454,7 @@ class VinylAmbientTurntableView @JvmOverloads constructor(
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!isEnabled || cachedBaseRadius <= 0f) return false
+        val slop = effectiveTouchSlop
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -383,23 +465,24 @@ class VinylAmbientTurntableView @JvmOverloads constructor(
                 downY = event.y
                 isDraggingSlide = false
                 isScrubbingVinyl = false
+                accumulatedVolumeDeg = 0f
 
-                val distLeft = hypot(event.x - cachedLeftCx, event.y - cachedCy)
-                val distRight = hypot(event.x - cachedRightCx, event.y - cachedCy)
+                val distLeft = if (customLeftVisible) hypot(event.x - cachedLeftCx, event.y - cachedLeftCy) else Float.MAX_VALUE
+                val distRight = if (customRightVisible) hypot(event.x - cachedRightCx, event.y - cachedRightCy) else Float.MAX_VALUE
                 val labelRadius = cachedBaseRadius * 0.58f
 
                 touchMode = when {
                     lyricsExpandedProgress > 0.65f &&
-                        (distLeft <= cachedBaseRadius + 16f * density ||
-                            (hasNextTrack && distRight <= cachedRightRadius + 16f * density)) -> {
+                        ((customLeftVisible && distLeft <= cachedBaseRadius + 16f * density) ||
+                            (customRightVisible && hasNextTrack && distRight <= cachedRightRadius + 16f * density)) -> {
                         TouchMode.PEEK_COLLAPSE
                     }
-                    distLeft <= labelRadius -> TouchMode.CURRENT_CENTER
-                    distLeft <= cachedBaseRadius + 20f * density -> {
-                        lastRingAngleRad = atan2(event.y - cachedCy, event.x - cachedLeftCx)
-                        TouchMode.CURRENT_BLACK_RING
+                    customLeftVisible && distLeft <= labelRadius -> TouchMode.CURRENT_CENTER
+                    customLeftVisible && distLeft <= cachedBaseRadius + 20f * density -> {
+                        lastRingAngleRad = atan2(event.y - cachedLeftCy, event.x - cachedLeftCx)
+                        if (ringMode == AmbientRingMode.NONE) TouchMode.CURRENT_CENTER else TouchMode.CURRENT_BLACK_RING
                     }
-                    hasNextTrack && distRight <= cachedRightRadius + 24f * density -> TouchMode.NEXT_DISC
+                    customRightVisible && hasNextTrack && distRight <= cachedRightRadius + 24f * density -> TouchMode.NEXT_DISC
                     else -> TouchMode.NONE
                 }
 
@@ -414,11 +497,11 @@ class VinylAmbientTurntableView @JvmOverloads constructor(
                 velocityTracker?.addMovement(event)
                 val dx = event.x - downX
                 val dy = event.y - downY
-                val spanPx = (cachedRightCx - cachedLeftCx).coerceAtLeast(160f * density)
+                val spanPx = abs(cachedRightCx - cachedLeftCx).coerceAtLeast(160f * density)
 
                 when (touchMode) {
                     TouchMode.CURRENT_CENTER -> {
-                        if (!isDraggingSlide && dx > touchSlop && abs(dx) > abs(dy) * 1.1f) {
+                        if (!isDraggingSlide && dx > slop && abs(dx) > abs(dy) * 1.1f) {
                             isDraggingSlide = true
                         }
                         if (isDraggingSlide) {
@@ -429,27 +512,41 @@ class VinylAmbientTurntableView @JvmOverloads constructor(
                     }
 
                     TouchMode.CURRENT_BLACK_RING -> {
-                        if (!isScrubbingVinyl && hypot(dx, dy) > touchSlop * 0.5f) {
+                        if (!isScrubbingVinyl && hypot(dx, dy) > slop * 0.5f) {
                             isScrubbingVinyl = true
-                            onScrubStateChanged?.invoke(true)
+                            onScrubStateChanged?.invoke(ringMode == AmbientRingMode.SEEK_SCRUB)
                         }
                         if (isScrubbingVinyl) {
-                            val newAngle = atan2(event.y - cachedCy, event.x - cachedLeftCx)
+                            val newAngle = atan2(event.y - cachedLeftCy, event.x - cachedLeftCx)
                             val deltaDeg = normalizeDeltaAngleDeg(lastRingAngleRad, newAngle)
                             lastRingAngleRad = newAngle
                             discRotationDeg = (discRotationDeg + deltaDeg) % 360f
-                            progressFraction = computeVinylScrubProgress(
-                                currentProgress = progressFraction,
-                                deltaAngleDeg = deltaDeg,
-                                durationMs = currentDurationMs
-                            )
-                            onSeekPreview?.invoke(progressFraction)
+                            when (ringMode) {
+                                AmbientRingMode.SEEK_SCRUB -> {
+                                    progressFraction = computeVinylScrubProgress(
+                                        currentProgress = progressFraction,
+                                        deltaAngleDeg = deltaDeg,
+                                        durationMs = currentDurationMs
+                                    )
+                                    onSeekPreview?.invoke(progressFraction)
+                                }
+                                AmbientRingMode.VOLUME_CONTROL -> {
+                                    accumulatedVolumeDeg += deltaDeg
+                                    val stepDeg = 20f
+                                    if (abs(accumulatedVolumeDeg) >= stepDeg) {
+                                        val steps = (accumulatedVolumeDeg / stepDeg).toInt()
+                                        accumulatedVolumeDeg -= steps * stepDeg
+                                        onVolumeDeltaSteps?.invoke(steps)
+                                    }
+                                }
+                                AmbientRingMode.NONE -> Unit
+                            }
                             invalidate()
                         }
                     }
 
                     TouchMode.NEXT_DISC -> {
-                        if (!isDraggingSlide && dx < -touchSlop && abs(dx) > abs(dy) * 1.1f) {
+                        if (!isDraggingSlide && dx < -slop && abs(dx) > abs(dy) * 1.1f) {
                             isDraggingSlide = true
                         }
                         if (isDraggingSlide) {
@@ -475,7 +572,7 @@ class VinylAmbientTurntableView @JvmOverloads constructor(
 
                 when (touchMode) {
                     TouchMode.PEEK_COLLAPSE -> {
-                        if (!cancelled && hypot(event.x - downX, event.y - downY) <= touchSlop * 1.5f) {
+                        if (!cancelled && hypot(event.x - downX, event.y - downY) <= slop * 1.5f) {
                             onPeekDiscTappedWhileExpanded?.invoke()
                         }
                     }
@@ -489,7 +586,7 @@ class VinylAmbientTurntableView @JvmOverloads constructor(
                             } else {
                                 animateSlideBackToRest()
                             }
-                        } else if (!cancelled && hypot(event.x - downX, event.y - downY) <= touchSlop * 1.4f) {
+                        } else if (!cancelled && hypot(event.x - downX, event.y - downY) <= slop * 1.4f) {
                             triggerCenterTapPulse()
                             onCenterDiscTap?.invoke()
                         }
@@ -499,10 +596,13 @@ class VinylAmbientTurntableView @JvmOverloads constructor(
                         if (isScrubbingVinyl) {
                             isScrubbingVinyl = false
                             onScrubStateChanged?.invoke(false)
-                            if (!cancelled) {
+                            if (!cancelled && ringMode == AmbientRingMode.SEEK_SCRUB) {
                                 onSeekProgress?.invoke(progressFraction)
                             }
                             invalidate()
+                        } else if (!cancelled && hypot(event.x - downX, event.y - downY) <= slop * 1.4f) {
+                            triggerCenterTapPulse()
+                            onCenterDiscTap?.invoke()
                         }
                     }
 
@@ -515,6 +615,8 @@ class VinylAmbientTurntableView @JvmOverloads constructor(
                             } else {
                                 animateSlideBackToRest()
                             }
+                        } else if (!cancelled && hypot(event.x - downX, event.y - downY) <= slop * 1.4f) {
+                            onNextDiscTap?.invoke()
                         }
                     }
 
@@ -581,35 +683,35 @@ class VinylAmbientTurntableView @JvmOverloads constructor(
         val rightRadius = cachedRightRadius
         val leftCx = cachedLeftCx
         val rightCx = cachedRightCx
-        val cy = cachedCy
+        val leftCy = cachedLeftCy
+        val rightCy = cachedRightCy
 
         val slide = slideOffset
         when {
             slide < -0.001f -> {
-                // Sliding NEXT disc (right) leftward into CURRENT slot (left)
                 val t = (-slide).coerceIn(0f, 1f)
                 val offLeftCx = -baseRadius * 1.25f
 
-                // Outgoing current disc sliding off left
-                drawVinylDisc(
-                    canvas = canvas,
-                    cx = lerp(leftCx, offLeftCx, t),
-                    cy = cy,
-                    discRadius = baseRadius * lerp(1f, 0.90f, t),
-                    rotationDeg = discRotationDeg,
-                    shader = currentShader,
-                    bitmap = currentBitmap,
-                    alpha = lerp(1f, 0.25f, t),
-                    ringHighlight = false,
-                    pulseFactor = 0f
-                )
+                if (customLeftVisible) {
+                    drawVinylDisc(
+                        canvas = canvas,
+                        cx = lerp(leftCx, offLeftCx, t),
+                        cy = leftCy,
+                        discRadius = baseRadius * lerp(1f, 0.90f, t),
+                        rotationDeg = discRotationDeg,
+                        shader = currentShader,
+                        bitmap = currentBitmap,
+                        alpha = lerp(1f, 0.25f, t),
+                        ringHighlight = false,
+                        pulseFactor = 0f
+                    )
+                }
 
-                // Incoming next disc sliding from right -> left slot
-                if (hasNextTrack) {
+                if (customRightVisible && hasNextTrack) {
                     drawVinylDisc(
                         canvas = canvas,
                         cx = lerp(rightCx, leftCx, t),
-                        cy = cy,
+                        cy = lerp(rightCy, leftCy, t),
                         discRadius = lerp(rightRadius, baseRadius, t),
                         rotationDeg = 0f,
                         shader = nextShader,
@@ -622,17 +724,15 @@ class VinylAmbientTurntableView @JvmOverloads constructor(
             }
 
             slide > 0.001f -> {
-                // Pushing CURRENT disc (left) rightward into NEXT slot (right), PREVIOUS enters from left
                 val t = slide.coerceIn(0f, 1f)
                 val offLeftCx = -baseRadius * 1.25f
                 val offRightCx = width + rightRadius * 1.30f
 
-                // Old next disc sliding off right
-                if (hasNextTrack) {
+                if (customRightVisible && hasNextTrack) {
                     drawVinylDisc(
                         canvas = canvas,
                         cx = lerp(rightCx, offRightCx, t),
-                        cy = cy,
+                        cy = rightCy,
                         discRadius = rightRadius,
                         rotationDeg = 0f,
                         shader = nextShader,
@@ -643,12 +743,11 @@ class VinylAmbientTurntableView @JvmOverloads constructor(
                     )
                 }
 
-                // Incoming previous disc from off-left -> left slot
-                if (hasPreviousTrack) {
+                if (customLeftVisible && hasPreviousTrack) {
                     drawVinylDisc(
                         canvas = canvas,
                         cx = lerp(offLeftCx, leftCx, t),
-                        cy = cy,
+                        cy = leftCy,
                         discRadius = baseRadius,
                         rotationDeg = 0f,
                         shader = previousShader,
@@ -659,28 +758,28 @@ class VinylAmbientTurntableView @JvmOverloads constructor(
                     )
                 }
 
-                // Pushed current disc moving into right Next slot
-                drawVinylDisc(
-                    canvas = canvas,
-                    cx = lerp(leftCx, rightCx, t),
-                    cy = cy,
-                    discRadius = lerp(baseRadius, rightRadius, t),
-                    rotationDeg = discRotationDeg,
-                    shader = currentShader,
-                    bitmap = currentBitmap,
-                    alpha = lerp(1f, 0.95f, t),
-                    ringHighlight = false,
-                    pulseFactor = 0f
-                )
+                if (customLeftVisible) {
+                    drawVinylDisc(
+                        canvas = canvas,
+                        cx = lerp(leftCx, rightCx, t),
+                        cy = lerp(leftCy, rightCy, t),
+                        discRadius = lerp(baseRadius, rightRadius, t),
+                        rotationDeg = discRotationDeg,
+                        shader = currentShader,
+                        bitmap = currentBitmap,
+                        alpha = lerp(1f, 0.95f, t),
+                        ringHighlight = false,
+                        pulseFactor = 0f
+                    )
+                }
             }
 
             else -> {
-                // Rest state: left current disc + right next disc
-                if (hasNextTrack) {
+                if (customRightVisible && hasNextTrack) {
                     drawVinylDisc(
                         canvas = canvas,
                         cx = rightCx,
-                        cy = cy,
+                        cy = rightCy,
                         discRadius = rightRadius,
                         rotationDeg = 0f,
                         shader = nextShader,
@@ -691,65 +790,67 @@ class VinylAmbientTurntableView @JvmOverloads constructor(
                     )
                 }
 
-                drawVinylDisc(
-                    canvas = canvas,
-                    cx = leftCx,
-                    cy = cy,
-                    discRadius = baseRadius,
-                    rotationDeg = discRotationDeg,
-                    shader = currentShader,
-                    bitmap = currentBitmap,
-                    alpha = lerp(1f, 0.65f, lyricsExpandedProgress),
-                    ringHighlight = isScrubbingVinyl,
-                    pulseFactor = centerTapPulse
-                )
+                if (customLeftVisible) {
+                    drawVinylDisc(
+                        canvas = canvas,
+                        cx = leftCx,
+                        cy = leftCy,
+                        discRadius = baseRadius,
+                        rotationDeg = discRotationDeg,
+                        shader = currentShader,
+                        bitmap = currentBitmap,
+                        alpha = lerp(1f, 0.65f, lyricsExpandedProgress),
+                        ringHighlight = isScrubbingVinyl,
+                        pulseFactor = centerTapPulse
+                    )
+                }
             }
         }
 
-        // Articulated curved white tonearm anchored bottom-right of the left disc slot.
-        // Retracts outward when sliding discs or hiding discs for expanded lyrics so it clears the way.
-        val slideClearance = (abs(slide) * 2.2f).coerceIn(0f, 1f)
-        val tuckClearance = lyricsExpandedProgress
-        val combinedClearance = maxOf(slideClearance, tuckClearance)
-        val effectiveEngagement = tonearmEngagement * (1f - combinedClearance)
-        val pivotX = leftCx + baseRadius * 0.96f
-        val pivotY = cy + baseRadius * 0.86f
-        val armAngleDeg = -18f + (1f - effectiveEngagement) * 18f + combinedClearance * 14f
+        if (customLeftVisible) {
+            val slideClearance = (abs(slide) * 2.2f).coerceIn(0f, 1f)
+            val tuckClearance = lyricsExpandedProgress
+            val combinedClearance = maxOf(slideClearance, tuckClearance)
+            val effectiveEngagement = tonearmEngagement * (1f - combinedClearance)
+            val pivotX = leftCx + baseRadius * 0.96f
+            val pivotY = leftCy + baseRadius * 0.86f
+            val armAngleDeg = -18f + (1f - effectiveEngagement) * 18f + combinedClearance * 14f
 
-        canvas.save()
-        val tonearmAlpha = (255 * (1f - lyricsExpandedProgress * 0.65f)).toInt().coerceIn(0, 255)
-        tonearmPaint.alpha = tonearmAlpha
-        tonearmShadowPaint.alpha = (68 * (1f - lyricsExpandedProgress * 0.65f)).toInt().coerceIn(0, 255)
-        tonearmHeadPaint.alpha = tonearmAlpha
-        tonearmPivotPaint.alpha = tonearmAlpha
-        canvas.rotate(armAngleDeg, pivotX, pivotY)
+            canvas.save()
+            val tonearmAlpha = (255 * (1f - lyricsExpandedProgress * 0.65f)).toInt().coerceIn(0, 255)
+            tonearmPaint.alpha = tonearmAlpha
+            tonearmShadowPaint.alpha = (68 * (1f - lyricsExpandedProgress * 0.65f)).toInt().coerceIn(0, 255)
+            tonearmHeadPaint.alpha = tonearmAlpha
+            tonearmPivotPaint.alpha = tonearmAlpha
+            canvas.rotate(armAngleDeg, pivotX, pivotY)
 
-        val elbowX = pivotX + 8f * density
-        val elbowY = pivotY - baseRadius * 0.62f
-        val tipX = leftCx + baseRadius * 0.72f
-        val tipY = cy + baseRadius * 0.06f
+            val elbowX = pivotX + 8f * density
+            val elbowY = pivotY - baseRadius * 0.62f
+            val tipX = leftCx + baseRadius * 0.72f
+            val tipY = leftCy + baseRadius * 0.06f
 
-        tonearmPath.reset()
-        tonearmPath.moveTo(pivotX, pivotY)
-        tonearmPath.quadTo(elbowX, elbowY, tipX, tipY)
+            tonearmPath.reset()
+            tonearmPath.moveTo(pivotX, pivotY)
+            tonearmPath.quadTo(elbowX, elbowY, tipX, tipY)
 
-        canvas.save()
-        canvas.translate(0f, 2f * density)
-        canvas.drawPath(tonearmPath, tonearmShadowPaint)
-        canvas.restore()
+            canvas.save()
+            canvas.translate(0f, 2f * density)
+            canvas.drawPath(tonearmPath, tonearmShadowPaint)
+            canvas.restore()
 
-        canvas.drawPath(tonearmPath, tonearmPaint)
-        canvas.drawCircle(pivotX, pivotY, 8.2f * density, tonearmPivotPaint)
-        canvas.drawCircle(pivotX, pivotY, 3.0f * density, spindlePaint)
+            canvas.drawPath(tonearmPath, tonearmPaint)
+            canvas.drawCircle(pivotX, pivotY, 8.2f * density, tonearmPivotPaint)
+            canvas.drawCircle(pivotX, pivotY, 3.0f * density, spindlePaint)
 
-        headRect.set(
-            tipX - 5.2f * density,
-            tipY - 3.3f * density,
-            tipX + 4.3f * density,
-            tipY + 6.2f * density
-        )
-        canvas.drawRoundRect(headRect, 2.2f * density, 2.2f * density, tonearmHeadPaint)
-        canvas.restore()
+            headRect.set(
+                tipX - 5.2f * density,
+                tipY - 3.3f * density,
+                tipX + 4.3f * density,
+                tipY + 6.2f * density
+            )
+            canvas.drawRoundRect(headRect, 2.2f * density, 2.2f * density, tonearmHeadPaint)
+            canvas.restore()
+        }
     }
 
     private fun drawVinylDisc(
