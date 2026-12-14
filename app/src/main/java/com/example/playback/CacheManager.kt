@@ -35,17 +35,48 @@ import java.util.concurrent.TimeUnit
 object CacheManager {
 
     private const val CACHE_DIR_NAME = "vixy_audio_cache"
+    private const val TEMP_PRELOAD_DIR_NAME = "vixy_temp_preload_cache"
     private const val MAX_CACHE_BYTES = 512L * 1024L * 1024L // 512 MB LRU cap for explicit downloads
+    private const val MAX_TEMP_PRELOAD_BYTES = 64L * 1024L * 1024L // 64 MB rolling temp cap
+    private const val PRELOAD_FRAGMENT_BYTES = 256L * 1024L // 256 KB fragments yield locks rapidly
     private const val DEFAULT_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
+
+    @Volatile
+    private var databaseProvider: StandaloneDatabaseProvider? = null
 
     @Volatile
     private var simpleCache: SimpleCache? = null
 
     @Volatile
+    private var tempPreloadCache: SimpleCache? = null
+
+    @Volatile
     private var indexInitialized = false
 
     private val cachedKeyIndex: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val completedTempPreloadKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    private class ActivePreloadHandle(
+        val cacheKey: String,
+        val writer: CacheWriter
+    ) {
+        @Volatile
+        var cancelledForEarlyPlayback: Boolean = false
+
+        @Volatile
+        var cancelledSuperseded: Boolean = false
+    }
+
+    @Volatile
+    private var activePreloadHandle: ActivePreloadHandle? = null
+
+    enum class PreloadResult {
+        COMPLETED,
+        CANCELLED_FOR_PLAYBACK,
+        CANCELLED_SUPERSEDED,
+        SKIPPED
+    }
 
     @Volatile
     private var uriResolver: ((Uri) -> ResolvedUriResult)? = null
@@ -80,6 +111,15 @@ object CacheManager {
 
     fun warmUp(context: Context) {
         runCatching { getCache(context) }
+        runCatching { getTempPreloadCache(context) }
+    }
+
+    private fun getDatabaseProvider(appContext: Context): StandaloneDatabaseProvider {
+        return databaseProvider ?: synchronized(this) {
+            databaseProvider ?: StandaloneDatabaseProvider(appContext).also {
+                databaseProvider = it
+            }
+        }
     }
 
     fun getCache(context: Context): SimpleCache {
@@ -87,9 +127,9 @@ object CacheManager {
             simpleCache ?: run {
                 val appContext = context.applicationContext
                 val cacheDir = File(appContext.cacheDir, CACHE_DIR_NAME).apply { mkdirs() }
-                val databaseProvider = StandaloneDatabaseProvider(appContext)
+                val dbProvider = getDatabaseProvider(appContext)
                 val evictor = LeastRecentlyUsedCacheEvictor(MAX_CACHE_BYTES)
-                SimpleCache(cacheDir, evictor, databaseProvider).also { cache ->
+                SimpleCache(cacheDir, evictor, dbProvider).also { cache ->
                     simpleCache = cache
                     cache.keys.forEach { key ->
                         if (isKeyFullyCached(cache, key)) {
@@ -97,6 +137,20 @@ object CacheManager {
                         }
                     }
                     indexInitialized = true
+                }
+            }
+        }
+    }
+
+    private fun getTempPreloadCache(context: Context): SimpleCache {
+        return tempPreloadCache ?: synchronized(this) {
+            tempPreloadCache ?: run {
+                val appContext = context.applicationContext
+                val preloadDir = File(appContext.cacheDir, TEMP_PRELOAD_DIR_NAME).apply { mkdirs() }
+                val dbProvider = getDatabaseProvider(appContext)
+                val evictor = LeastRecentlyUsedCacheEvictor(MAX_TEMP_PRELOAD_BYTES)
+                SimpleCache(preloadDir, evictor, dbProvider).also { cache ->
+                    tempPreloadCache = cache
                 }
             }
         }
@@ -114,18 +168,24 @@ object CacheManager {
     }
 
     /**
-     * Read-only CacheDataSource.Factory for ExoPlayer playback:
-     * - Serves local files and explicitly downloaded cached tracks 100% offline.
-     * - Streams non-downloaded online tracks without polluting persistent offline cache.
+     * Read-only chained CacheDataSource.Factory for ExoPlayer playback (both main & crossfade decks):
+     * 1. Serves explicitly downloaded offline tracks from persistent [simpleCache].
+     * 2. Serves temporarily preloaded upcoming online tracks from [tempPreloadCache].
+     * 3. Streams uncached online tracks via OkHttp without polluting either cache.
      */
     fun buildDataSourceFactory(context: Context): DataSource.Factory {
         val appContext = context.applicationContext
         val upstreamFactory = buildUpstreamFactory(appContext)
+        val tempPreloadReadFactory = CacheDataSource.Factory()
+            .setCache(getTempPreloadCache(appContext))
+            .setCacheWriteDataSinkFactory(null)
+            .setUpstreamDataSourceFactory(upstreamFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
         return CacheDataSource.Factory()
             .setCache(getCache(appContext))
             .setCacheWriteDataSinkFactory(null)
-            .setUpstreamDataSourceFactory(upstreamFactory)
+            .setUpstreamDataSourceFactory(tempPreloadReadFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
 
@@ -140,11 +200,7 @@ object CacheManager {
         uri: Uri,
         onProgress: ((Float) -> Unit)? = null
     ) {
-        if (!uri.scheme.equals("http", ignoreCase = true) &&
-            !uri.scheme.equals("https", ignoreCase = true) &&
-            !uri.scheme.equals("vixy-yt", ignoreCase = true) &&
-            !uri.scheme.equals("vixy-track", ignoreCase = true)
-        ) {
+        if (!isOnlineStreamUri(uri)) {
             onProgress?.invoke(1f)
             return
         }
@@ -197,6 +253,177 @@ object CacheManager {
             if (t is IOException) throw t
             throw IOException("Error descargando pista en caché: ${t.message}", t)
         }
+    }
+
+    /**
+     * Preloads an upcoming online track into the isolated rolling temporary cache ([tempPreloadCache])
+     * so crossfade and track transitions play instantaneously without buffering.
+     *
+     * Never writes to [simpleCache] (offline library) and preserves already-written spans if
+     * cancelled early because playback/crossfade immediately started reading this same track.
+     */
+    @Throws(IOException::class)
+    fun preloadTrackToTempCache(
+        context: Context,
+        cacheKey: String,
+        uri: Uri,
+        isCancelled: () -> Boolean
+    ): PreloadResult {
+        if (cacheKey.isBlank() || !isOnlineStreamUri(uri) || isCancelled()) {
+            return PreloadResult.SKIPPED
+        }
+        val appContext = context.applicationContext
+        if (isTrackCached(appContext, cacheKey, uri.toString())) {
+            return PreloadResult.SKIPPED
+        }
+
+        val tempCache = getTempPreloadCache(appContext)
+        if (completedTempPreloadKeys.contains(cacheKey) && isKeyStrictlyFull(tempCache, cacheKey)) {
+            return PreloadResult.COMPLETED
+        }
+        if (isCancelled()) return PreloadResult.CANCELLED_SUPERSEDED
+
+        val upstreamFactory = buildUpstreamFactory(appContext)
+        val writeDataSinkFactory = androidx.media3.datasource.cache.CacheDataSink.Factory()
+            .setCache(tempCache)
+            .setFragmentSize(PRELOAD_FRAGMENT_BYTES)
+        val writeDataSource = CacheDataSource.Factory()
+            .setCache(tempCache)
+            .setCacheWriteDataSinkFactory(writeDataSinkFactory)
+            .setUpstreamDataSourceFactory(upstreamFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            .createDataSource()
+
+        val dataSpec = DataSpec.Builder()
+            .setUri(uri)
+            .setKey(cacheKey)
+            .build()
+
+        lateinit var handle: ActivePreloadHandle
+        val writer = CacheWriter(
+            writeDataSource,
+            dataSpec,
+            null
+        ) { _, _, _ ->
+            if (isCancelled() && !handle.cancelledSuperseded) {
+                handle.cancelledSuperseded = true
+                handle.writer.cancel()
+            }
+        }
+        handle = ActivePreloadHandle(cacheKey = cacheKey, writer = writer)
+
+        // Cancel any lingering writer if another key was active
+        activePreloadHandle?.let { previous ->
+            if (previous.cacheKey != cacheKey) {
+                previous.cancelledSuperseded = true
+                runCatching { previous.writer.cancel() }
+            }
+        }
+        activePreloadHandle = handle
+
+        return try {
+            if (isCancelled()) {
+                handle.cancelledSuperseded = true
+                return PreloadResult.CANCELLED_SUPERSEDED
+            }
+            writer.cache()
+            if (handle.cancelledForEarlyPlayback) {
+                PreloadResult.CANCELLED_FOR_PLAYBACK
+            } else if (handle.cancelledSuperseded || isCancelled()) {
+                completedTempPreloadKeys.remove(cacheKey)
+                runCatching { tempCache.removeResource(cacheKey) }
+                PreloadResult.CANCELLED_SUPERSEDED
+            } else {
+                completedTempPreloadKeys.add(cacheKey)
+                PreloadResult.COMPLETED
+            }
+        } catch (t: Throwable) {
+            when {
+                handle.cancelledForEarlyPlayback -> {
+                    // Keep partially cached prefix spans so auxPlayer / mainPlayer reads them seamlessly
+                    PreloadResult.CANCELLED_FOR_PLAYBACK
+                }
+                handle.cancelledSuperseded || isCancelled() -> {
+                    completedTempPreloadKeys.remove(cacheKey)
+                    runCatching { tempCache.removeResource(cacheKey) }
+                    PreloadResult.CANCELLED_SUPERSEDED
+                }
+                else -> {
+                    completedTempPreloadKeys.remove(cacheKey)
+                    runCatching { tempCache.removeResource(cacheKey) }
+                    if (t is IOException) throw t
+                    throw IOException("Error precargando pista online: ${t.message}", t)
+                }
+            }
+        } finally {
+            if (activePreloadHandle === handle) {
+                activePreloadHandle = null
+            }
+        }
+    }
+
+    /**
+     * Yields any active preload write-lock on [cacheKey] cleanly when ExoPlayer or VixyCrossfadeEngine
+     * starts preparing/playing [cacheKey], preserving already-written fragments on disk.
+     */
+    fun cancelPreloadForPlayback(cacheKey: String?) {
+        if (cacheKey.isNullOrBlank()) return
+        val active = activePreloadHandle ?: return
+        if (active.cacheKey == cacheKey) {
+            active.cancelledForEarlyPlayback = true
+            runCatching { active.writer.cancel() }
+        }
+    }
+
+    fun cancelActivePreloadAsSuperseded() {
+        val active = activePreloadHandle ?: return
+        active.cancelledSuperseded = true
+        runCatching { active.writer.cancel() }
+    }
+
+    fun isTrackPreloadedInTempCache(context: Context, cacheKey: String): Boolean {
+        if (cacheKey.isBlank() || Looper.myLooper() == Looper.getMainLooper()) {
+            return completedTempPreloadKeys.contains(cacheKey)
+        }
+        val tempCache = runCatching { getTempPreloadCache(context) }.getOrNull() ?: return false
+        return completedTempPreloadKeys.contains(cacheKey) && isKeyStrictlyFull(tempCache, cacheKey)
+    }
+
+    /**
+     * Deletes any temporary preload entries whose keys are no longer in [keepKeys],
+     * automatically cleaning up finished tracks once playback advances.
+     */
+    fun retainOnlyTempPreloadedKeys(context: Context, keepKeys: Set<String>) {
+        if (Looper.myLooper() == Looper.getMainLooper()) return
+        runCatching {
+            val tempCache = getTempPreloadCache(context)
+            val staleKeys = tempCache.keys.filter { it !in keepKeys }
+            staleKeys.forEach { key ->
+                completedTempPreloadKeys.remove(key)
+                runCatching { tempCache.removeResource(key) }
+            }
+            completedTempPreloadKeys.retainAll(keepKeys)
+        }
+    }
+
+    fun clearTempPreloadCache(context: Context) {
+        cancelActivePreloadAsSuperseded()
+        completedTempPreloadKeys.clear()
+        if (Looper.myLooper() == Looper.getMainLooper()) return
+        runCatching {
+            val tempCache = getTempPreloadCache(context)
+            tempCache.keys.toList().forEach { key ->
+                runCatching { tempCache.removeResource(key) }
+            }
+        }
+    }
+
+    fun isOnlineStreamUri(uri: Uri?): Boolean {
+        val scheme = uri?.scheme ?: return false
+        return scheme.equals("http", ignoreCase = true) ||
+            scheme.equals("https", ignoreCase = true) ||
+            scheme.equals("vixy-yt", ignoreCase = true) ||
+            scheme.equals("vixy-track", ignoreCase = true)
     }
 
     fun removeTrackFromCache(context: Context, cacheKey: String) {
@@ -333,6 +560,17 @@ object CacheManager {
         }.getOrDefault(false)
     }
 
+    private fun isKeyStrictlyFull(cache: SimpleCache, cacheKey: String): Boolean {
+        return runCatching {
+            val contentLength = ContentMetadata.getContentLength(cache.getContentMetadata(cacheKey))
+            if (contentLength > 0L) {
+                cache.getCachedBytes(cacheKey, 0L, contentLength) >= contentLength
+            } else {
+                cache.getCachedSpans(cacheKey).sumOf { it.length.coerceAtLeast(0L) } > 0L
+            }
+        }.getOrDefault(false)
+    }
+
     fun getCacheSizeBytes(context: Context): Long {
         return runCatching { getCache(context).cacheSpace }.getOrDefault(0L)
     }
@@ -356,6 +594,7 @@ object CacheManager {
 
     fun clearCache(context: Context) {
         cachedKeyIndex.clear()
+        clearTempPreloadCache(context)
         runCatching {
             val cache = getCache(context)
             cache.keys.toList().forEach { key ->

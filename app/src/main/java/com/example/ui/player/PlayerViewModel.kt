@@ -593,6 +593,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             enabled = current.crossfadeEnabled,
             seconds = current.crossfadeSeconds
         )
+        playbackController.setPreloadConfig(current.preloadOnlineEnabled)
         playbackController.connect()
     }
 
@@ -2004,6 +2005,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+    fun setPreloadOnlineEnabled(enabled: Boolean) {
+        val confirmed = audioPrefs.setPreloadOnlineEnabled(enabled)
+        playbackController.setPreloadConfig(confirmed.preloadOnlineEnabled)
+    }
+
     fun updateAmbientCustomConfig(transform: (AmbientCustomConfig) -> AmbientCustomConfig) {
         ambientConfigRepo.update(transform)
     }
@@ -2068,7 +2074,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun clearAudioCache() {
         viewModelScope.launch {
-            CacheManager.clearCache(getApplication())
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                CacheManager.clearCache(getApplication())
+            }
             trackRepository.clearRemoteCacheFlags()
         }
     }

@@ -64,6 +64,7 @@ class PlaybackController(
     private var tickerJob: Job? = null
     private var pendingDspConfig: AudioDspConfig? = null
     private var pendingCrossfadeConfig: Pair<Boolean, Int>? = null
+    private var pendingPreloadEnabled: Boolean? = null
 
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
@@ -154,6 +155,9 @@ class PlaybackController(
                     }
                     pendingCrossfadeConfig?.let { (enabled, seconds) ->
                         sendCrossfadeConfigCommand(mediaController, enabled, seconds)
+                    }
+                    pendingPreloadEnabled?.let { enabled ->
+                        sendPreloadConfigCommand(mediaController, enabled)
                     }
                 }
                 .onFailure { throwable ->
@@ -571,6 +575,25 @@ class PlaybackController(
         }
         mediaController.sendCustomCommand(
             SessionCommand(VixyPlaybackService.CMD_SET_CROSSFADE_CONFIG, Bundle.EMPTY),
+            args
+        )
+    }
+
+    fun setPreloadConfig(enabled: Boolean) {
+        pendingPreloadEnabled = enabled
+        val mediaController = controller ?: return
+        sendPreloadConfigCommand(mediaController, enabled)
+    }
+
+    private fun sendPreloadConfigCommand(
+        mediaController: MediaController,
+        enabled: Boolean
+    ) {
+        val args = Bundle().apply {
+            putBoolean(VixyPlaybackService.ARG_PRELOAD_ENABLED, enabled)
+        }
+        mediaController.sendCustomCommand(
+            SessionCommand(VixyPlaybackService.CMD_SET_PRELOAD_CONFIG, Bundle.EMPTY),
             args
         )
     }

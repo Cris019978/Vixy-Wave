@@ -28,7 +28,8 @@ class VixyCrossfadeEngine(
     private val context: Context,
     private val mainPlayer: ExoPlayer,
     private val mediaSourceFactory: MediaSource.Factory,
-    private val audioAttributes: AudioAttributes
+    private val audioAttributes: AudioAttributes,
+    private val onPreparingTargetMedia: ((String) -> Unit)? = null
 ) {
 
     private enum class Phase {
@@ -303,6 +304,7 @@ class VixyCrossfadeEngine(
     }
 
     private fun prepareAuxDeck(sourceId: String, targetIdx: Int, targetItem: MediaItem) {
+        onPreparingTargetMedia?.invoke(targetItem.mediaId)
         val aux = ensureAuxPlayer()
         aux.playWhenReady = false
         aux.volume = 0f

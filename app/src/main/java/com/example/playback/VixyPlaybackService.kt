@@ -47,6 +47,7 @@ class VixyPlaybackService : MediaSessionService() {
     private val audioEffectsManager = VixyAudioEffectsManager()
     private var audioFocusController: VixyAudioFocusController? = null
     private var crossfadeEngine: VixyCrossfadeEngine? = null
+    private var onlinePreloadManager: VixyOnlinePreloadManager? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -83,11 +84,19 @@ class VixyPlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
+        val preloadManager = VixyOnlinePreloadManager(
+            context = this,
+            mainPlayer = player
+        ).also { onlinePreloadManager = it }
+
         val crossfade = VixyCrossfadeEngine(
             context = this,
             mainPlayer = player,
             mediaSourceFactory = mediaSourceFactory,
-            audioAttributes = audioAttributes
+            audioAttributes = audioAttributes,
+            onPreparingTargetMedia = { targetId ->
+                preloadManager.onPlaybackAboutToPrepareTrack(targetId)
+            }
         ).also { crossfadeEngine = it }
 
         val focusController = VixyAudioFocusController(
@@ -117,6 +126,7 @@ class VixyPlaybackService : MediaSessionService() {
                 enabled = savedAudioPrefs.crossfadeEnabled,
                 seconds = savedAudioPrefs.crossfadeSeconds
             )
+            preloadManager.setEnabled(savedAudioPrefs.preloadOnlineEnabled)
         }
 
         player.addListener(object : Player.Listener {
@@ -131,6 +141,7 @@ class VixyPlaybackService : MediaSessionService() {
                     audioEffectsManager.onTrackChanged(player.audioSessionId, player.playbackState)
                 }
                 publishAudioEffectsState()
+                preloadManager.onPlaybackStateDirty()
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -143,6 +154,7 @@ class VixyPlaybackService : MediaSessionService() {
                 } else if (!playWhenReady) {
                     focusController.onPlaybackPausedOrEnded()
                 }
+                preloadManager.onPlaybackStateDirty()
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -161,6 +173,7 @@ class VixyPlaybackService : MediaSessionService() {
                         }
                     }
                 }
+                preloadManager.onPlaybackStateDirty()
             }
 
             override fun onPositionDiscontinuity(
@@ -173,13 +186,20 @@ class VixyPlaybackService : MediaSessionService() {
 
             override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
                 crossfade.onTimelineChanged()
+                preloadManager.onPlaybackStateDirty()
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                preloadManager.onPlaybackAboutToPrepareTrack(mediaItem?.mediaId)
                 crossfade.onMainMediaItemTransition(mediaItem, reason)
                 VixyAudioSpectrumEngine.reset()
                 audioEffectsManager.onTrackChanged(player.audioSessionId, player.playbackState)
                 publishAudioEffectsState()
+                preloadManager.onPlaybackStateDirty(immediate = true)
+            }
+
+            override fun onRepeatModeChanged(repeatMode: Int) {
+                preloadManager.onPlaybackStateDirty()
             }
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -187,6 +207,7 @@ class VixyPlaybackService : MediaSessionService() {
                     applyFullShuffleKeepCurrent(player)
                 }
                 crossfade.onTimelineChanged()
+                preloadManager.onPlaybackStateDirty()
             }
         })
 
@@ -228,6 +249,8 @@ class VixyPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        onlinePreloadManager?.release()
+        onlinePreloadManager = null
         crossfadeEngine?.release()
         crossfadeEngine = null
         audioFocusController?.release()
@@ -304,6 +327,7 @@ class VixyPlaybackService : MediaSessionService() {
                 .add(SessionCommand(CMD_SET_EQ_PRESET, Bundle.EMPTY))
                 .add(SessionCommand(CMD_SET_AUDIO_EFFECTS, Bundle.EMPTY))
                 .add(SessionCommand(CMD_SET_CROSSFADE_CONFIG, Bundle.EMPTY))
+                .add(SessionCommand(CMD_SET_PRELOAD_CONFIG, Bundle.EMPTY))
                 .add(SessionCommand(CMD_RESHUFFLE_KEEP_CURRENT, Bundle.EMPTY))
                 .add(SessionCommand(CMD_MOVE_SHUFFLE_ITEM, Bundle.EMPTY))
                 .build()
@@ -397,6 +421,11 @@ class VixyPlaybackService : MediaSessionService() {
                     crossfadeEngine?.setConfig(enabled = enabled, seconds = seconds)
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
+                CMD_SET_PRELOAD_CONFIG -> {
+                    val enabled = args.getBoolean(ARG_PRELOAD_ENABLED, true)
+                    onlinePreloadManager?.setEnabled(enabled)
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
             }
             return super.onCustomCommand(session, controller, customCommand, args)
         }
@@ -415,6 +444,8 @@ class VixyPlaybackService : MediaSessionService() {
         const val CMD_SET_CROSSFADE_CONFIG = "com.example.vixy.CMD_SET_CROSSFADE_CONFIG"
         const val ARG_CROSSFADE_ENABLED = "crossfade_enabled"
         const val ARG_CROSSFADE_SECONDS = "crossfade_seconds"
+        const val CMD_SET_PRELOAD_CONFIG = "com.example.vixy.CMD_SET_PRELOAD_CONFIG"
+        const val ARG_PRELOAD_ENABLED = "preload_online_enabled"
         const val CMD_RESHUFFLE_KEEP_CURRENT = "com.example.vixy.CMD_RESHUFFLE_KEEP_CURRENT"
         const val CMD_MOVE_SHUFFLE_ITEM = "com.example.vixy.CMD_MOVE_SHUFFLE_ITEM"
         const val ARG_FROM_ORDER_POS = "from_order_pos"

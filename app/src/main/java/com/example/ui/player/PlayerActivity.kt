@@ -901,6 +901,13 @@ class PlayerActivity : AppCompatActivity() {
                 viewModel.setCrossfadeSeconds(sec, autoEnable = true)
             }
         })
+        homeUi.rowSoundPreload.setOnClickListener {
+            homeUi.switchSoundPreload.performClick()
+        }
+        homeUi.switchSoundPreload.setOnCheckedChangeListener { _, isChecked ->
+            if (isSyncingSettingsUi) return@setOnCheckedChangeListener
+            viewModel.setPreloadOnlineEnabled(isChecked)
+        }
         homeUi.chipGroupSoundQuality.setOnCheckedStateChangeListener { _, checkedIds ->
             if (isSyncingSettingsUi) return@setOnCheckedStateChangeListener
             val tier = when (checkedIds.firstOrNull()) {
@@ -2661,10 +2668,12 @@ class PlayerActivity : AppCompatActivity() {
         homeUi.ivLibraryEmptyIcon.imageTintList = ColorStateList.valueOf(palette.accent)
         homeUi.dividerSettingsSound.setBackgroundColor(palette.hairline)
         homeUi.dividerSettingsSoundCrossfade.setBackgroundColor(palette.hairline)
+        homeUi.dividerSettingsSoundPreload.setBackgroundColor(palette.hairline)
         homeUi.dividerSettingsSoundQuality.setBackgroundColor(palette.hairline)
         homeUi.switchSoundLoudness.setAdaptiveSurface(palette.isLightTheme, palette.accent)
         homeUi.switchSoundBassBoost.setAdaptiveSurface(palette.isLightTheme, palette.accent)
         homeUi.switchSoundCrossfade.setAdaptiveSurface(palette.isLightTheme, palette.accent)
+        homeUi.switchSoundPreload.setAdaptiveSurface(palette.isLightTheme, palette.accent)
         homeUi.seekSoundCrossfade.progressTintList = ColorStateList.valueOf(palette.accent)
         homeUi.seekSoundCrossfade.thumbTintList = ColorStateList.valueOf(palette.textPrimary)
 
@@ -2726,6 +2735,7 @@ class PlayerActivity : AppCompatActivity() {
             homeUi.tvSoundLoudnessTitle,
             homeUi.tvSoundBassTitle,
             homeUi.tvSoundCrossfadeTitle,
+            homeUi.tvSoundPreloadTitle,
             homeUi.tvSoundQualityTitle,
             searchUi.tvSearchOverlayTitle,
             searchUi.etInlineSearchQuery,
@@ -2780,6 +2790,7 @@ class PlayerActivity : AppCompatActivity() {
             homeUi.tvSoundCrossfadeSub,
             homeUi.tvSoundCrossfadeMin,
             homeUi.tvSoundCrossfadeValue,
+            homeUi.tvSoundPreloadSub,
             homeUi.tvSoundQualitySub,
             searchUi.tvInlineSearchStatusMessage,
             appearanceUi.tvAppearancePlayerStyleLabel,
@@ -2826,6 +2837,7 @@ class PlayerActivity : AppCompatActivity() {
             homeUi.ivSoundLoudness,
             homeUi.ivSoundBassBoost,
             homeUi.ivSoundCrossfade,
+            homeUi.ivSoundPreload,
             homeUi.ivSoundQuality,
             searchUi.btnSearchBack,
             playlistsUi.btnPlaylistsBack,
@@ -5669,6 +5681,14 @@ class PlayerActivity : AppCompatActivity() {
             } else {
                 getString(R.string.crossfade_off_subtitle)
             }
+        }
+        val preloadOn = sound.preloadOnlineEnabled
+        homeUi.switchSoundPreload.setReduceAnimations(reduceAnim)
+        homeUi.switchSoundPreload.setChecked(checked = preloadOn, animate = !reduceAnim)
+        homeUi.tvSoundPreloadSub.text = if (preloadOn) {
+            getString(R.string.sound_preload_subtitle)
+        } else {
+            getString(R.string.sound_preload_off_subtitle)
         }
         isSyncingSettingsUi = false
         homeUi.seekSoundCrossfade.alpha = if (crossfadeOn) 1f else 0.55f

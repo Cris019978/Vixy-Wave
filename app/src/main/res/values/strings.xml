@@ -607,6 +607,12 @@
     <string name="crossfade_slider_cd">Duración de crossfade entre 1 y 20 segundos</string>
     <string name="crossfade_toggle_cd">Activar o desactivar crossfade</string>
 
+    <!-- Online Song Preload -->
+    <string name="sound_preload_title">Precarga online</string>
+    <string name="sound_preload_subtitle">Precarga en caché temporal la siguiente canción online para un crossfade fluido</string>
+    <string name="sound_preload_off_subtitle">Desactivada · la siguiente canción online se cargará al iniciar</string>
+    <string name="sound_preload_toggle_cd">Activar o desactivar precarga de canciones online</string>
+
     <!-- Ambient Mode Customizer & Gesture Studio -->
     <string name="appearance_ambient_custom_title">Personalizar modo ambiental</string>
     <string name="appearance_ambient_custom_sub">Acomoda botones, touchboxes, acciones y gestos</string>

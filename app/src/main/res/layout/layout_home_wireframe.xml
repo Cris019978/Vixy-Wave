@@ -2041,6 +2041,67 @@
                         </LinearLayout>
 
                         <View
+                            android:id="@+id/dividerSettingsSoundPreload"
+                            android:layout_width="match_parent"
+                            android:layout_height="1dp"
+                            android:background="@color/vixy_hairline_border" />
+
+                        <LinearLayout
+                            android:id="@+id/rowSoundPreload"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:background="?attr/selectableItemBackground"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center_vertical"
+                            android:minHeight="62dp"
+                            android:orientation="horizontal"
+                            android:paddingVertical="8dp">
+
+                            <ImageView
+                                android:id="@+id/ivSoundPreload"
+                                android:layout_width="22dp"
+                                android:layout_height="22dp"
+                                android:importantForAccessibility="no"
+                                android:src="@drawable/ic_library_sync"
+                                app:tint="@color/vixy_text_primary" />
+
+                            <LinearLayout
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="14dp"
+                                android:layout_marginEnd="12dp"
+                                android:layout_weight="1"
+                                android:orientation="vertical">
+
+                                <TextView
+                                    android:id="@+id/tvSoundPreloadTitle"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:fontFamily="@font/space_grotesk"
+                                    android:text="@string/sound_preload_title"
+                                    android:textColor="@color/vixy_text_primary"
+                                    android:textSize="15sp" />
+
+                                <TextView
+                                    android:id="@+id/tvSoundPreloadSub"
+                                    android:layout_width="match_parent"
+                                    android:layout_height="wrap_content"
+                                    android:layout_marginTop="2dp"
+                                    android:fontFamily="@font/space_grotesk"
+                                    android:text="@string/sound_preload_subtitle"
+                                    android:textColor="@color/vixy_text_secondary"
+                                    android:textSize="12sp" />
+                            </LinearLayout>
+
+                            <com.example.ui.views.UiverseTastySwitch
+                                android:id="@+id/switchSoundPreload"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:contentDescription="@string/sound_preload_toggle_cd" />
+                        </LinearLayout>
+
+                        <View
                             android:id="@+id/dividerSettingsSoundQuality"
                             android:layout_width="match_parent"
                             android:layout_height="1dp"

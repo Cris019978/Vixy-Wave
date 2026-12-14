@@ -32,7 +32,8 @@ data class VixySoundPreferencesState(
     val dspEnhancerEnabled: Boolean = false,
     val customBandGainsDb: List<Float> = List(AudioDspConfig.DEFAULT_BAND_CUTOFFS_HZ.size) { 0f },
     val crossfadeEnabled: Boolean = false,
-    val crossfadeSeconds: Int = VixyAudioPreferences.DEFAULT_CROSSFADE_SECONDS
+    val crossfadeSeconds: Int = VixyAudioPreferences.DEFAULT_CROSSFADE_SECONDS,
+    val preloadOnlineEnabled: Boolean = true
 ) {
     fun effectiveBandGainsDb(): List<Float> = toAudioDspConfig().effectiveBandGainsDb().toList()
 
@@ -243,6 +244,12 @@ class VixyAudioPreferences(context: Context) {
         return confirmed
     }
 
+    fun setPreloadOnlineEnabled(enabled: Boolean): VixySoundPreferencesState {
+        return updateBoolean(KEY_PRELOAD_ONLINE, enabled) {
+            it.copy(preloadOnlineEnabled = enabled)
+        }
+    }
+
     private inline fun updateBoolean(
         key: String,
         value: Boolean,
@@ -279,7 +286,8 @@ class VixyAudioPreferences(context: Context) {
             customBandGainsDb = parseBandGains(prefs.getString(KEY_CUSTOM_BAND_GAINS, null)),
             crossfadeEnabled = prefs.getBoolean(KEY_CROSSFADE_ENABLED, false),
             crossfadeSeconds = prefs.getInt(KEY_CROSSFADE_SECONDS, DEFAULT_CROSSFADE_SECONDS)
-                .coerceIn(MIN_CROSSFADE_SECONDS, MAX_CROSSFADE_SECONDS)
+                .coerceIn(MIN_CROSSFADE_SECONDS, MAX_CROSSFADE_SECONDS),
+            preloadOnlineEnabled = prefs.getBoolean(KEY_PRELOAD_ONLINE, true)
         )
     }
 
@@ -309,6 +317,7 @@ class VixyAudioPreferences(context: Context) {
         const val KEY_CUSTOM_BAND_GAINS = "sound_custom_band_gains"
         const val KEY_CROSSFADE_ENABLED = "sound_crossfade_enabled"
         const val KEY_CROSSFADE_SECONDS = "sound_crossfade_seconds"
+        const val KEY_PRELOAD_ONLINE = "sound_preload_online_enabled"
         const val MIN_CROSSFADE_SECONDS = 1
         const val MAX_CROSSFADE_SECONDS = 20
         const val DEFAULT_CROSSFADE_SECONDS = 6

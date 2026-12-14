@@ -3840,4 +3840,148 @@ class ExampleUnitTest {
         )
         assertEquals(null, noMatch)
     }
+
+    @Test
+    fun `online preload policy only triggers when playing online tracks, skips offline or local, and prunes finished keys`() {
+        val localA = com.example.playback.OnlinePreloadPolicy.PreloadTrackDescriptor(
+            "loc_a",
+            "content://media/external/audio/media/1",
+            AudioSourceType.LOCAL
+        )
+        val onlineA = com.example.playback.OnlinePreloadPolicy.PreloadTrackDescriptor(
+            "yt_a",
+            "vixy-yt://abc123",
+            AudioSourceType.REMOTE_FREE
+        )
+        val onlineB = com.example.playback.OnlinePreloadPolicy.PreloadTrackDescriptor(
+            "yt_b",
+            "https://cdn.audius.co/stream/b.mp3",
+            AudioSourceType.REMOTE_FREE
+        )
+        val onlineC = com.example.playback.OnlinePreloadPolicy.PreloadTrackDescriptor(
+            "yt_c",
+            "vixy-track://track_c",
+            AudioSourceType.REMOTE_FREE
+        )
+
+        // Default preference enables online preloading out of the box
+        assertTrue(com.example.data.preferences.VixySoundPreferencesState().preloadOnlineEnabled)
+
+        // 1. Local current song -> NEVER preloads even when next track is online
+        val localCurrentDecision = com.example.playback.OnlinePreloadPolicy.evaluate(
+            preloadEnabled = true,
+            isPlaying = true,
+            playbackState = androidx.media3.common.Player.STATE_READY,
+            currentTrack = localA,
+            currentIndex = 0,
+            repeatMode = androidx.media3.common.Player.REPEAT_MODE_OFF,
+            nextIndex = 1,
+            nextTrack = onlineB,
+            isNextAlreadyOffline = false
+        )
+        assertEquals(com.example.playback.OnlinePreloadPolicy.PreloadDecision.DisabledAndClear, localCurrentDecision)
+
+        // 2. Online current song + online next song -> preloads next & retains {current, next}
+        val onlineDecision = com.example.playback.OnlinePreloadPolicy.evaluate(
+            preloadEnabled = true,
+            isPlaying = true,
+            playbackState = androidx.media3.common.Player.STATE_READY,
+            currentTrack = onlineA,
+            currentIndex = 0,
+            repeatMode = androidx.media3.common.Player.REPEAT_MODE_OFF,
+            nextIndex = 1,
+            nextTrack = onlineB,
+            isNextAlreadyOffline = false
+        )
+        assertTrue(onlineDecision is com.example.playback.OnlinePreloadPolicy.PreloadDecision.PreloadNext)
+        val preloadAB = onlineDecision as com.example.playback.OnlinePreloadPolicy.PreloadDecision.PreloadNext
+        assertEquals("yt_b", preloadAB.target.mediaId)
+        assertEquals(setOf("yt_a", "yt_b"), preloadAB.retainKeys)
+
+        // 3. Advancing to B while C is next -> retains {B, C}, so consumed A is automatically deleted
+        val advancedDecision = com.example.playback.OnlinePreloadPolicy.evaluate(
+            preloadEnabled = true,
+            isPlaying = true,
+            playbackState = androidx.media3.common.Player.STATE_READY,
+            currentTrack = onlineB,
+            currentIndex = 1,
+            repeatMode = androidx.media3.common.Player.REPEAT_MODE_OFF,
+            nextIndex = 2,
+            nextTrack = onlineC,
+            isNextAlreadyOffline = false
+        ) as com.example.playback.OnlinePreloadPolicy.PreloadDecision.PreloadNext
+        assertEquals("yt_c", advancedDecision.target.mediaId)
+        assertEquals(setOf("yt_b", "yt_c"), advancedDecision.retainKeys)
+        assertFalse("yt_a" in advancedDecision.retainKeys)
+
+        // 4. Online current + local next -> skips preload, retains only current
+        val nextLocalDecision = com.example.playback.OnlinePreloadPolicy.evaluate(
+            preloadEnabled = true,
+            isPlaying = true,
+            playbackState = androidx.media3.common.Player.STATE_READY,
+            currentTrack = onlineB,
+            currentIndex = 1,
+            repeatMode = androidx.media3.common.Player.REPEAT_MODE_OFF,
+            nextIndex = 2,
+            nextTrack = localA,
+            isNextAlreadyOffline = true
+        )
+        assertEquals(com.example.playback.OnlinePreloadPolicy.PreloadDecision.HoldAndRetain(setOf("yt_b")), nextLocalDecision)
+
+        // 5. Online next already downloaded offline -> avoids duplicating into temp cache
+        val alreadyOfflineDecision = com.example.playback.OnlinePreloadPolicy.evaluate(
+            preloadEnabled = true,
+            isPlaying = true,
+            playbackState = androidx.media3.common.Player.STATE_READY,
+            currentTrack = onlineA,
+            currentIndex = 0,
+            repeatMode = androidx.media3.common.Player.REPEAT_MODE_OFF,
+            nextIndex = 1,
+            nextTrack = onlineB,
+            isNextAlreadyOffline = true
+        )
+        assertEquals(com.example.playback.OnlinePreloadPolicy.PreloadDecision.HoldAndRetain(setOf("yt_a")), alreadyOfflineDecision)
+
+        // 6. REPEAT_MODE_ONE skips preloading next track
+        val repeatOneDecision = com.example.playback.OnlinePreloadPolicy.evaluate(
+            preloadEnabled = true,
+            isPlaying = true,
+            playbackState = androidx.media3.common.Player.STATE_READY,
+            currentTrack = onlineA,
+            currentIndex = 0,
+            repeatMode = androidx.media3.common.Player.REPEAT_MODE_ONE,
+            nextIndex = 1,
+            nextTrack = onlineB,
+            isNextAlreadyOffline = false
+        )
+        assertEquals(com.example.playback.OnlinePreloadPolicy.PreloadDecision.HoldAndRetain(setOf("yt_a")), repeatOneDecision)
+
+        // 7. Pausing holds existing temp cache without starting a new download
+        val pausedDecision = com.example.playback.OnlinePreloadPolicy.evaluate(
+            preloadEnabled = true,
+            isPlaying = false,
+            playbackState = androidx.media3.common.Player.STATE_READY,
+            currentTrack = onlineA,
+            currentIndex = 0,
+            repeatMode = androidx.media3.common.Player.REPEAT_MODE_OFF,
+            nextIndex = 1,
+            nextTrack = onlineB,
+            isNextAlreadyOffline = false
+        )
+        assertEquals(com.example.playback.OnlinePreloadPolicy.PreloadDecision.HoldAndRetain(setOf("yt_a", "yt_b")), pausedDecision)
+
+        // 8. Feature disabled clears temp cache
+        val disabledDecision = com.example.playback.OnlinePreloadPolicy.evaluate(
+            preloadEnabled = false,
+            isPlaying = true,
+            playbackState = androidx.media3.common.Player.STATE_READY,
+            currentTrack = onlineA,
+            currentIndex = 0,
+            repeatMode = androidx.media3.common.Player.REPEAT_MODE_OFF,
+            nextIndex = 1,
+            nextTrack = onlineB,
+            isNextAlreadyOffline = false
+        )
+        assertEquals(com.example.playback.OnlinePreloadPolicy.PreloadDecision.DisabledAndClear, disabledDecision)
+    }
 }
