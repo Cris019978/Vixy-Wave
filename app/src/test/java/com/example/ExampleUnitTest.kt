@@ -3541,4 +3541,55 @@ class ExampleUnitTest {
         assertEquals(3.2f, eqs[0].lastGains!![0], 0.01f)
         assertEquals(600, manager.appliedState.bassBoostStrengthApplied)
     }
+
+    @Test
+    fun `ambient vinyl rotational scrub wraps across pi boundary and clamps progress`() {
+        // Crossing +180 -> -180 radians clockwise produces small positive angle delta
+        val clockwiseWrap = com.example.ui.views.VinylAmbientTurntableView.normalizeDeltaAngleDeg(
+            prevRad = Math.toRadians(175.0).toFloat(),
+            nextRad = Math.toRadians(-175.0).toFloat()
+        )
+        assertEquals(10f, clockwiseWrap, 0.1f)
+
+        // Crossing -180 -> +180 radians counter-clockwise produces small negative angle delta
+        val ccwWrap = com.example.ui.views.VinylAmbientTurntableView.normalizeDeltaAngleDeg(
+            prevRad = Math.toRadians(-175.0).toFloat(),
+            nextRad = Math.toRadians(175.0).toFloat()
+        )
+        assertEquals(-10f, ccwWrap, 0.1f)
+
+        // Scrubbing forward clockwise on a 180s track (45s per full turn -> 180 deg = +0.125)
+        val forward = com.example.ui.views.VinylAmbientTurntableView.computeVinylScrubProgress(
+            currentProgress = 0.25f,
+            deltaAngleDeg = 180f,
+            durationMs = 180_000L
+        )
+        assertEquals(0.375f, forward, 0.001f)
+
+        // Scrubbing counter-clockwise rewinds accurately and clamps to [0, 1]
+        val rewindClamped = com.example.ui.views.VinylAmbientTurntableView.computeVinylScrubProgress(
+            currentProgress = 0.05f,
+            deltaAngleDeg = -360f,
+            durationMs = 180_000L
+        )
+        assertEquals(0f, rewindClamped, 0.001f)
+
+        val forwardClamped = com.example.ui.views.VinylAmbientTurntableView.computeVinylScrubProgress(
+            currentProgress = 0.95f,
+            deltaAngleDeg = 360f,
+            durationMs = 180_000L
+        )
+        assertEquals(1f, forwardClamped, 0.001f)
+
+        // Zero duration safely returns clamped current progress
+        assertEquals(
+            0.4f,
+            com.example.ui.views.VinylAmbientTurntableView.computeVinylScrubProgress(
+                currentProgress = 0.4f,
+                deltaAngleDeg = 90f,
+                durationMs = 0L
+            ),
+            0.001f
+        )
+    }
 }

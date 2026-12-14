@@ -9,15 +9,238 @@
     android:clickable="true"
     android:elevation="32dp"
     android:focusable="true"
-    android:paddingHorizontal="24dp"
-    android:paddingVertical="18dp"
+    android:paddingHorizontal="12dp"
+    android:paddingVertical="10dp"
     android:visibility="gone">
+
+    <!-- Full-Stage Dual/Triple Vinyl Deck -->
+    <com.example.ui.views.VinylAmbientTurntableView
+        android:id="@+id/ambientTurntable"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <!-- Center Column: Top Title/Double-Tap EQ Trigger + Middle Time Bar + Bottom Centered Lyrics -->
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:id="@+id/ambientCenterColumn"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:layout_marginStart="210dp"
+        android:layout_marginEnd="180dp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <!-- Top-Center Header: Double-tap or swipe down to open Vertical Multi-Touch Equalizer -->
+        <LinearLayout
+            android:id="@+id/ambientTopHeader"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingHorizontal="8dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent">
+
+            <!-- Subtle EQ pull / double-tap affordance -->
+            <View
+                android:id="@+id/ambientEqHandleBar"
+                android:layout_width="38dp"
+                android:layout_height="4dp"
+                android:layout_marginBottom="8dp"
+                android:background="@drawable/bg_hairline_pill"
+                android:backgroundTint="#66FFFFFF" />
+
+            <TextView
+                android:id="@+id/tvAmbientTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="marquee"
+                android:fontFamily="@font/space_grotesk"
+                android:gravity="center"
+                android:marqueeRepeatLimit="marquee_forever"
+                android:scrollHorizontally="true"
+                android:singleLine="true"
+                android:textColor="@color/vixy_text_primary"
+                android:textSize="20sp"
+                android:textStyle="bold"
+                tools:text="Dracula" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <com.example.ui.views.MorphingLoaderView
+                    android:id="@+id/ambientPlayLoader"
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:layout_marginEnd="6dp"
+                    android:visibility="gone"
+                    app:vixyAccentColor="@color/vixy_text_primary"
+                    app:vixyLobeCount="6"
+                    app:vixyStrokeWidth="1.8dp" />
+
+                <TextView
+                    android:id="@+id/tvAmbientArtist"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:fontFamily="@font/space_grotesk"
+                    android:maxLines="1"
+                    android:maxWidth="240dp"
+                    android:textColor="#B8FFFFFF"
+                    android:textSize="13.5sp"
+                    tools:text="Tame Impala" />
+
+                <ImageButton
+                    android:id="@+id/btnAmbientFavorite"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="2dp"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/action_toggle_favorite"
+                    android:padding="14dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_heart_outline"
+                    app:tint="@color/vixy_text_primary" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Middle Time Bar directly above Lyrics -->
+        <LinearLayout
+            android:id="@+id/ambientSeekContainer"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="4dp"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/ambientTopHeader">
+
+            <TextView
+                android:id="@+id/tvAmbientElapsedTime"
+                android:layout_width="44dp"
+                android:layout_height="wrap_content"
+                android:fontFamily="@font/jetbrains_mono"
+                android:gravity="end"
+                android:text="0:00"
+                android:textColor="#CCFFFFFF"
+                android:textSize="11.5sp" />
+
+            <SeekBar
+                android:id="@+id/seekAmbientProgress"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:contentDescription="@string/ambient_seek_cd"
+                android:max="1000"
+                android:progress="0" />
+
+            <TextView
+                android:id="@+id/tvAmbientTotalTime"
+                android:layout_width="44dp"
+                android:layout_height="wrap_content"
+                android:fontFamily="@font/jetbrains_mono"
+                android:gravity="start"
+                android:text="0:00"
+                android:textColor="#CCFFFFFF"
+                android:textSize="11.5sp" />
+        </LinearLayout>
+
+        <!-- Bottom-Center Lyrics Area (tap to hide discs aside and enlarge lyrics) -->
+        <FrameLayout
+            android:id="@+id/ambientLyricsContainer"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:layout_marginTop="2dp"
+            android:clickable="true"
+            android:focusable="true"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/ambientSeekContainer">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvAmbientLyrics"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:fadingEdge="vertical"
+                android:fadingEdgeLength="28dp"
+                android:paddingVertical="10dp"
+                android:requiresFadingEdge="vertical"
+                tools:listitem="@layout/item_ambient_lyric_line" />
+
+            <ScrollView
+                android:id="@+id/scrollAmbientLyricsPlain"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:fadingEdge="vertical"
+                android:fadingEdgeLength="26dp"
+                android:requiresFadingEdge="vertical"
+                android:scrollbars="none"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/tvAmbientLyricsPlain"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="@font/space_grotesk"
+                    android:gravity="center_horizontal"
+                    android:lineSpacingMultiplier="1.32"
+                    android:paddingHorizontal="8dp"
+                    android:paddingVertical="12dp"
+                    android:textColor="@color/vixy_text_primary"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+            </ScrollView>
+
+            <TextView
+                android:id="@+id/tvAmbientLyricsEmpty"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:fontFamily="@font/space_grotesk"
+                android:gravity="center"
+                android:padding="16dp"
+                android:text="@string/style4_lyrics_not_found"
+                android:textColor="#88FFFFFF"
+                android:textSize="15sp"
+                android:visibility="gone" />
+
+            <com.example.ui.views.MorphingLoaderView
+                android:id="@+id/ambientLyricsLoader"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_gravity="center"
+                android:visibility="gone"
+                app:vixyAccentColor="@color/vixy_text_primary"
+                app:vixyLobeCount="6"
+                app:vixyStrokeWidth="2dp" />
+        </FrameLayout>
+    </androidx.constraintlayout.widget.ConstraintLayout>
 
     <!-- Subtle top-right exit ambient mode button -->
     <ImageButton
         android:id="@+id/btnAmbientExit"
         android:layout_width="48dp"
         android:layout_height="48dp"
+        android:layout_marginTop="4dp"
+        android:layout_marginEnd="4dp"
         android:background="@drawable/bg_circle_swatch"
         android:backgroundTint="#22FFFFFF"
         android:contentDescription="@string/ambient_mode_exit_cd"
@@ -28,215 +251,181 @@
         app:layout_constraintTop_toTopOf="parent"
         app:tint="#E0FFFFFF" />
 
-    <!-- Left Pane: Spinning Grooved Vinyl Turntable + Progress Dot -->
-    <com.example.ui.views.VinylAmbientTurntableView
-        android:id="@+id/ambientTurntable"
+    <!-- Smooth Vertical Multi-Touch Equalizer Overlay -->
+    <FrameLayout
+        android:id="@+id/ambientEqOverlay"
         android:layout_width="0dp"
         android:layout_height="0dp"
-        android:layout_marginEnd="20dp"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toStartOf="@id/ambientRightGuideline"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
-
-    <androidx.constraintlayout.widget.Guideline
-        android:id="@+id/ambientRightGuideline"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        app:layout_constraintGuide_percent="0.46" />
-
-    <!-- Right Pane: Track Title, Artist, Synced Lyrics, Core Controls -->
-    <androidx.constraintlayout.widget.ConstraintLayout
-        android:id="@+id/ambientRightPane"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
-        android:paddingStart="10dp"
-        android:paddingEnd="44dp"
+        android:background="#BD0B0D0F"
+        android:clickable="true"
+        android:elevation="16dp"
+        android:focusable="true"
+        android:paddingHorizontal="28dp"
+        android:paddingVertical="14dp"
+        android:visibility="gone"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toEndOf="@id/ambientRightGuideline"
+        app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent">
 
-        <TextView
-            android:id="@+id/tvAmbientTitle"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:ellipsize="marquee"
-            android:fontFamily="@font/space_grotesk"
-            android:marqueeRepeatLimit="marquee_forever"
-            android:scrollHorizontally="true"
-            android:singleLine="true"
-            android:textColor="@color/vixy_text_primary"
-            android:textSize="22sp"
-            android:textStyle="bold"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toTopOf="parent"
-            tools:text="blud" />
+        <LinearLayout
+            android:id="@+id/ambientEqCard"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_gravity="center"
+            android:background="@drawable/bg_soft_card"
+            android:backgroundTint="#F016181C"
+            android:clickable="true"
+            android:focusable="true"
+            android:orientation="vertical"
+            android:paddingHorizontal="18dp"
+            android:paddingTop="12dp"
+            android:paddingBottom="10dp">
 
-        <TextView
-            android:id="@+id/tvAmbientArtist"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:ellipsize="end"
-            android:fontFamily="@font/space_grotesk"
-            android:maxLines="1"
-            android:textColor="#B8FFFFFF"
-            android:textSize="14.5sp"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/tvAmbientTitle"
-            tools:text="raen" />
-
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/rvAmbientLyrics"
-            android:layout_width="0dp"
-            android:layout_height="0dp"
-            android:layout_marginTop="10dp"
-            android:layout_marginBottom="10dp"
-            android:clipToPadding="false"
-            android:fadingEdge="vertical"
-            android:fadingEdgeLength="34dp"
-            android:paddingVertical="14dp"
-            android:requiresFadingEdge="vertical"
-            app:layout_constraintBottom_toTopOf="@id/ambientControlsBar"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/tvAmbientArtist"
-            tools:listitem="@layout/item_style4_lyric_line" />
-
-        <ScrollView
-            android:id="@+id/scrollAmbientLyricsPlain"
-            android:layout_width="0dp"
-            android:layout_height="0dp"
-            android:layout_marginTop="10dp"
-            android:layout_marginBottom="10dp"
-            android:fadingEdge="vertical"
-            android:fadingEdgeLength="30dp"
-            android:requiresFadingEdge="vertical"
-            android:scrollbars="none"
-            android:visibility="gone"
-            app:layout_constraintBottom_toTopOf="@id/ambientControlsBar"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/tvAmbientArtist">
-
-            <TextView
-                android:id="@+id/tvAmbientLyricsPlain"
+            <!-- Overlay Top Bar: Title + Normalizer + Reset + Close -->
+            <LinearLayout
+                android:id="@+id/ambientEqHeader"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:fontFamily="@font/space_grotesk"
-                android:lineSpacingMultiplier="1.32"
-                android:textColor="@color/vixy_text_primary"
-                android:textSize="19sp"
-                android:textStyle="bold" />
-        </ScrollView>
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-        <TextView
-            android:id="@+id/tvAmbientLyricsEmpty"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:fontFamily="@font/space_grotesk"
-            android:gravity="start"
-            android:text="@string/style4_lyrics_not_found"
-            android:textColor="#88FFFFFF"
-            android:textSize="16sp"
-            android:visibility="gone"
-            app:layout_constraintBottom_toTopOf="@id/ambientControlsBar"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/tvAmbientArtist" />
+                <TextView
+                    android:id="@+id/tvAmbientEqTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="@font/space_grotesk"
+                    android:text="@string/ambient_eq_title"
+                    android:textColor="@color/vixy_text_primary"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
 
-        <com.example.ui.views.MorphingLoaderView
-            android:id="@+id/ambientLyricsLoader"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
-            android:visibility="gone"
-            app:layout_constraintBottom_toTopOf="@id/ambientControlsBar"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/tvAmbientArtist"
-            app:vixyAccentColor="@color/vixy_text_primary"
-            app:vixyLobeCount="6"
-            app:vixyStrokeWidth="2dp" />
+                <Space
+                    android:layout_width="0dp"
+                    android:layout_height="1dp"
+                    android:layout_weight="1" />
 
-        <!-- Bottom Landscape Transport Bar -->
-        <LinearLayout
-            android:id="@+id/ambientControlsBar"
-            android:layout_width="0dp"
-            android:layout_height="56dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent">
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/chipAmbientNormalizer"
+                    style="@style/Widget.Vixy.SoftFilterChip"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
+                    android:checkable="true"
+                    android:text="@string/dsp_normalizer_toggle_label" />
 
-            <ImageButton
-                android:id="@+id/btnAmbientFavorite"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/action_toggle_favorite"
-                android:padding="12dp"
-                android:scaleType="centerInside"
-                android:src="@drawable/ic_heart_outline"
-                app:tint="@color/vixy_text_primary" />
-
-            <Space
-                android:layout_width="12dp"
-                android:layout_height="1dp" />
-
-            <ImageButton
-                android:id="@+id/btnAmbientPrevious"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/action_previous"
-                android:padding="11dp"
-                android:scaleType="centerInside"
-                android:src="@drawable/ic_skip_previous"
-                app:tint="@color/vixy_text_primary" />
-
-            <FrameLayout
-                android:layout_width="54dp"
-                android:layout_height="54dp"
-                android:layout_marginHorizontal="10dp">
+                <TextView
+                    android:id="@+id/btnAmbientEqReset"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:fontFamily="@font/space_grotesk"
+                    android:gravity="center"
+                    android:minHeight="48dp"
+                    android:paddingHorizontal="10dp"
+                    android:text="@string/dsp_reset_eq"
+                    android:textColor="@color/vixy_text_primary"
+                    android:textSize="12.5sp"
+                    android:textStyle="bold" />
 
                 <ImageButton
-                    android:id="@+id/btnAmbientPlayPause"
+                    android:id="@+id/btnAmbientEqClose"
                     android:layout_width="48dp"
                     android:layout_height="48dp"
-                    android:layout_gravity="center"
-                    android:background="@drawable/bg_circle_swatch"
-                    android:backgroundTint="#24FFFFFF"
-                    android:contentDescription="@string/action_play_pause"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/ambient_eq_close_cd"
                     android:padding="12dp"
                     android:scaleType="centerInside"
-                    android:src="@drawable/ic_pause"
+                    android:src="@drawable/ic_close"
                     app:tint="@color/vixy_text_primary" />
+            </LinearLayout>
 
-                <com.example.ui.views.MorphingLoaderView
-                    android:id="@+id/ambientPlayLoader"
-                    android:layout_width="54dp"
-                    android:layout_height="54dp"
-                    android:layout_gravity="center"
-                    android:visibility="gone"
-                    app:vixyAccentColor="@color/vixy_text_primary"
-                    app:vixyLobeCount="6"
-                    app:vixyStrokeWidth="2dp" />
-            </FrameLayout>
+            <!-- Horizontal Presets Row -->
+            <HorizontalScrollView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:overScrollMode="never"
+                android:scrollbars="none">
 
-            <ImageButton
-                android:id="@+id/btnAmbientNext"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/action_next"
-                android:padding="11dp"
-                android:scaleType="centerInside"
-                android:src="@drawable/ic_skip_next"
-                app:tint="@color/vixy_text_primary" />
+                <com.google.android.material.chip.ChipGroup
+                    android:id="@+id/chipGroupAmbientEqPresets"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    app:chipSpacingHorizontal="8dp"
+                    app:selectionRequired="true"
+                    app:singleLine="true"
+                    app:singleSelection="true">
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipAmbEqNeutro"
+                        style="@style/Widget.Vixy.SoftFilterChip"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:checked="true"
+                        android:text="@string/dsp_preset_neutro" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipAmbEqEquilibrado"
+                        style="@style/Widget.Vixy.SoftFilterChip"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/dsp_preset_equilibrado" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipAmbEqActitud"
+                        style="@style/Widget.Vixy.SoftFilterChip"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/dsp_preset_actitud" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipAmbEqClaridad"
+                        style="@style/Widget.Vixy.SoftFilterChip"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/dsp_preset_claridad" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipAmbEqPop"
+                        style="@style/Widget.Vixy.SoftFilterChip"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/dsp_preset_pop" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipAmbEqRock"
+                        style="@style/Widget.Vixy.SoftFilterChip"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/dsp_preset_rock" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipAmbEqElectronica"
+                        style="@style/Widget.Vixy.SoftFilterChip"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/dsp_preset_electronica" />
+
+                    <com.google.android.material.chip.Chip
+                        android:id="@+id/chipAmbEqCustom"
+                        style="@style/Widget.Vixy.SoftFilterChip"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/dsp_preset_custom" />
+                </com.google.android.material.chip.ChipGroup>
+            </HorizontalScrollView>
+
+            <!-- Multi-Touch Vertical Faders -->
+            <com.example.ui.views.AmbientVerticalEqualizerView
+                android:id="@+id/ambientVerticalEqualizer"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_marginTop="6dp"
+                android:layout_weight="1" />
         </LinearLayout>
-    </androidx.constraintlayout.widget.ConstraintLayout>
+    </FrameLayout>
+
 </androidx.constraintlayout.widget.ConstraintLayout>

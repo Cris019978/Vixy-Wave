@@ -527,6 +527,12 @@
     <string name="ambient_mode_prompt">Modo ambiental</string>
     <string name="ambient_mode_exit_cd">Salir del modo ambiental</string>
     <string name="ambient_mode_enter_cd">Cambiar a modo ambiental horizontal</string>
+    <string name="ambient_eq_title">Ecualizador ambiental</string>
+    <string name="ambient_eq_hint">Doble toque arriba o desliza para alternar</string>
+    <string name="ambient_eq_close_cd">Cerrar ecualizador ambiental</string>
+    <string name="ambient_eq_bass_label">Graves</string>
+    <string name="ambient_seek_cd">Barra de progreso de la canción</string>
+    <string name="ambient_lyrics_expand_hint">Toca la letra para ampliar</string>
 
     <!-- DSP Normalizer -> Enhancer Presets -->
     <string name="dsp_chain_subtitle">Normalizador → Realce tonal sin saturación</string>

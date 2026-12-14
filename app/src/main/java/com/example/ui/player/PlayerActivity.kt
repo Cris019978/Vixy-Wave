@@ -252,6 +252,9 @@ class PlayerActivity : AppCompatActivity() {
         override fun handleOnBackPressed() {
             val state = viewModel.uiState.value
             when {
+                isAmbientModeActive &&
+                    ::ambientModeController.isInitialized &&
+                    ambientModeController.handleBackPress() -> Unit
                 isAmbientModeActive -> exitAmbientMode()
                 state.isPlayerExpanded &&
                     state.theme.playerStyle == PlayerVisualStyle.STYLE_TWO_MODULAR &&
@@ -1330,9 +1333,20 @@ class PlayerActivity : AppCompatActivity() {
             onSeekTo = { posMs -> viewModel.seekTo(posMs) },
             onToggleFavorite = { viewModel.toggleFavoriteCurrentTrack() },
             onRequestLyrics = { viewModel.loadLyricsForCurrentTrack() },
-            onExitAmbientMode = { exitAmbientMode() }
+            onExitAmbientMode = { exitAmbientMode() },
+            onSelectDspPreset = { preset -> viewModel.setDspPreset(preset) },
+            onSetEqBandGains = { gains -> viewModel.setEqualizerBandGains(gains) },
+            onSetBassStrength = { strength, autoEnable ->
+                viewModel.setBassBoostStrength(strength, autoEnable = autoEnable)
+            },
+            onSetNormalizerEnabled = { enabled -> viewModel.setSmartNormalizationEnabled(enabled) },
+            onResetEqualizer = { viewModel.resetEqualizer() }
         )
         ambientModeController.applyArtworkPalette(currentCoverArtworkPalette)
+        ambientModeController.renderAudioEffects(
+            sound = viewModel.soundPreferences.value,
+            fx = viewModel.uiState.value.playback.audioEffectsState
+        )
 
         binding.btnAmbientRotatePrompt.setOnClickListener {
             enterAmbientMode()
@@ -1979,6 +1993,9 @@ class PlayerActivity : AppCompatActivity() {
                         homeUi.tvSoundQualitySub.text = qualitySubtitleFor(sound.streamingQuality)
                         isSyncingSettingsUi = false
                         activeAudioEffectsSheetUpdater?.invoke()
+                        if (::ambientModeController.isInitialized) {
+                            ambientModeController.renderAudioEffects(sound, fx)
+                        }
                     }
                 }
                 launch {
@@ -1986,12 +2003,16 @@ class PlayerActivity : AppCompatActivity() {
                         .map { it.playback.audioEffectsState }
                         .distinctUntilChanged()
                         .collect { fx ->
+                            val currentSound = viewModel.soundPreferences.value
                             renderAudioEffectsSettingsUi(
-                                sound = viewModel.soundPreferences.value,
+                                sound = currentSound,
                                 fx = fx,
                                 reduceAnim = viewModel.uiState.value.theme.reduceAnimations
                             )
                             activeAudioEffectsSheetUpdater?.invoke()
+                            if (::ambientModeController.isInitialized) {
+                                ambientModeController.renderAudioEffects(currentSound, fx)
+                            }
                         }
                 }
                 launch {
@@ -4321,6 +4342,10 @@ class PlayerActivity : AppCompatActivity() {
         if (::ambientModeController.isInitialized) {
             ambientModeController.applyArtworkPalette(currentCoverArtworkPalette)
             ambientModeController.render(state, palette, isAmbientVisible = true)
+            ambientModeController.renderAudioEffects(
+                sound = viewModel.soundPreferences.value,
+                fx = state.playback.audioEffectsState
+            )
             ambientModeController.renderLyrics(viewModel.lyricsState.value, isAmbientVisible = true)
         }
 
@@ -4352,6 +4377,9 @@ class PlayerActivity : AppCompatActivity() {
                 if (!isAmbientModeActive) {
                     root.visibility = View.GONE
                     root.alpha = 1f
+                    if (::ambientModeController.isInitialized) {
+                        ambientModeController.onExitCleanup()
+                    }
                 }
             }
             .start()

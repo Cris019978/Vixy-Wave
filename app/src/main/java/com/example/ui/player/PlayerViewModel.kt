@@ -1957,6 +1957,11 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         playbackController.setDspConfig(confirmed.toAudioDspConfig())
     }
 
+    fun setEqualizerBandGains(gainsDb: List<Float>) {
+        val confirmed = audioPrefs.setCustomBandGains(gainsDb)
+        playbackController.setDspConfig(confirmed.toAudioDspConfig())
+    }
+
     fun resetEqualizer() {
         val confirmed = audioPrefs.resetEqualizerToNeutro()
         playbackController.setDspConfig(confirmed.toAudioDspConfig())
