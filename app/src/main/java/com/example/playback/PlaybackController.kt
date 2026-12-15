@@ -279,6 +279,18 @@ class PlaybackController(
         if (index !in 0 until mediaController.mediaItemCount) return
         if (updatedTrack != null) {
             mediaController.replaceMediaItem(index, PlaybackQueueManager.toMediaItem(updatedTrack))
+        } else if (pendingCrossfadeConfig?.first == true &&
+            mediaController.isPlaying &&
+            index != mediaController.currentMediaItemIndex
+        ) {
+            val args = Bundle().apply {
+                putInt(VixyPlaybackService.ARG_TARGET_INDEX, index)
+            }
+            mediaController.sendCustomCommand(
+                SessionCommand(VixyPlaybackService.CMD_CROSSFADE_JUMP_TO_INDEX, Bundle.EMPTY),
+                args
+            )
+            return
         }
         mediaController.seekTo(index, 0L)
         mediaController.prepare()
@@ -418,7 +430,13 @@ class PlaybackController(
 
     fun skipNext() {
         val mediaController = controller ?: return
-        if (mediaController.hasNextMediaItem()) {
+        if (!mediaController.hasNextMediaItem()) return
+        if (pendingCrossfadeConfig?.first == true && mediaController.isPlaying) {
+            mediaController.sendCustomCommand(
+                SessionCommand(VixyPlaybackService.CMD_CROSSFADE_SKIP_NEXT, Bundle.EMPTY),
+                Bundle.EMPTY
+            )
+        } else {
             mediaController.seekToNextMediaItem()
         }
     }

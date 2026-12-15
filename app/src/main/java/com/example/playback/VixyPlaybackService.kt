@@ -131,6 +131,7 @@ class VixyPlaybackService : MediaSessionService() {
 
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                crossfade.syncAudioSessionId(audioSessionId)
                 audioEffectsManager.onAudioSessionIdChanged(audioSessionId)
                 publishAudioEffectsState()
             }
@@ -328,6 +329,8 @@ class VixyPlaybackService : MediaSessionService() {
                 .add(SessionCommand(CMD_SET_AUDIO_EFFECTS, Bundle.EMPTY))
                 .add(SessionCommand(CMD_SET_CROSSFADE_CONFIG, Bundle.EMPTY))
                 .add(SessionCommand(CMD_SET_PRELOAD_CONFIG, Bundle.EMPTY))
+                .add(SessionCommand(CMD_CROSSFADE_SKIP_NEXT, Bundle.EMPTY))
+                .add(SessionCommand(CMD_CROSSFADE_JUMP_TO_INDEX, Bundle.EMPTY))
                 .add(SessionCommand(CMD_RESHUFFLE_KEEP_CURRENT, Bundle.EMPTY))
                 .add(SessionCommand(CMD_MOVE_SHUFFLE_ITEM, Bundle.EMPTY))
                 .build()
@@ -426,6 +429,35 @@ class VixyPlaybackService : MediaSessionService() {
                     onlinePreloadManager?.setEnabled(enabled)
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
+                CMD_CROSSFADE_SKIP_NEXT -> {
+                    val player = session.player
+                    val handled = if (player is ExoPlayer && crossfadeEngine != null) {
+                        crossfadeEngine?.triggerManualCrossfadeNext() == true
+                    } else {
+                        false
+                    }
+                    if (!handled && player.hasNextMediaItem()) {
+                        player.seekToNextMediaItem()
+                    }
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                CMD_CROSSFADE_JUMP_TO_INDEX -> {
+                    val targetIdx = args.getInt(ARG_TARGET_INDEX, C.INDEX_UNSET)
+                    val player = session.player
+                    if (targetIdx in 0 until player.mediaItemCount) {
+                        val handled = if (player is ExoPlayer && crossfadeEngine != null) {
+                            crossfadeEngine?.triggerManualCrossfadeTo(targetIdx) == true
+                        } else {
+                            false
+                        }
+                        if (!handled) {
+                            player.seekTo(targetIdx, 0L)
+                            player.prepare()
+                            player.play()
+                        }
+                    }
+                    return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
             }
             return super.onCustomCommand(session, controller, customCommand, args)
         }
@@ -446,6 +478,9 @@ class VixyPlaybackService : MediaSessionService() {
         const val ARG_CROSSFADE_SECONDS = "crossfade_seconds"
         const val CMD_SET_PRELOAD_CONFIG = "com.example.vixy.CMD_SET_PRELOAD_CONFIG"
         const val ARG_PRELOAD_ENABLED = "preload_online_enabled"
+        const val CMD_CROSSFADE_SKIP_NEXT = "com.example.vixy.CMD_CROSSFADE_SKIP_NEXT"
+        const val CMD_CROSSFADE_JUMP_TO_INDEX = "com.example.vixy.CMD_CROSSFADE_JUMP_TO_INDEX"
+        const val ARG_TARGET_INDEX = "target_index"
         const val CMD_RESHUFFLE_KEEP_CURRENT = "com.example.vixy.CMD_RESHUFFLE_KEEP_CURRENT"
         const val CMD_MOVE_SHUFFLE_ITEM = "com.example.vixy.CMD_MOVE_SHUFFLE_ITEM"
         const val ARG_FROM_ORDER_POS = "from_order_pos"

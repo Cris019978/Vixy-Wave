@@ -491,6 +491,14 @@ class VixyAudioEffectsManager(
     private var enhancerFailedOnCurrentSession: Boolean = false
     private var bassBoostFailedOnCurrentSession: Boolean = false
 
+    private var appliedDspSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+    private var appliedDspChain: VixyResolvedDspChain? = null
+    private var appliedDspNeedsNorm: Boolean = false
+    private var appliedDspNeedsEnhancer: Boolean = false
+    private var appliedBassSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+    private var appliedBassShouldAttach: Boolean = false
+    private var appliedBassStrength: Short = -1
+
     val isNormalizationRequested: Boolean
         get() = dspConfig.normalizerEnabled
 
@@ -730,6 +738,15 @@ class VixyAudioEffectsManager(
             return
         }
 
+        val stageAlreadyApplied = (dynamicsActiveOk || fallbackLoudnessActiveOk || fallbackEqualizerActiveOk) &&
+            appliedDspSessionId == sessionId &&
+            appliedDspChain == chain &&
+            appliedDspNeedsNorm == needsNormalizer &&
+            appliedDspNeedsEnhancer == needsEnhancer
+        if (stageAlreadyApplied) {
+            return
+        }
+
         // Stage 1 (Normalizer) -> Stage 2 (Enhancer) via DynamicsProcessing on API 28+
         if (!dynamicsFailedOnCurrentSession &&
             dynamicsHandle == null &&
@@ -754,6 +771,10 @@ class VixyAudioEffectsManager(
                 dynamicsActiveOk = true
                 normalizerFailedOnCurrentSession = false
                 enhancerFailedOnCurrentSession = false
+                appliedDspSessionId = sessionId
+                appliedDspChain = chain
+                appliedDspNeedsNorm = needsNormalizer
+                appliedDspNeedsEnhancer = needsEnhancer
                 releaseFallbackLoudnessEffect()
                 releaseFallbackEqualizerEffect()
                 return
@@ -762,6 +783,8 @@ class VixyAudioEffectsManager(
             dynamicsHandle = null
             dynamicsActiveOk = false
             dynamicsFailedOnCurrentSession = true
+            appliedDspSessionId = C.AUDIO_SESSION_ID_UNSET
+            appliedDspChain = null
         }
 
         // Fallback Stage 1: Independent LoudnessEnhancer when DynamicsProcessing is unavailable
@@ -825,6 +848,16 @@ class VixyAudioEffectsManager(
             releaseFallbackEqualizerEffect()
             enhancerFailedOnCurrentSession = false
         }
+
+        if (fallbackLoudnessActiveOk || fallbackEqualizerActiveOk) {
+            appliedDspSessionId = sessionId
+            appliedDspChain = chain
+            appliedDspNeedsNorm = needsNormalizer
+            appliedDspNeedsEnhancer = needsEnhancer
+        } else {
+            appliedDspSessionId = C.AUDIO_SESSION_ID_UNSET
+            appliedDspChain = null
+        }
     }
 
     private fun applyBassBoostForSession(sessionId: Int, chain: VixyResolvedDspChain) {
@@ -838,16 +871,24 @@ class VixyAudioEffectsManager(
             return
         }
 
+        val targetStrength = chain.enhancer.bassBoostStrength
+            .toInt()
+            .coerceIn(0, AudioDspConfig.MAX_BASS_BOOST_STRENGTH)
+            .toShort()
+
+        if (bassBoostActiveOk &&
+            appliedBassSessionId == sessionId &&
+            appliedBassShouldAttach &&
+            appliedBassStrength == targetStrength
+        ) {
+            return
+        }
+
         if (bassBoostHandle == null && backend.isBassBoostSupported()) {
             bassBoostHandle = runCatching {
                 backend.createBassBoost(sessionId)
             }.getOrNull()
         }
-
-        val targetStrength = chain.enhancer.bassBoostStrength
-            .toInt()
-            .coerceIn(0, AudioDspConfig.MAX_BASS_BOOST_STRENGTH)
-            .toShort()
 
         val bass = bassBoostHandle
         if (bass != null) {
@@ -860,15 +901,24 @@ class VixyAudioEffectsManager(
             if (applied) {
                 bassBoostActiveOk = true
                 bassBoostFailedOnCurrentSession = false
+                appliedBassSessionId = sessionId
+                appliedBassShouldAttach = true
+                appliedBassStrength = targetStrength
             } else {
                 runCatching { bass.release() }
                 bassBoostHandle = null
                 bassBoostActiveOk = false
                 bassBoostFailedOnCurrentSession = true
+                appliedBassSessionId = C.AUDIO_SESSION_ID_UNSET
+                appliedBassShouldAttach = false
+                appliedBassStrength = -1
             }
         } else {
             bassBoostActiveOk = false
             bassBoostFailedOnCurrentSession = true
+            appliedBassSessionId = C.AUDIO_SESSION_ID_UNSET
+            appliedBassShouldAttach = false
+            appliedBassStrength = -1
         }
     }
 
@@ -879,6 +929,8 @@ class VixyAudioEffectsManager(
         }
         dynamicsHandle = null
         dynamicsActiveOk = false
+        appliedDspSessionId = C.AUDIO_SESSION_ID_UNSET
+        appliedDspChain = null
     }
 
     private fun releaseFallbackLoudnessEffect() {
@@ -904,6 +956,10 @@ class VixyAudioEffectsManager(
         releaseDynamicsEffect()
         releaseFallbackLoudnessEffect()
         releaseFallbackEqualizerEffect()
+        appliedDspSessionId = C.AUDIO_SESSION_ID_UNSET
+        appliedDspChain = null
+        appliedDspNeedsNorm = false
+        appliedDspNeedsEnhancer = false
     }
 
     private fun releaseBassBoostEffect() {
@@ -913,6 +969,9 @@ class VixyAudioEffectsManager(
         }
         bassBoostHandle = null
         bassBoostActiveOk = false
+        appliedBassSessionId = C.AUDIO_SESSION_ID_UNSET
+        appliedBassShouldAttach = false
+        appliedBassStrength = -1
     }
 
     private fun releaseAllEffects() {

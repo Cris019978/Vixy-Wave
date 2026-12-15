@@ -25,6 +25,9 @@ import com.vixy.core.model.AudioStreamCandidate
 import com.vixy.core.model.ResolvedAudio
 import com.vixy.core.model.VixyTrack
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import kotlin.math.abs
 
@@ -169,42 +172,42 @@ class VixyModularBridge(
     private suspend fun fetchNewPipeCandidates(
         track: VixyTrack,
         qualityTier: AudioQualityTier
-    ): List<AudioStreamCandidate> {
+    ): List<AudioStreamCandidate> = coroutineScope {
         val searchQuery = "${track.title} ${track.artist}".trim()
         val searchResult = newPipeClient.searchMusic(
             query = searchQuery,
             filter = RemoteSearchFilter.SONGS
         )
         val candidateTracks = searchResult.songs.take(3)
-        val mapped = mutableListOf<AudioStreamCandidate>()
-        for (item in candidateTracks) {
-            val videoId = YoutubeOpenSourceProvider.extractVideoId(item.uri)
-            if (videoId.isBlank()) continue
-            val resolution = runCatching {
-                newPipeClient.resolveAudioStreamWithCandidates(
-                    videoId = videoId,
-                    trackId = item.id,
-                    qualityTier = qualityTier
-                )
-            }.getOrNull() ?: continue
+        candidateTracks.map { item ->
+            async(Dispatchers.IO) {
+                val videoId = YoutubeOpenSourceProvider.extractVideoId(item.uri)
+                if (videoId.isBlank()) return@async emptyList<AudioStreamCandidate>()
+                val resolution = runCatching {
+                    newPipeClient.resolveAudioStreamWithCandidates(
+                        videoId = videoId,
+                        trackId = item.id,
+                        qualityTier = qualityTier
+                    )
+                }.getOrNull() ?: return@async emptyList<AudioStreamCandidate>()
 
-            resolution.allCandidates.forEach { stream ->
-                val detected = com.vixy.audio.codec.CodecDetector.detect(
-                    explicitCodec = stream.codec,
-                    urlOrExtension = stream.streamUrl
-                )
-                mapped += AudioStreamCandidate(
-                    title = item.title,
-                    uploader = item.artist,
-                    durationMs = item.durationMs,
-                    streamUrl = stream.streamUrl,
-                    bitrateKbps = stream.bitrateKbps,
-                    codec = detected.canonicalName,
-                    isLossless = detected.isLossless
-                )
+                resolution.allCandidates.map { stream ->
+                    val detected = com.vixy.audio.codec.CodecDetector.detect(
+                        explicitCodec = stream.codec,
+                        urlOrExtension = stream.streamUrl
+                    )
+                    AudioStreamCandidate(
+                        title = item.title,
+                        uploader = item.artist,
+                        durationMs = item.durationMs,
+                        streamUrl = stream.streamUrl,
+                        bitrateKbps = stream.bitrateKbps,
+                        codec = detected.canonicalName,
+                        isLossless = detected.isLossless
+                    )
+                }
             }
-        }
-        return mapped
+        }.awaitAll().flatten()
     }
 
     class VixyAudioUnavailableExceptionCompat(message: String) : java.io.IOException(message)

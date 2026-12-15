@@ -320,6 +320,6 @@ class VixyOnlinePreloadManager(
     }
 
     companion object {
-        private const val PRELOAD_SETTLE_DELAY_MS = 450L
+        private const val PRELOAD_SETTLE_DELAY_MS = 180L
     }
 }

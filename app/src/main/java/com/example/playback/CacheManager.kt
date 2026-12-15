@@ -11,12 +11,15 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
+import androidx.media3.datasource.cache.CacheDataSink
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.ContentMetadata
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import android.os.Looper
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import java.io.File
 import java.io.IOException
@@ -39,6 +42,9 @@ object CacheManager {
     private const val MAX_CACHE_BYTES = 512L * 1024L * 1024L // 512 MB LRU cap for explicit downloads
     private const val MAX_TEMP_PRELOAD_BYTES = 64L * 1024L * 1024L // 64 MB rolling temp cap
     private const val PRELOAD_FRAGMENT_BYTES = 256L * 1024L // 256 KB fragments yield locks rapidly
+    private const val IO_COPY_BUFFER_BYTES = 256 * 1024 // 256 KB stream transfer buffer
+    private const val PRELOAD_COPY_BUFFER_BYTES = 128 * 1024 // 128 KB preload transfer buffer
+    private const val DOWNLOAD_SINK_BUFFER_BYTES = 64 * 1024
     private const val DEFAULT_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0"
 
@@ -85,10 +91,16 @@ object CacheManager {
     private var uriInvalidator: ((originalUri: Uri, failedUri: Uri?) -> Unit)? = null
 
     val sharedHttpClient: OkHttpClient by lazy {
+        val dispatcher = Dispatcher().apply {
+            maxRequests = 64
+            maxRequestsPerHost = 16
+        }
         OkHttpClient.Builder()
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(14, TimeUnit.SECONDS)
-            .writeTimeout(12, TimeUnit.SECONDS)
+            .dispatcher(dispatcher)
+            .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .retryOnConnectionFailure(true)
@@ -212,11 +224,23 @@ object CacheManager {
             return
         }
 
+        // Yield any active background preload lock on this track so preloaded spans can be read immediately
+        cancelPreloadForPlayback(cacheKey)
+
         val upstreamFactory = buildUpstreamFactory(appContext)
+        val tempPreloadReadFactory = CacheDataSource.Factory()
+            .setCache(getTempPreloadCache(appContext))
+            .setCacheWriteDataSinkFactory(null)
+            .setUpstreamDataSourceFactory(upstreamFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        val writeDataSinkFactory = CacheDataSink.Factory()
+            .setCache(cache)
+            .setBufferSize(DOWNLOAD_SINK_BUFFER_BYTES)
         val writeDataSource = CacheDataSource.Factory()
             .setCache(cache)
-            .setUpstreamDataSourceFactory(upstreamFactory)
-            .setFlags(0)
+            .setCacheWriteDataSinkFactory(writeDataSinkFactory)
+            .setUpstreamDataSourceFactory(tempPreloadReadFactory)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
             .createDataSource()
 
         val dataSpec = DataSpec.Builder()
@@ -230,7 +254,7 @@ object CacheManager {
             val writer = CacheWriter(
                 writeDataSource,
                 dataSpec,
-                null
+                ByteArray(IO_COPY_BUFFER_BYTES)
             ) { requestLength, bytesCached, _ ->
                 val progress = if (requestLength > 0L) {
                     (bytesCached.toFloat() / requestLength.toFloat()).coerceIn(0.02f, 0.99f)
@@ -284,9 +308,10 @@ object CacheManager {
         if (isCancelled()) return PreloadResult.CANCELLED_SUPERSEDED
 
         val upstreamFactory = buildUpstreamFactory(appContext)
-        val writeDataSinkFactory = androidx.media3.datasource.cache.CacheDataSink.Factory()
+        val writeDataSinkFactory = CacheDataSink.Factory()
             .setCache(tempCache)
             .setFragmentSize(PRELOAD_FRAGMENT_BYTES)
+            .setBufferSize(DOWNLOAD_SINK_BUFFER_BYTES)
         val writeDataSource = CacheDataSource.Factory()
             .setCache(tempCache)
             .setCacheWriteDataSinkFactory(writeDataSinkFactory)
@@ -303,7 +328,7 @@ object CacheManager {
         val writer = CacheWriter(
             writeDataSource,
             dataSpec,
-            null
+            ByteArray(PRELOAD_COPY_BUFFER_BYTES)
         ) { _, _, _ ->
             if (isCancelled() && !handle.cancelledSuperseded) {
                 handle.cancelledSuperseded = true
@@ -387,6 +412,17 @@ object CacheManager {
         }
         val tempCache = runCatching { getTempPreloadCache(context) }.getOrNull() ?: return false
         return completedTempPreloadKeys.contains(cacheKey) && isKeyStrictlyFull(tempCache, cacheKey)
+    }
+
+    /**
+     * Fast, main-thread-safe check returning true if [cacheKey] is local, already stored offline,
+     * preloaded in [tempPreloadCache], or currently preloading on disk.
+     */
+    fun hasTempPreloadedOrCachedTrack(context: Context, cacheKey: String, uri: String): Boolean {
+        if (isTrackCached(context, cacheKey, uri)) return true
+        if (cacheKey.isBlank()) return false
+        if (completedTempPreloadKeys.contains(cacheKey)) return true
+        return activePreloadHandle?.cacheKey == cacheKey
     }
 
     /**

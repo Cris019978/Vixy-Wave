@@ -24,6 +24,9 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.util.Locale
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorCompletionService
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
@@ -39,8 +42,8 @@ class NewPipeStreamResolver(
 ) : AudioStreamResolver {
 
     private val probeClient: OkHttpClient = httpClient.newBuilder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(6, TimeUnit.SECONDS)
+        .connectTimeout(2500, TimeUnit.MILLISECONDS)
+        .readTimeout(3500, TimeUnit.MILLISECONDS)
         .followRedirects(true)
         .build()
 
@@ -65,8 +68,78 @@ class NewPipeStreamResolver(
     ): StreamResolutionResult {
         NewPipeOkHttpDownloader.ensureInitialized(httpClient)
         val watchUrl = "https://www.youtube.com/watch?v=$videoId"
+        val fallback = fallbackResolver
 
-        var newPipeFailure: Throwable? = null
+        if (fallback == null) {
+            return resolveViaNewPipe(
+                watchUrl = watchUrl,
+                trackId = trackId,
+                excludedUrls = excludedUrls,
+                qualityTier = qualityTier
+            )
+        }
+
+        val completion = ExecutorCompletionService<StreamResolutionResult>(raceExecutor)
+        val fallbackFuture = completion.submit(Callable {
+            fallback.resolveStreamWithCandidates(
+                videoId = videoId,
+                trackId = trackId,
+                excludedUrls = excludedUrls,
+                qualityTier = qualityTier
+            )
+        })
+        val newPipeFuture = completion.submit(Callable {
+            resolveViaNewPipe(
+                watchUrl = watchUrl,
+                trackId = trackId,
+                excludedUrls = excludedUrls,
+                qualityTier = qualityTier
+            )
+        })
+        val futures = listOf(fallbackFuture, newPipeFuture)
+        var firstError: Throwable? = null
+        var restrictedError: RemoteSourceError.RestrictedContent? = null
+
+        try {
+            repeat(futures.size) {
+                val done = completion.take()
+                try {
+                    return done.get()
+                } catch (e: Throwable) {
+                    val cause = e.cause ?: e
+                    if (cause is RemoteSourceError.RestrictedContent && restrictedError == null) {
+                        restrictedError = cause
+                    } else if (firstError == null) {
+                        firstError = cause
+                    }
+                }
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        } finally {
+            futures.forEach { it.cancel(true) }
+        }
+
+        restrictedError?.let { throw it }
+        val failure = firstError
+        if (failure != null) {
+            if (failure is RemoteSourceError) throw failure
+            if (isNetworkOrTimeout(failure)) {
+                throw RemoteSourceError.NetworkUnavailable(failure)
+            }
+            if (failure is ExtractionException) {
+                throw RemoteSourceError.ExtractionChanged(failure)
+            }
+        }
+        throw RemoteSourceError.NoPlayableStream()
+    }
+
+    private fun resolveViaNewPipe(
+        watchUrl: String,
+        trackId: String,
+        excludedUrls: Set<String>,
+        qualityTier: AudioQualityTier
+    ): StreamResolutionResult {
         try {
             val streamInfo = StreamInfo.getInfo(ServiceList.YouTube, watchUrl)
             val allCandidates = rankExtractedCandidates(streamInfo, trackId)
@@ -78,8 +151,6 @@ class NewPipeStreamResolver(
                     allCandidates = allCandidates
                 )
             }
-            // If probing timed out transiently on every mirror edge, still return top direct URL
-            // matching the requested tier if not explicitly excluded.
             ordered.firstOrNull { it.streamUrl !in excludedUrls }?.let { chosen ->
                 return StreamResolutionResult(
                     selectedStream = chosen,
@@ -89,29 +160,13 @@ class NewPipeStreamResolver(
         } catch (notAvailable: ContentNotAvailableException) {
             throw RemoteSourceError.RestrictedContent(notAvailable)
         } catch (t: Throwable) {
-            newPipeFailure = t
-        }
-
-        val fallback = fallbackResolver
-        if (fallback != null) {
-            runCatching {
-                return fallback.resolveStreamWithCandidates(
-                    videoId = videoId,
-                    trackId = trackId,
-                    excludedUrls = excludedUrls,
-                    qualityTier = qualityTier
-                )
+            if (isNetworkOrTimeout(t)) {
+                throw RemoteSourceError.NetworkUnavailable(t)
             }
-        }
-
-        val failure = newPipeFailure
-        if (failure != null) {
-            if (isNetworkOrTimeout(failure)) {
-                throw RemoteSourceError.NetworkUnavailable(failure)
+            if (t is ExtractionException) {
+                throw RemoteSourceError.ExtractionChanged(t)
             }
-            if (failure is ExtractionException) {
-                throw RemoteSourceError.ExtractionChanged(failure)
-            }
+            throw t
         }
         throw RemoteSourceError.NoPlayableStream()
     }
@@ -281,8 +336,11 @@ class NewPipeStreamResolver(
         candidates: List<ResolvedAudioStream>,
         excludedUrls: Set<String>
     ): ResolvedAudioStream? {
+        var probedCount = 0
         for (candidate in candidates) {
             if (candidate.streamUrl in excludedUrls) continue
+            if (probedCount >= 3) break
+            probedCount++
             if (isUrlReachable(candidate.streamUrl)) {
                 return candidate
             }
@@ -323,5 +381,11 @@ class NewPipeStreamResolver(
             depth++
         }
         return false
+    }
+
+    companion object {
+        private val raceExecutor = Executors.newCachedThreadPool { runnable ->
+            Thread(runnable, "vixy-stream-race").apply { isDaemon = true }
+        }
     }
 }

@@ -3984,4 +3984,124 @@ class ExampleUnitTest {
         )
         assertEquals(com.example.playback.OnlinePreloadPolicy.PreloadDecision.DisabledAndClear, disabledDecision)
     }
+
+    @Test
+    fun `crossfade transition action preserves handoff seek and manual skip clamps safely`() {
+        // 1. Handoff seekTo(preparedTargetIndex, pos) triggers MEDIA_ITEM_TRANSITION_REASON_SEEK -> MUST preserve handoff
+        assertEquals(
+            com.example.playback.VixyCrossfadeEngine.TransitionAction.KEEP_HANDOFF,
+            com.example.playback.VixyCrossfadeEngine.resolveTransitionAction(
+                isCrossfading = false,
+                isHandoff = true,
+                reason = androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_SEEK,
+                transitionedMediaId = "track_next",
+                preparedTargetMediaId = "track_next"
+            )
+        )
+
+        // 2. Natural EOF transition while still fading enters handoff on same target
+        assertEquals(
+            com.example.playback.VixyCrossfadeEngine.TransitionAction.ENTER_HANDOFF,
+            com.example.playback.VixyCrossfadeEngine.resolveTransitionAction(
+                isCrossfading = true,
+                isHandoff = false,
+                reason = androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_AUTO,
+                transitionedMediaId = "track_next",
+                preparedTargetMediaId = "track_next"
+            )
+        )
+
+        // 3. Unexpected target or manual seek to a different track cancels cleanly
+        assertEquals(
+            com.example.playback.VixyCrossfadeEngine.TransitionAction.CANCEL,
+            com.example.playback.VixyCrossfadeEngine.resolveTransitionAction(
+                isCrossfading = false,
+                isHandoff = true,
+                reason = androidx.media3.common.Player.MEDIA_ITEM_TRANSITION_REASON_SEEK,
+                transitionedMediaId = "track_other",
+                preparedTargetMediaId = "track_next"
+            )
+        )
+
+        // 4. Manual skip clamps safely to remaining track time and skips fade when near EOF
+        assertEquals(
+            8_000L,
+            com.example.playback.VixyCrossfadeEngine.computeManualCrossfadeWindowMs(
+                durationMs = 180_000L,
+                remainingMs = 120_000L,
+                crossfadeSeconds = 8
+            )
+        )
+        assertEquals(
+            1_720L,
+            com.example.playback.VixyCrossfadeEngine.computeManualCrossfadeWindowMs(
+                durationMs = 180_000L,
+                remainingMs = 2_000L,
+                crossfadeSeconds = 8
+            )
+        )
+        assertEquals(
+            0L,
+            com.example.playback.VixyCrossfadeEngine.computeManualCrossfadeWindowMs(
+                durationMs = 180_000L,
+                remainingMs = 500L,
+                crossfadeSeconds = 8
+            )
+        )
+    }
+
+    @Test
+    fun `audio effects manager skips redundant hardware updates across track transitions on same session`() {
+        var dpUpdates = 0
+        var bassStrengthCalls = 0
+
+        val manager = com.example.playback.VixyAudioEffectsManager(
+            backend = object : com.example.playback.VixyAudioEffectBackend {
+                override fun isDynamicsProcessingSupported() = true
+                override fun isLoudnessEnhancerSupported() = true
+                override fun isEqualizerSupported() = true
+                override fun isBassBoostSupported() = true
+                override fun createDynamicsNormalization(audioSessionId: Int) =
+                    object : com.example.playback.DynamicsNormalizationHandle {
+                        override fun updateChain(chain: com.vixy.audio.dsp.VixyResolvedDspChain) {
+                            dpUpdates++
+                        }
+                        override fun setEnabled(enabled: Boolean) {}
+                        override fun release() {}
+                    }
+                override fun createFallbackLoudness(audioSessionId: Int) = null
+                override fun createFallbackEqualizer(audioSessionId: Int) = null
+                override fun createBassBoost(audioSessionId: Int) =
+                    object : com.example.playback.BassBoostHandle {
+                        override val strengthSupported = true
+                        override fun setStrength(strength: Short) {
+                            bassStrengthCalls++
+                        }
+                        override fun setEnabled(enabled: Boolean) {}
+                        override fun release() {}
+                    }
+            }
+        )
+
+        manager.onPlaybackStateChanged(androidx.media3.common.Player.STATE_READY, 444)
+        manager.setDspConfig(
+            com.vixy.audio.dsp.AudioDspConfig(
+                preset = com.vixy.audio.dsp.VixyDspPreset.CUSTOM,
+                normalizerEnabled = true,
+                enhancerEnabled = true,
+                bassBoostEnabled = true,
+                bassBoostStrength = 450,
+                customBandGainsDb = floatArrayOf(2f, 1f, 0f, 1.5f, 3f)
+            )
+        )
+        assertEquals(1, dpUpdates)
+        assertEquals(1, bassStrengthCalls)
+
+        // Repeated track transitions on the same audioSessionId should NOT re-write identical DSP params
+        manager.onTrackChanged(444, androidx.media3.common.Player.STATE_READY)
+        manager.onPlaybackStateChanged(androidx.media3.common.Player.STATE_READY, 444)
+        manager.onTrackChanged(444, androidx.media3.common.Player.STATE_READY)
+        assertEquals(1, dpUpdates)
+        assertEquals(1, bassStrengthCalls)
+    }
 }

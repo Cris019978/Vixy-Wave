@@ -40,6 +40,9 @@ import com.example.theme.VeyraThemeState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,7 +57,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.util.concurrent.atomic.AtomicInteger
 
 enum class QueueFilter {
     ALL,
@@ -1693,9 +1700,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         viewModelScope.launch {
-            _downloadingTrackIds.value = _downloadingTrackIds.value + track.id
-            _downloadingTracks.value = _downloadingTracks.value + (track.id to track)
-            _downloadProgress.value = _downloadProgress.value + (track.id to 0.02f)
+            _downloadingTrackIds.update { it + track.id }
+            _downloadingTracks.update { it + (track.id to track) }
+            _downloadProgress.update { it + (track.id to 0.02f) }
             _events.tryEmit("Descargando en caché: ${track.title}")
             val lastEmitTimeMs = longArrayOf(0L)
             val lastProgress = floatArrayOf(0f)
@@ -1704,13 +1711,13 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
                     emitThrottledDownloadProgress(track.id, progress, lastEmitTimeMs, lastProgress)
                 }
             } finally {
-                _downloadingTrackIds.value = _downloadingTrackIds.value - track.id
-                _downloadingTracks.value = _downloadingTracks.value - track.id
-                _downloadProgress.value = _downloadProgress.value - track.id
+                _downloadingTrackIds.update { it - track.id }
+                _downloadingTracks.update { it - track.id }
+                _downloadProgress.update { it - track.id }
             }
             result.onSuccess { cached ->
-                _collectionDetail.value = _collectionDetail.value?.let { detail ->
-                    detail.copy(tracks = detail.tracks.map { if (it.id == cached.id) cached else it })
+                _collectionDetail.update { detail ->
+                    detail?.copy(tracks = detail.tracks.map { if (it.id == cached.id) cached else it })
                 }
                 pushNotification(
                     id = "download_${cached.id}",
@@ -1740,7 +1747,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         }
         lastEmitTimeMs[0] = now
         lastProgress[0] = clamped
-        _downloadProgress.value = _downloadProgress.value + (trackId to clamped)
+        _downloadProgress.update { it + (trackId to clamped) }
     }
 
     fun toggleDownloadOrRemoveTrack(track: Track) {
@@ -1781,34 +1788,43 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
         downloadJob?.cancel()
         downloadJob = viewModelScope.launch {
             val total = pending.size
-            var completed = 0
+            val completed = AtomicInteger(0)
             _collectionDownloadProgress.value = 0 to total
             _events.tryEmit("Descargando $total pistas en caché…")
-            for (track in pending) {
-                _downloadingTrackIds.value = _downloadingTrackIds.value + track.id
-                _downloadingTracks.value = _downloadingTracks.value + (track.id to track)
-                _downloadProgress.value = _downloadProgress.value + (track.id to 0.02f)
-                val lastEmitTimeMs = longArrayOf(0L)
-                val lastProgress = floatArrayOf(0f)
-                val res = try {
-                    trackRepository.downloadTrackForOffline(track) { progress ->
-                        emitThrottledDownloadProgress(track.id, progress, lastEmitTimeMs, lastProgress)
+            val semaphore = Semaphore(3)
+            coroutineScope {
+                pending.map { track ->
+                    async(Dispatchers.IO) {
+                        semaphore.withPermit {
+                            _downloadingTrackIds.update { it + track.id }
+                            _downloadingTracks.update { it + (track.id to track) }
+                            _downloadProgress.update { it + (track.id to 0.02f) }
+                            val lastEmitTimeMs = longArrayOf(0L)
+                            val lastProgress = floatArrayOf(0f)
+                            val res = try {
+                                trackRepository.downloadTrackForOffline(track) { progress ->
+                                    emitThrottledDownloadProgress(track.id, progress, lastEmitTimeMs, lastProgress)
+                                }
+                            } finally {
+                                _downloadingTrackIds.update { it - track.id }
+                                _downloadingTracks.update { it - track.id }
+                                _downloadProgress.update { it - track.id }
+                            }
+                            res.onSuccess { cached ->
+                                val done = completed.incrementAndGet()
+                                _collectionDetail.update { cur ->
+                                    cur?.copy(tracks = cur.tracks.map { if (it.id == cached.id) cached else it })
+                                }
+                                _collectionDownloadProgress.value = done to total
+                            }.onFailure {
+                                _collectionDownloadProgress.value = completed.get() to total
+                            }
+                        }
                     }
-                } finally {
-                    _downloadingTrackIds.value = _downloadingTrackIds.value - track.id
-                    _downloadingTracks.value = _downloadingTracks.value - track.id
-                    _downloadProgress.value = _downloadProgress.value - track.id
-                }
-                res.onSuccess { cached ->
-                    completed++
-                    _collectionDetail.value = _collectionDetail.value?.let { cur ->
-                        cur.copy(tracks = cur.tracks.map { if (it.id == cached.id) cached else it })
-                    }
-                }
-                _collectionDownloadProgress.value = completed to total
+                }.awaitAll()
             }
             _collectionDownloadProgress.value = null
-            _events.tryEmit("Descargadas $completed/$total pistas para escuchar sin Internet")
+            _events.tryEmit("Descargadas ${completed.get()}/$total pistas para escuchar sin Internet")
         }
     }
 

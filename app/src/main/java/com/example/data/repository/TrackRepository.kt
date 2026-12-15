@@ -1075,7 +1075,6 @@ class TrackRepository(
             val cached = isTrackCached(track.id, track.uri)
             val updatedTrack = if (track.isLazyResolvable() && !cached) {
                 val resolved = if (track.uri.startsWith("vixy-track://") && virtualStreamResolver != null) {
-                    runCatching { virtualTrackEnricher?.invoke(track.id) }
                     virtualStreamResolver.invoke(track)
                 } else {
                     val provider = remoteProviders.firstOrNull { it.providerId == track.providerId }

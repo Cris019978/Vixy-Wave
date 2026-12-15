@@ -50,6 +50,7 @@ class YoutubeOpenSourceProvider(
     private val resolvedUrlCache = ConcurrentHashMap<String, ResolvedAudioStream>()
     private val extractedCandidatesCache = ConcurrentHashMap<String, CachedCandidateList>()
     private val failedUrlsByTrack = ConcurrentHashMap<String, MutableSet<String>>()
+    private val inFlightVideoLocks = ConcurrentHashMap<String, Any>()
 
     private fun cacheKey(trackId: String, tier: AudioQualityTier): String = "${trackId}:${tier.key}"
 
@@ -370,34 +371,42 @@ class YoutubeOpenSourceProvider(
         tier: AudioQualityTier,
         excluded: Set<String>
     ): ResolvedAudioStream {
-        val tierKey = cacheKey(trackId, tier)
-        val candidateSnapshot = extractedCandidatesCache[videoId]
-        if (candidateSnapshot != null && !candidateSnapshot.isExpired()) {
-            val reselected = newPipeClient.selectStreamFromCandidates(
-                candidates = candidateSnapshot.candidates.map { it.copy(trackId = trackId) },
-                qualityTier = tier,
-                excludedUrls = excluded
-            )
-            if (reselected != null) {
-                resolvedUrlCache[tierKey] = reselected
-                return reselected
+        val lock = inFlightVideoLocks.getOrPut(videoId) { Any() }
+        synchronized(lock) {
+            val tierKey = cacheKey(trackId, tier)
+            val resolvedCached = resolvedUrlCache[tierKey]
+            if (resolvedCached != null && !resolvedCached.isExpired() && resolvedCached.streamUrl !in excluded) {
+                return resolvedCached
             }
-        }
 
-        val result = newPipeClient.resolveAudioStreamWithCandidates(
-            videoId = videoId,
-            trackId = trackId,
-            excludedUrls = excluded,
-            qualityTier = tier
-        )
-        if (result.allCandidates.isNotEmpty()) {
-            extractedCandidatesCache[videoId] = CachedCandidateList(
-                candidates = result.allCandidates,
-                expiresAtMs = result.selectedStream.expiresAtMs
+            val candidateSnapshot = extractedCandidatesCache[videoId]
+            if (candidateSnapshot != null && !candidateSnapshot.isExpired()) {
+                val reselected = newPipeClient.selectStreamFromCandidates(
+                    candidates = candidateSnapshot.candidates.map { it.copy(trackId = trackId) },
+                    qualityTier = tier,
+                    excludedUrls = excluded
+                )
+                if (reselected != null) {
+                    resolvedUrlCache[tierKey] = reselected
+                    return reselected
+                }
+            }
+
+            val result = newPipeClient.resolveAudioStreamWithCandidates(
+                videoId = videoId,
+                trackId = trackId,
+                excludedUrls = excluded,
+                qualityTier = tier
             )
+            if (result.allCandidates.isNotEmpty()) {
+                extractedCandidatesCache[videoId] = CachedCandidateList(
+                    candidates = result.allCandidates,
+                    expiresAtMs = result.selectedStream.expiresAtMs
+                )
+            }
+            resolvedUrlCache[tierKey] = result.selectedStream
+            return result.selectedStream
         }
-        resolvedUrlCache[tierKey] = result.selectedStream
-        return result.selectedStream
     }
 
     @Throws(IOException::class)

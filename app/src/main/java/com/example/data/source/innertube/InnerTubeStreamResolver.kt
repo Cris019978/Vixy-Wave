@@ -44,21 +44,21 @@ class InnerTubeStreamResolver(
     private var cachedVisitorData: String? = null
 
     private val playerClient: OkHttpClient = httpClient.newBuilder()
-        .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .writeTimeout(8, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
+        .writeTimeout(6, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
     private val fallbackClient: OkHttpClient = httpClient.newBuilder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
+        .connectTimeout(3500, TimeUnit.MILLISECONDS)
+        .readTimeout(4500, TimeUnit.MILLISECONDS)
         .followRedirects(true)
         .build()
 
     private val probeClient: OkHttpClient = httpClient.newBuilder()
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.SECONDS)
+        .connectTimeout(2500, TimeUnit.MILLISECONDS)
+        .readTimeout(3500, TimeUnit.MILLISECONDS)
         .followRedirects(true)
         .build()
 
@@ -97,12 +97,10 @@ class InnerTubeStreamResolver(
         var restrictionReason: String? = null
         var rateLimited = false
 
-        val visitorData = ensureVisitorData()
-
-        // Layer 1A: Fast-path primary profile (direct mobile audio-only M4A/Opus without JS decipher)
+        // Layer 1A: Fast-path primary profile (direct mobile audio-only M4A/Opus without blocking on visitor_id)
         val primary = PLAYER_CLIENTS.first()
         try {
-            val primaryAttempt = resolveViaInnerTubePlayerCandidates(videoId, trackId, primary, visitorData)
+            val primaryAttempt = resolveViaInnerTubePlayerCandidates(videoId, trackId, primary, cachedVisitorData)
             if (primaryAttempt.restrictionReason != null && restrictionReason == null) {
                 restrictionReason = primaryAttempt.restrictionReason
             }
@@ -116,6 +114,8 @@ class InnerTubeStreamResolver(
             if (t is RemoteSourceError.RateLimited) rateLimited = true
             if (isNetworkOrTimeout(t) && networkError == null) networkError = t
         }
+
+        val visitorData = ensureVisitorData()
 
         // Layer 1B: Fallback across distinct client profiles in parallel (IOS, TVHTML5, ANDROID_MUSIC, etc.)
         val secondaryClients = PLAYER_CLIENTS.drop(1)
@@ -394,8 +394,11 @@ class InnerTubeStreamResolver(
         candidates: List<ResolvedAudioStream>,
         excludedUrls: Set<String>
     ): ResolvedAudioStream? {
+        var probedCount = 0
         for (candidate in candidates) {
             if (candidate.streamUrl in excludedUrls) continue
+            if (probedCount >= 3) break
+            probedCount++
             when (probeStream(candidate.streamUrl, candidate.requiredUserAgent)) {
                 ProbeStatus.PLAYABLE -> return candidate
                 ProbeStatus.FORBIDDEN -> {
@@ -415,9 +418,9 @@ class InnerTubeStreamResolver(
         if (lower.contains(".m3u8") || lower.contains("/manifest/hls")) return ProbeStatus.UNREACHABLE
 
         val effectiveUa = userAgent ?: FALLBACK_WEB_USER_AGENT
-        val directResult = executeProbeGet(url, effectiveUa, rangeHeader = null)
-        if (directResult != null) return directResult
-        return executeProbeGet(url, effectiveUa, rangeHeader = "bytes=0-2047") ?: ProbeStatus.UNREACHABLE
+        val rangedResult = executeProbeGet(url, effectiveUa, rangeHeader = "bytes=0-1023")
+        if (rangedResult != null) return rangedResult
+        return executeProbeGet(url, effectiveUa, rangeHeader = null) ?: ProbeStatus.UNREACHABLE
     }
 
     private fun executeProbeGet(
@@ -437,7 +440,7 @@ class InnerTubeStreamResolver(
                 if (resp.code == 401 || resp.code == 403) {
                     return@use ProbeStatus.FORBIDDEN
                 }
-                if (rangeHeader == null && (resp.code == 416 || resp.code == 405)) {
+                if (rangeHeader != null && (resp.code == 416 || resp.code == 405)) {
                     return@use null
                 }
                 val contentType = resp.header("Content-Type").orEmpty()
