@@ -15,6 +15,10 @@
         <item name="fontFamily">@font/space_grotesk</item>
     </style>
 
+    <style name="Theme.Vixy.Launcher" parent="Theme.Vixy">
+        <item name="android:windowBackground">@color/vixy_splash_black</item>
+    </style>
+
     <style name="Theme.Vixy.BottomSheetDialog" parent="ThemeOverlay.Material3.BottomSheetDialog">
         <item name="bottomSheetStyle">@style/Widget.Vixy.BottomSheet</item>
     </style>

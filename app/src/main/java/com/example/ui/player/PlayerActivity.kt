@@ -249,6 +249,7 @@ class PlayerActivity : AppCompatActivity() {
     private var isDraggingSettingsCrossfade: Boolean = false
 
     private val fluidMotionInterpolator = PathInterpolator(0.22f, 1f, 0.36f, 1f)
+    private var splashDismissRunnable: Runnable? = null
 
     private val audioPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -295,6 +296,7 @@ class PlayerActivity : AppCompatActivity() {
         enableEdgeToEdge()
         binding = ActivityPlayerBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        setupStartupSplash(savedInstanceState)
 
         onBackPressedDispatcher.addCallback(this, collapseBackCallback)
 
@@ -305,6 +307,46 @@ class PlayerActivity : AppCompatActivity() {
         setupControls()
         setupOrientationListener()
         observeUiState()
+    }
+
+    private fun setupStartupSplash(savedInstanceState: Bundle?) {
+        if (savedInstanceState != null || hasShownProcessSplash) {
+            binding.splashOverlay.visibility = View.GONE
+            binding.ivSplashGif.stopPlayback()
+            return
+        }
+        hasShownProcessSplash = true
+        binding.splashOverlay.visibility = View.VISIBLE
+        binding.splashOverlay.alpha = 1f
+        binding.splashOverlay.scaleX = 1f
+        binding.splashOverlay.scaleY = 1f
+
+        val safetyTask = Runnable { dismissStartupSplash() }
+        splashDismissRunnable = safetyTask
+        binding.splashOverlay.postDelayed(safetyTask, SPLASH_SAFETY_TIMEOUT_MS)
+
+        binding.ivSplashGif.startPlayback(R.raw.vixy_wave_jelly_splash) {
+            dismissStartupSplash()
+        }
+    }
+
+    private fun dismissStartupSplash() {
+        splashDismissRunnable?.let { binding.splashOverlay.removeCallbacks(it) }
+        splashDismissRunnable = null
+        if (isDestroyed || isFinishing || binding.splashOverlay.visibility != View.VISIBLE) return
+        val fadeMs = if (viewModel.uiState.value.theme.reduceAnimations) 140L else 280L
+        binding.splashOverlay.animate().cancel()
+        binding.splashOverlay.animate()
+            .alpha(0f)
+            .scaleX(1.02f)
+            .scaleY(1.02f)
+            .setDuration(fadeMs)
+            .setInterpolator(fluidMotionInterpolator)
+            .withEndAction {
+                binding.splashOverlay.visibility = View.GONE
+                binding.ivSplashGif.stopPlayback()
+            }
+            .start()
     }
 
     private fun setupBlurredBackdrop() {
@@ -5931,6 +5973,10 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        splashDismissRunnable?.let { binding.splashOverlay.removeCallbacks(it) }
+        splashDismissRunnable = null
+        binding.splashOverlay.animate().cancel()
+        binding.ivSplashGif.stopPlayback()
         if (::navDockController.isInitialized) {
             navDockController.onDestroy()
         }
@@ -5939,5 +5985,10 @@ class PlayerActivity : AppCompatActivity() {
         }
         ambientColorAnimator?.cancel()
         super.onDestroy()
+    }
+
+    companion object {
+        private const val SPLASH_SAFETY_TIMEOUT_MS = 6200L
+        private var hasShownProcessSplash: Boolean = false
     }
 }

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Vixy Obsidian & Burgundy Palette (#0A0908 · #49111C · #F2F4F3) -->
+    <color name="vixy_splash_black">#000000</color>
     <color name="vixy_pure_black">#0A0908</color>
     <color name="vixy_carbon_surface">#141112</color>
     <color name="vixy_elevated_surface">#1C1617</color>

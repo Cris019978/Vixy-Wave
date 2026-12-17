@@ -1179,4 +1179,27 @@
         android:layout_height="match_parent"
         android:visibility="gone" />
 
+    <!-- ============================================================ -->
+    <!-- STARTUP ANIMATED GIF SPLASH OVERLAY                          -->
+    <!-- ============================================================ -->
+    <FrameLayout
+        android:id="@+id/splashOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/vixy_splash_black"
+        android:clickable="true"
+        android:elevation="64dp"
+        android:focusable="true"
+        android:visibility="visible"
+        tools:visibility="gone">
+
+        <com.example.ui.views.SplashGifView
+            android:id="@+id/ivSplashGif"
+            android:layout_width="280dp"
+            android:layout_height="280dp"
+            android:layout_gravity="center"
+            android:contentDescription="@string/cd_splash_animation"
+            android:scaleType="fitCenter" />
+    </FrameLayout>
+
 </FrameLayout>
